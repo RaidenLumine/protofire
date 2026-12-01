@@ -111,19 +111,22 @@ pub(super) fn serve_protocols(
             .with_caller(owner);
         let mut answer = through_registry(&mut context, None, None, None);
         if matches!(answer, CallOutcome::Return(value) if value == usize::MAX) {
-            // Nothing was waiting.  The re-check asks the same handler again
-            // under the scheduler's lock, and every answer but `usize::MAX` is
-            // the call's answer.
+            // Nothing was waiting.  The re-check asks the connection table
+            // again under the scheduler's lock, and only that table: the
+            // descriptor is made after the lock is down, because making one
+            // takes the registry's lock, and a handler running under that one
+            // takes the scheduler's to ask who owns a descriptor.
             let port = crate::syscall::dccp_listener_port_for(descriptor, Some(owner));
             let retried = crate::scheduler::block_unless(frame, || {
                 let port = port?;
-                match crate::syscall::accept_dccp(port, owner) {
-                    Ok(value) => Some(value),
-                    Err(error) => Some(abi::syscall::encode_error(error)),
-                }
+                crate::net::dccp_accept(port).transpose()
             });
             answer = match retried {
-                Some(value) => CallOutcome::Return(value),
+                Some(Ok(connection)) => CallOutcome::Return(
+                    crate::syscall::attach_dccp(connection, owner)
+                        .unwrap_or_else(abi::syscall::encode_error),
+                ),
+                Some(Err(error)) => CallOutcome::Return(abi::syscall::encode_error(error)),
                 None => {
                     arch::serial::write_str(
                         "protofire: a program waits to accept a dccp request\n",

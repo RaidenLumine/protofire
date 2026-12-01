@@ -384,24 +384,30 @@ pub(super) fn serve_sockets(
             // The queue was empty.  The re-check asks the same handler again
             // under the scheduler's lock; every answer but `usize::MAX` is the
             // call's answer.
+            //
+            // Only the queue is asked there.  The descriptor is made after the
+            // lock is down, because making one takes the registry's lock, and
+            // a handler running under that one takes the scheduler's to ask
+            // who owns a descriptor.
             let name = crate::syscall::local_name_for(descriptor, Some(owner));
             let retried = crate::scheduler::block_unless(frame, || {
                 let name = name.as_deref()?;
                 match crate::local::accept(name.as_bytes()) {
-                    Ok(Some(halves)) => Some(
-                        crate::syscall::attach_local(halves, owner)
-                            .unwrap_or_else(|| abi::syscall::encode_error(abi::Error::OutOfMemory)),
-                    ),
+                    Ok(Some(halves)) => Some(Ok(halves)),
                     // The queue is still empty, or the name went: the first is
                     // the park's own case and the second is an error this
                     // cannot answer from inside a re-check that must decide
                     // park or not.
                     Ok(None) => None,
-                    Err(error) => Some(abi::syscall::encode_error(error)),
+                    Err(error) => Some(Err(error)),
                 }
             });
             answer = match retried {
-                Some(value) => CallOutcome::Return(value),
+                Some(Ok(halves)) => CallOutcome::Return(
+                    crate::syscall::attach_local(halves, owner)
+                        .unwrap_or_else(|| abi::syscall::encode_error(abi::Error::OutOfMemory)),
+                ),
+                Some(Err(error)) => CallOutcome::Return(abi::syscall::encode_error(error)),
                 None => {
                     arch::serial::write_str(
                         "protofire: a program waits to accept a local connection\n",

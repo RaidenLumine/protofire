@@ -175,7 +175,7 @@ pub use table::MAX_DESCRIPTORS;
 pub use table::PATH_MAX;
 pub use table::READ_OFFSET_CURRENT;
 pub use table::SyscallTable;
-pub use table::accept_dccp;
+pub use table::attach_dccp;
 pub use table::attach_local;
 pub use table::attach_pipe;
 pub use table::attach_tcp_stream;

@@ -1024,20 +1024,17 @@ pub fn dccp_listener_port_for(descriptor: usize, caller: Option<u32>) -> Option<
         .dccp_listener_port(descriptor, caller)
 }
 
-/// Accept the next DCCP Request at `port`, answering the descriptor it became.
+/// Make the descriptor for a DCCP connection the trap path's re-check took.
 ///
-/// The accept's whole, for the trap path's re-check and its first ask: the
-/// listener is found by port, the connection it answers is pushed into the
-/// kernel's table, and the descriptor the caller gets is the one the registry
-/// makes.  A port with nothing waiting is `usize::MAX`, which is the park's
-/// signal.
-pub fn accept_dccp(port: u16, owner: u32) -> abi::Result<usize> {
-    let mut registry = REGISTRY.lock();
-    let table = registry.as_mut().ok_or(abi::Error::NotFound)?;
-    match crate::net::dccp_accept(port)? {
-        Some(id) => table.insert_dccp_connection(id, owner),
-        None => Ok(usize::MAX),
-    }
+/// The accept's second half.  The first, taking the connection from the
+/// kernel's table, runs under the scheduler's lock, and this one may not: it
+/// takes the registry's, and the order is the registry's first everywhere.
+pub fn attach_dccp(connection: usize, owner: u32) -> abi::Result<usize> {
+    REGISTRY
+        .lock()
+        .as_mut()
+        .ok_or(abi::Error::NotFound)?
+        .insert_dccp_connection(connection, owner)
 }
 
 /// Close every close-on-exec descriptor `owner` holds, answering how many.
