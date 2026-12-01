@@ -3637,7 +3637,10 @@ exec path's (32 KiB).  The kernel stack has neither, and every riscv64 boot died
 with a store page fault three frames below `USER_BASE`, reported as
 `unhandled exception ... on cpu 4294967295`, because the fault had already
 destroyed the register that names the CPU.  Both are sized by the image bound
-now, which is the set of pages each actually describes.
+now.  For the exec path that is the set of pages it describes; for `fork_from`
+it is not, because its list is of every page the space maps, so a program whose
+`Mmap` and `Brk` pages bring it past 65 cannot fork and is answered
+`OutOfMemory`.
 
 **Shared memory.**  Two processes can map one region and both see each other's
 writes.  `ShmGet`, `ShmAt`, `ShmDt` and `ShmCtl` are served, four frozen numbers
