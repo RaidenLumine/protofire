@@ -115,6 +115,17 @@ impl Scheduler {
             child.image_path = parent.image_path;
             child.image_path_len = parent.image_path_len;
         }
+        // And what the calling thread set for itself: where a relative path
+        // resolves, the name it goes by, and the arguments it was started
+        // with.  The thread's own and not the process's first task's, because
+        // the program that asks next is the one that was running.
+        let template = self.tasks.get(parent)?;
+        child.current_dir = template.current_dir;
+        child.current_dir_len = template.current_dir_len;
+        child.process_name = template.process_name;
+        child.process_name_len = template.process_name_len;
+        child.arguments = template.arguments;
+        child.arguments_len = template.arguments_len;
         // The child runs as its parent runs.  Nothing in this ABI changes a
         // running process's identity, so an inherited one is the only one a
         // child can have, and a `fork` that reset it to root would be a child
