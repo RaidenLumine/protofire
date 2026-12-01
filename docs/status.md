@@ -607,9 +607,8 @@ program reserves the low numbers for the standard streams it is about to place;
 `F_SETFL` accepts only `O_NONBLOCK`, because an access mode is the open's and
 not a later call's; the two pipe commands answer a capacity, and the set answers
 the capacity the ring **became** rather than the one that was asked for, since
-the ring rounds to a power of two; and `F_GETFD`/`F_SETFD` answer "no
-per-descriptor flags exist in this build" rather than recording a `FD_CLOEXEC`
-nothing acts on, because this tree's `exec` keeps every descriptor.
+the ring rounds to a power of two; and `F_GETFD`/`F_SETFD` read and set
+`FD_CLOEXEC`, which `exec` acts on by closing the descriptors that carry it.
 
 The evidence is two exact gate lines, and both numbers are facts about this
 boot rather than constants a handler could return:
