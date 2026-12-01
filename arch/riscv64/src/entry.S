@@ -126,11 +126,14 @@ _start:
    zero while the kernel does.  The exchange yields zero for the kernel's own
    trap (which then puts its stack back), and the kernel stack for a program's.
 
-   The distinction survives because of a rule the Rust side keeps: `sscratch`
-   is zeroed for the whole of any kernel window that can take a trap with
-   interrupts enabled: the boot before any program, and the idle's wait.  A
-   parked user `sp` is only ever in `sscratch` while the hart is in U-mode or
-   inside a handler running masked.
+   The distinction survives because `sscratch` is zero for **every** kernel
+   window, not only the ones that unmask interrupts.  Masking does not stop a
+   synchronous exception: a store into a copy-on-write page faults in S-mode
+   with `SIE` clear, and a parked user `sp` still in `sscratch` there would be
+   taken for the kernel's stack and the frame written to an address the program
+   chose.  So the entry reads the parked `sp` into the frame and clears the
+   register in the next instruction, and from there to the epilogue a trap is
+   the kernel's own.
 
    ## The frame's layout
 
@@ -234,6 +237,7 @@ trap_entry:
     addi t0, sp, 288             /* the kernel's own `sp`, at the frame's top */
     j 3f
 2:  csrr t0, sscratch            /* the program's, parked by the swap */
+    csrw sscratch, x0
 3:  sd t0, 16(sp)
 
     csrr t0, sepc

@@ -85,6 +85,8 @@ This section is the record of what a contributor reported and what closed it.
 
   - *A parked read filled the program's buffer under the scheduler's lock*, and
     the fault that makes a shared page writable takes that lock to resolve.
+  - *A fault the riscv64 kernel took inside a call* built its frame at the
+    program's `sp`.
 
 - **The pipe demonstration's ordering is a time window, not an event.**  Fixed
   without adding a syscall flag or touching any other pipe in the system:
