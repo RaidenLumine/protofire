@@ -96,7 +96,10 @@ ap_trampoline_code16:
     .word handoff_cr3 - ap_trampoline + 0x8000
     mov cr3, eax
     mov eax, cr0
-    or eax, 0x80000001               /* PG | PE: with LME set, this is IA-32e mode */
+    or eax, 0x80010001               /* PG | WP | PE: with LME set, this is
+                                        IA-32e mode, and WP is the boot CPU's
+                                        own setting: copy-on-write has to hold
+                                        for a store this CPU makes too */
     mov cr0, eax
     /* The far jump into 64 bit: operand-size prefix, opcode EA, offset 32,
        selector 16.  The selector names the trampoline GDT's 64-bit code

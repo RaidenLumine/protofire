@@ -154,8 +154,11 @@ enable_long_mode:
     or eax, (1 << 8) | (1 << 11)    /* long mode | no-execute */
     wrmsr
 
+    /* WP beside PG: without it a ring-0 store ignores a read-only entry, so a
+       write the kernel makes for a program never takes the copy-on-write
+       fault and lands in the frame the other process still maps. */
     mov eax, cr0
-    or eax, 1 << 31                 /* paging */
+    or eax, (1 << 31) | (1 << 16)   /* paging | write protect */
     mov cr0, eax
     ret
 
