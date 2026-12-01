@@ -69,12 +69,13 @@ pub const PHYSICAL_ADDRESS_MASK: u64 = ((1u64 << 52) - 1) & !0xFFFu64;
 
 /// Encode an entry as the word the machine reads.
 ///
-/// The level is accepted and unused, so that all three machines answer the same
-/// signature: x86_64's word does not vary by level, the `PS` bit that makes a
-/// 2 MiB mapping is the caller's to set, while aarch64's page and block
-/// descriptors differ in their low bits.  A kernel that had to pass a level on
-/// one machine and not another would need to know which one it was running on.
-pub fn encode(entry: Entry, _level: Level) -> u64 {
+/// The level decides one bit.  A leaf at the page-directory level is a 2 MiB
+/// mapping and carries `PS`; a leaf one level down is a page, where the same
+/// bit means "pat" and must stay clear.  The caller cannot set it, because
+/// [`PHYSICAL_ADDRESS_MASK`] keeps the address from reaching the flags, so an
+/// encoder that ignored the level produced a table entry for every block: the
+/// walk then read the device's registers as a page table.
+pub fn encode(entry: Entry, level: Level) -> u64 {
     if !entry.present {
         return 0;
     }
@@ -91,6 +92,9 @@ pub fn encode(entry: Entry, _level: Level) -> u64 {
     }
     if entry.permissions.cache == Cache::Device {
         word |= FLAG_UNCACHED;
+    }
+    if entry.is_leaf && level == Level::Third {
+        word |= FLAG_PAGE_SIZE;
     }
     word
 }
@@ -128,15 +132,9 @@ pub fn decode(word: u64, level: Level) -> Entry {
 pub struct Encoding;
 
 impl EntryEncoding for Encoding {
-    /// x86_64's word is the same at every level, so the level is not used.
-    ///
-    /// The one bit that differs, `PS`, bit 7, which says "this entry covers
-    /// 2 MiB", is set by whoever builds a large-page mapping, not by the
-    /// encoder: a `Entry::page` at a page-directory level with `FLAG_PAGE_SIZE`
-    /// already in its address is how this tree writes one.  aarch64 needs the
-    /// level because its page and block descriptors differ in bits `[1:0]`;
-    /// this machine does not, and an ignored parameter says so better than a
-    /// second entry point that pretends to be level-aware.
+    /// x86_64's word differs by level in one bit, `PS`, which says "this entry
+    /// covers 2 MiB" at the page-directory level.  aarch64 needs the level for
+    /// the same reason: its page and block descriptors differ in bits `[1:0]`.
     fn encode(entry: Entry, level: Level) -> u64 {
         encode(entry, level)
     }
@@ -288,6 +286,7 @@ mod tests {
     //! have to scroll past every case it satisfies; see `docs/fmts/testing.md`
     //! §1.
 
+    use crate::paging::FLAG_PAGE_SIZE;
     use crate::paging::decode;
     use crate::paging::encode;
     use paging::Cache;
@@ -420,5 +419,26 @@ mod tests {
             ) & 0b100,
             0
         );
+    }
+
+    /// A leaf at the page-directory level is a block, and the bit that says so
+    /// is the encoder's to set: without it the walk takes the block for a
+    /// table and reads the device behind it as one.
+    #[test]
+    fn a_leaf_at_the_directory_level_is_a_block() {
+        let device = Entry::page(0x1_4000_0000, Permissions::DEVICE);
+        let word = encode(device, Level::Third);
+        assert_ne!(word & FLAG_PAGE_SIZE, 0, "PS is set");
+        let decoded = decode(word, Level::Third);
+        assert!(decoded.is_leaf);
+        assert_eq!(decoded.address, 0x1_4000_0000);
+
+        assert_eq!(
+            encode(device, Level::Leaf) & FLAG_PAGE_SIZE,
+            0,
+            "a page is not a block: the bit means something else one level down"
+        );
+        let table = encode(Entry::table(0x1_4000_0000), Level::Third);
+        assert_eq!(table & FLAG_PAGE_SIZE, 0, "and a table is neither");
     }
 }

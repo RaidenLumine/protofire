@@ -89,6 +89,7 @@ This section is the record of what a contributor reported and what closed it.
     program's `sp`.
   - *x86_64 ran with `CR0.WP` clear*, so a store made for a program skipped
     copy-on-write.
+  - *x86_64's encoder never set the bit* that makes a 2 MiB entry a block.
 
 - **The pipe demonstration's ordering is a time window, not an event.**  Fixed
   without adding a syscall flag or touching any other pipe in the system:
