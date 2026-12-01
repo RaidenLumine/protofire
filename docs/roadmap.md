@@ -536,7 +536,14 @@ fails two of them by name.
 
 ### Open defects
 
-**None.**  Four were found by reading the kernel after the synthetic
+**Four**, and `docs/status.md` carries them.  A child's `Close` of an inherited
+number reaches its parent's slot, and closing that gap is a decision about
+descriptor numbering before it is a fix.  `Dup2` replaces another process's
+slot, an unmap takes nothing away, and a mapping that fails partway loses a
+page.  The thirteen others an outside audit found are fixed, and they are
+recorded there too.
+
+Of the ones before those, four were found by reading the kernel after the synthetic
 filesystems landed, two more by reading the multi-stick refactor's own edges,
 a seventh in the HID scancode table, and an eighth by asking what a gate
 actually asserted; all eight are fixed.  A defect is not
@@ -1058,12 +1065,13 @@ The 7.5 record is a rule rather than a list, and it is the one this tree keeps
 re-learning: **the boot's programs are this tree's, so nothing here ever
 handed the kernel a pointer, an ELF or a fault it did not mean**, and a defect
 in that class survives a green gate.  The five defects and their fixes are in
-`docs/status.md`'s Known defects, and **the class itself is closed**: `init`
-now builds six hostile images at run time -- five malformed ELFs and a path
+`docs/status.md`'s Known defects, and **the malformed-image half of the class
+is closed**: `init` now builds six hostile images at run time -- five malformed ELFs and a path
 that names nothing -- and each is refused for the reason it is malformed, with
 the specific error asserted rather than any error.  That is the first finding
 in this class whose evidence is a gate instead of a reading, which is what the
-rule above asked for.
+rule above asked for.  The other half is not: the audit's defects in
+`docs/status.md` were ordinary calls no boot program happened to make, and a gate that makes them is still owed.
 
 ### Level 8, the mechanisms the numbers name
 

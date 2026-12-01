@@ -74,7 +74,24 @@ fixed and host-tested; the [device
 lifecycle](roadmap.md#the-device-lifecycle-which-no-level-names) carries them.
 This section is the record of what a contributor reported and what closed it.
 
-**Open, and reproduced.**  None.
+**Open, and reproduced.**
+
+- **A child's `Close` of an inherited number closes its parent's slot.**  A
+  `fork` copies each descriptor into a free slot, so the copy is not at the
+  number the child knows, and `check_owner` lets a child name what an ancestor
+  opened.  A `Close` through that rule takes the ancestor's slot and leaves the
+  child's copy open.  Reproduced on all three machines.  The two halves are
+  both recorded decisions, so which one gives way is an RFC's question and not
+  a fix's.
+
+- **`Dup2` replaces another process's slot.**  It closes what its target holds
+  and never asks who holds it.
+
+- **An unmap stops one level short**, so `Munmap` and `ShmDt` take nothing away
+  while answering as if they had.
+
+- **A mapping that fails partway loses a page.**  The frame that could not be
+  recorded or mapped is dropped, and nothing has a name for it.
 
 **Fixed.**
 
