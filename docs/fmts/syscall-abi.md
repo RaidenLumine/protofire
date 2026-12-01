@@ -277,7 +277,8 @@ The calls a ring-3 program can make today, and the slots each carries:
 - **`Mmap`**, `a0` an address hint, or zero for "anywhere"; `a1` the length in
   bytes; `a2` a `PROT_*` set; `a3` a `MAP_*` set that has to name anonymous
   private memory; `a4`-`a5` reserved zero.  Answers the base address, which is
-  page-aligned and inside the caller's window.
+  page-aligned and inside the caller's window.  A hint that names a page in use
+  is not honoured, and the answer is an address elsewhere.
 - **`Munmap`**, `a0` the address; `a1` the length in bytes; `a2`-`a5` reserved
   zero.  Both are rounded to pages, and the answer is how many were taken away.
 - **`Brk`**, `a0` the new break, or zero to ask what it is; `a1`-`a5` reserved

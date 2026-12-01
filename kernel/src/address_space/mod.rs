@@ -916,4 +916,75 @@ mod tests {
             Permissions::KERNEL_READ_WRITE
         );
     }
+
+    const PAGE: usize = paging::PAGE_SIZE;
+
+    /// With nothing in the way a reservation goes just below the cursor, and
+    /// the next one just below that.
+    #[test]
+    fn a_reservation_counts_down_from_the_cursor() {
+        use super::space::place;
+
+        let floor = 16 * PAGE;
+        let cursor = 64 * PAGE;
+        assert_eq!(
+            place(0, 4 * PAGE, floor, cursor, |_| false),
+            Some((60 * PAGE, 60 * PAGE))
+        );
+        assert_eq!(
+            place(0, 48 * PAGE, floor, cursor, |_| false),
+            Some((floor, floor)),
+            "exactly the room there is"
+        );
+        assert_eq!(
+            place(0, 49 * PAGE, floor, cursor, |_| false),
+            None,
+            "and not a page past the floor, where the heap ends"
+        );
+    }
+
+    /// A hint is an address only when nothing is there: not a page in use, not
+    /// the heap, not a range that runs into the cursor.
+    #[test]
+    fn a_hint_never_replaces_a_mapping() {
+        use super::space::place;
+
+        let floor = 16 * PAGE;
+        let cursor = 64 * PAGE;
+        assert_eq!(
+            place(20 * PAGE, PAGE, floor, cursor, |_| false),
+            Some((20 * PAGE, cursor)),
+            "a free page is honoured and the cursor stays"
+        );
+        let taken = |page: usize| page == 21 * PAGE;
+        for (hint, length) in [
+            (21 * PAGE, PAGE),
+            (20 * PAGE, 2 * PAGE),
+            (15 * PAGE, PAGE),
+            (20 * PAGE + 8, PAGE),
+            (63 * PAGE, 2 * PAGE),
+            (usize::MAX & !(PAGE - 1), PAGE),
+        ] {
+            let (start, _) = place(hint, length, floor, cursor, taken).expect("room elsewhere");
+            assert_eq!(start, cursor - length, "hint {hint:#x} is only a hint");
+        }
+    }
+
+    /// A mapping a hint put below the cursor is stepped over, not written over.
+    #[test]
+    fn a_reservation_steps_over_a_hinted_mapping() {
+        use super::space::place;
+
+        let taken = |page: usize| page == 61 * PAGE;
+        assert_eq!(
+            place(0, 2 * PAGE, 16 * PAGE, 64 * PAGE, taken),
+            Some((62 * PAGE, 62 * PAGE)),
+            "the two pages above it are enough"
+        );
+        assert_eq!(
+            place(0, 3 * PAGE, 16 * PAGE, 64 * PAGE, taken),
+            Some((58 * PAGE, 58 * PAGE)),
+            "three are not, so the range starts below it"
+        );
+    }
 }

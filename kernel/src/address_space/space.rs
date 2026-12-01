@@ -778,12 +778,18 @@ impl AddressSpace {
     /// allocated them would be a function that both reserves and can fail
     /// halfway.
     ///
-    /// **Downward from the top of this program's window**, which is what keeps
-    /// a mapping clear of the image and the stack at the bottom.  `hint` is
-    /// honoured when it names a page-aligned address inside the window and
-    /// below the cursor; anything else is treated as "somewhere", because a
-    /// hint is a hint and a caller that wanted a specific address has no way to
-    /// demand one in the four numbers this ABI gives it.
+    /// **Downward from the top of this program's window**, and never below the
+    /// break, which is what keeps a mapping clear of the image, the stack and
+    /// the heap at the bottom.  `hint` is honoured when it names a page-aligned
+    /// range between the break and the cursor that nothing is mapped in;
+    /// anything else is treated as "somewhere", because a hint is a hint and a
+    /// caller that wanted a specific address has no way to demand one in the
+    /// four numbers this ABI gives it.
+    ///
+    /// A honoured hint leaves the cursor where it was, so one low hint does not
+    /// spend the window above it.  What it costs is that a page below the
+    /// cursor may be taken, and [`place`] and [`set_break`](Self::set_break)
+    /// both look before they answer.
     pub fn reserve(&mut self, hint: usize, length: usize) -> Option<usize> {
         if length == 0 {
             return None;
@@ -794,29 +800,19 @@ impl AddressSpace {
             return None;
         }
 
-        // Where the cursor starts: the top of this program's window, so the
-        // first reservation ends where the window does.
+        // A space whose cursor has never moved starts at the ceiling, so the
+        // first mapping is the highest one and everything after it is below.
         let cursor = if self.map_cursor == 0 {
             ceiling
         } else {
             self.map_cursor
         };
-
-        // A hint below the cursor and inside the window wins, because it is the
-        // only thing that lets a program place two mappings adjacently.
-        let usable_hint = hint >= floor && hint.is_multiple_of(paging::PAGE_SIZE);
-        let start = if usable_hint && hint.checked_add(length)? <= cursor {
-            hint
-        } else {
-            cursor.checked_sub(length)?
-        };
-
-        if start < floor {
-            // The window is full.  `None` is what the caller turns into the
-            // answer the program reads.
-            return None;
-        }
-        self.map_cursor = start;
+        let guard = TABLES.lock();
+        let (start, cursor) = place(hint, length, floor.max(self.brk), cursor, |page| {
+            super::table::is_mapped(&guard, self.root, page)
+        })?;
+        drop(guard);
+        self.map_cursor = cursor;
         Some(start)
     }
 
@@ -865,6 +861,16 @@ impl AddressSpace {
             // The two ends would meet.  The program is asking for more than the
             // gap between its image and the mappings it already made.
             return None;
+        }
+        {
+            // A hint may have put a mapping in the gap, below the cursor.
+            let guard = TABLES.lock();
+            let clear = super::every_page(current, requested - current, |page| {
+                !super::table::is_mapped(&guard, self.root, page)
+            });
+            if !clear {
+                return None;
+            }
         }
 
         let pages = (requested - current) / paging::PAGE_SIZE;
@@ -1067,6 +1073,42 @@ impl AddressSpace {
             crate::shm::target::release_space_attach(identifier);
         }
     }
+}
+
+/// Choose where a reservation goes, answering its base and the new cursor.
+///
+/// The arithmetic of [`AddressSpace::reserve`], apart from the page table it
+/// asks, so that a host test can drive it: `mapped` answers whether a page is
+/// taken.  Both answers are checked against it, the hint because the program
+/// chose it and the range below the cursor because an earlier hint may have
+/// put a mapping there.
+#[cfg(any(target_os = "none", test))]
+pub(crate) fn place(
+    hint: usize,
+    length: usize,
+    floor: usize,
+    cursor: usize,
+    mut mapped: impl FnMut(usize) -> bool,
+) -> Option<(usize, usize)> {
+    let page = paging::PAGE_SIZE;
+    if hint >= floor
+        && hint.is_multiple_of(page)
+        && hint.checked_add(length).is_some_and(|end| end <= cursor)
+        && super::every_page(hint, length, |at| !mapped(at))
+    {
+        return Some((hint, cursor));
+    }
+
+    // Down from the cursor, page by page, until `length` bytes in a row are
+    // free.  Nothing but a hinted mapping is below the cursor, so the first
+    // candidate is the answer unless a program asked for an address there.
+    let mut start = cursor;
+    let mut run = 0;
+    while run < length {
+        start = start.checked_sub(page).filter(|at| *at >= floor)?;
+        run = if mapped(start) { 0 } else { run + page };
+    }
+    Some((start, start))
 }
 
 /// Free every table a space's own mappings built beneath its root.

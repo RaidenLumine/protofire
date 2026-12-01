@@ -435,6 +435,16 @@ pub(crate) fn frame_at(root: usize, address: usize) -> Option<(usize, usize)> {
     Some((entry.address, address % page_size))
 }
 
+/// Whether anything is mapped at `address` through `root`.
+///
+/// `tables` is the guard the caller holds, for the reason [`range_allowed`]
+/// takes it: the walk reads entries another CPU writes under that lock.
+#[cfg(target_os = "none")]
+pub(crate) fn is_mapped(tables: &Tables, root: usize, address: usize) -> bool {
+    let _ = tables;
+    leaf_entry(root, address).is_some()
+}
+
 /// The leaf entry `address` reaches in `root`, or why there is none.
 ///
 /// One walk, two readers: [`permissions_of`] wants what a faulting address is
