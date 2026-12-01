@@ -90,6 +90,8 @@ This section is the record of what a contributor reported and what closed it.
   - *x86_64 ran with `CR0.WP` clear*, so a store made for a program skipped
     copy-on-write.
   - *x86_64's encoder never set the bit* that makes a 2 MiB entry a block.
+  - *`EpollWait` scanned readiness under the scheduler's lock*, and the scan
+    takes the registry's second, where every handler takes it first.
 
 - **The pipe demonstration's ordering is a time window, not an event.**  Fixed
   without adding a syscall flag or touching any other pipe in the system:
@@ -906,13 +908,17 @@ the fan-out in one call, `notify`, because a site that called one half
 would leave a reader or a waiter asleep through the state change it was
 waiting for.  `epoll_wait` parks the rewinding way on the instance's key,
 and the retried call is the scan that answers what is ready, level
-triggered, `EPOLLET` refused by flag.  The scan runs inside the park's
-recheck, which holds the scheduler's lock while it asks the tables' -- the
-order the futex already keeps -- and it asks through `readiness_of`,
-without the ownership walk, because the walk takes the scheduler's lock
-itself and a lock it holds taken again is a boot frozen at its first
-parked wait, measured.  An entry whose descriptor answers `POLL_ERR` is
-dropped by the wait that sees it, and its registration goes with it.  A
+triggered, `EPOLLET` refused by flag.  The scan holds no lock.  It asks
+the registry once per interest, and the registry's lock comes before the
+scheduler's everywhere, so asking from inside the park's recheck was the one
+path that took them the other way: RFC 0004 placed it there on the premise
+that no path holding the registry's takes the scheduler's, and several do.
+What the recheck compares instead is the instance's count of wakes, read
+before the scan; a wake moves it before it takes the lock, so a wake that
+falls between the scan and the park is seen and the scan is made again.  An
+entry whose descriptor answers `POLL_ERR`, or names another object than the
+one it was added for, is dropped by the wait that sees it, and its
+registration goes with it.  A
 timeout is the one wait whose answer the rewind cannot carry: a relative
 timeout recomputed by the re-entry is a new wait, so the first entry
 stores its conversion in the task's wait slot and the re-entry takes it

@@ -12,15 +12,16 @@
 //! the decision it implements is
 //! `docs/rfcs/0004-fan-a-wake-out-to-registered-waiters.md`.
 //!
-//! ## The two locks the wait keeps
+//! ## The scan holds no lock
 //!
-//! The scan asks `readiness_at` once per interest, and it runs inside the
-//! park's recheck, so the scheduler's lock is held while the tables' is
-//! taken.  That is the order the futex already keeps, and the reason it is
-//! safe is recorded there: no path that holds the tables' lock takes the
-//! scheduler's.  The interest list's own lock is the third on that path and
-//! the order is always this family's first, which is what makes the copy a
-//! scan reads a copy rather than a hold.
+//! A readiness question takes the registry's lock, and the registry's comes
+//! before the scheduler's everywhere: a handler asks who owns a descriptor,
+//! and a signal descriptor asks what is pending, both with the registry held.
+//! A scan inside the park's recheck took the two the other way round, which is
+//! a deadlock between two CPUs and, for a signal descriptor, between one CPU
+//! and itself.  So the scan runs first, and the recheck compares one number:
+//! the instance's count of wakes, read before the scan.  A wake that arrived
+//! in between moved it, and the scan is made again.
 
 use abi::Error;
 use abi::epoll as epoll_abi;
@@ -126,7 +127,7 @@ fn ctl(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
             if let Some(object) = removed.object {
                 crate::epoll::unregister(object, epoll.key());
             }
-            let woken = crate::scheduler::wake_object(epoll.key(), usize::MAX);
+            let woken = epoll.wake();
             if woken > 0 {
                 // SAFETY: the boot's own IPI path, installed before any
                 // program ran.
@@ -183,9 +184,9 @@ fn ctl(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
     // never changes and there is nothing to fan out to; every other kind
     // registers, and that is what makes the wake reach this instance.
     if let Some(object) = object {
-        crate::epoll::register(object, epoll.key());
+        crate::epoll::register(object, epoll.instance());
     }
-    let woken = crate::scheduler::wake_object(epoll.key(), usize::MAX);
+    let woken = epoll.wake();
     if woken > 0 {
         // SAFETY: the boot's own IPI path, installed before any program ran.
         unsafe { arch::send_ipi_to_others() };
@@ -202,8 +203,8 @@ fn ctl(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
 
 /// Serve `EpollWait(epfd, events, max, timeout)`: the descriptors ready now.
 ///
-/// The scan is the park's recheck, so a wake that fires the instance's key
-/// retries the call and the retry is the scan that sees the change.  A
+/// The park's recheck is the instance's count of wakes, and a wake that fires
+/// the key retries the call, so the retry is the scan that sees the change.  A
 /// wake that fired for an entry that is not ready any more is a spurious
 /// wakeup this scan absorbs, and a timeout is the deadline the park
 /// carries, ended by the same pass that ends a `Sleep`.
@@ -267,64 +268,25 @@ fn wait(call: arch::CallFrame, frame: &mut arch::Context, caller: Option<u32>) -
     }
 
     let mut ready: [Ready; ANSWER_EVENTS] = [Ready { events: 0, data: 0 }; ANSWER_EVENTS];
-    let mut found = 0usize;
-    let mut dropped_dead = alloc::vec::Vec::new();
 
     let key = epoll.key();
-    let outcome = crate::scheduler::block_on_object(key, deadline, frame, || {
-        found = 0;
-        dropped_dead.clear();
-        for interest in epoll.interest() {
-            if found >= max_events {
-                break;
-            }
-            let readiness = crate::syscall::table::readiness_of_for(interest.descriptor, caller);
-            if readiness == abi::fs::POLL_ERR {
-                // The descriptor names nothing any more: the entry is
-                // dropped and its registration taken back, because a
-                // descriptor number a later open reuses is a stranger.  The
-                // key the entry kept is what makes the taking back possible.
-                dropped_dead.push(interest);
-                continue;
-            }
-            let mut reported = 0u32;
-            if readiness & abi::fs::POLL_IN != 0 && interest.events & epoll_abi::EPOLL_IN != 0 {
-                reported |= epoll_abi::EPOLL_IN;
-            }
-            if readiness & abi::fs::POLL_OUT != 0 && interest.events & epoll_abi::EPOLL_OUT != 0 {
-                reported |= epoll_abi::EPOLL_OUT;
-            }
-            if reported == 0 {
-                continue;
-            }
-            ready[found] = Ready {
-                events: reported,
-                data: interest.data,
-            };
-            found += 1;
+    let outcome = loop {
+        let seen = epoll.wakes();
+        let found = scan(&epoll, caller, &mut ready[..max_events]);
+        // A zero timeout answers now rather than parking; anything else with
+        // nothing ready parks, and the wake or the expiry retries the call.
+        // The expiry's own answer is the re-entry's, through the wait slot the
+        // deadline was stored in.
+        if found > 0 || timeout == 0 {
+            break Some(found);
         }
-        if found > 0 {
-            return Some(found);
+        let moved = crate::scheduler::block_on_object(key, deadline, frame, || {
+            (epoll.wakes() != seen).then_some(())
+        });
+        if moved.is_none() {
+            break None;
         }
-        // Nothing ready.  A zero timeout answers now rather than parking;
-        // anything else parks, and the wake or the expiry retries this
-        // scan.  The expiry's own answer is the re-entry's, through the
-        // wait slot the deadline was stored in.
-        if timeout == 0 {
-            return Some(0);
-        }
-        None
-    });
-
-    for dead in &dropped_dead {
-        let removed = epoll.remove(dead.descriptor);
-        if let (Some(_), Some(object)) = (removed, dead.object) {
-            crate::epoll::unregister(object, epoll.key());
-        }
-        arch::serial::write_str("protofire: epoll dropped a dead interest, descriptor ");
-        arch::serial::write_u32(dead.descriptor as u32);
-        arch::serial::write_str("\n");
-    }
+    };
 
     let Some(count) = outcome else {
         // Parked, with the wait slot holding the deadline the expiry will
@@ -363,4 +325,51 @@ fn wait(call: arch::CallFrame, frame: &mut arch::Context, caller: Option<u32>) -
         arch::serial::write_str(" descriptor(s)\n");
     }
     CallOutcome::Return(count)
+}
+
+/// Fill `ready` with what the instance's interests answer now, and answer how
+/// many entries that was.
+///
+/// An entry whose descriptor names nothing any more, or names another object,
+/// is dropped and its registration taken back: a descriptor number a later
+/// open reuses is a stranger.  The key the entry kept is what makes the taking
+/// back possible.
+fn scan(epoll: &crate::epoll::Epoll, caller: Option<u32>, ready: &mut [Ready]) -> usize {
+    let mut found = 0usize;
+    for interest in epoll.interest() {
+        if found >= ready.len() {
+            break;
+        }
+        let readiness = crate::syscall::table::readiness_of_interest(
+            interest.descriptor,
+            interest.object,
+            caller,
+        );
+        if readiness == abi::fs::POLL_ERR {
+            let removed = epoll.remove(interest.descriptor);
+            if let (Some(_), Some(object)) = (removed, interest.object) {
+                crate::epoll::unregister(object, epoll.key());
+            }
+            arch::serial::write_str("protofire: epoll dropped a dead interest, descriptor ");
+            arch::serial::write_u32(interest.descriptor as u32);
+            arch::serial::write_str("\n");
+            continue;
+        }
+        let mut reported = 0u32;
+        if readiness & abi::fs::POLL_IN != 0 && interest.events & epoll_abi::EPOLL_IN != 0 {
+            reported |= epoll_abi::EPOLL_IN;
+        }
+        if readiness & abi::fs::POLL_OUT != 0 && interest.events & epoll_abi::EPOLL_OUT != 0 {
+            reported |= epoll_abi::EPOLL_OUT;
+        }
+        if reported == 0 {
+            continue;
+        }
+        ready[found] = Ready {
+            events: reported,
+            data: interest.data,
+        };
+        found += 1;
+    }
+    found
 }

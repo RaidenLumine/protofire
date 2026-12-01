@@ -23,6 +23,10 @@
 //! `Vec` scanned linearly, and the cost is the fan-in the instances asked
 //! for.
 
+use core::sync::atomic::AtomicUsize;
+use core::sync::atomic::Ordering;
+
+use alloc::sync::Arc;
 #[cfg(test)]
 use alloc::vec;
 use alloc::vec::Vec;
@@ -56,12 +60,49 @@ pub struct Interest {
     pub object: Option<WaitKey>,
 }
 
+/// What a wake needs to know about an instance: the key its waits park on, and
+/// the count of wakes it has been sent.
+///
+/// The count is what lets a scan run **outside** the scheduler's lock.  A wait
+/// reads it, scans, and parks only if it has not moved, with that last
+/// comparison made under the lock every wake takes.  A wake moves the count
+/// before it takes the lock, so it is either seen by the comparison or finds
+/// the task already parked; there is no third order.
+#[derive(Debug, Clone)]
+pub struct Instance {
+    key: WaitKey,
+    wakes: Arc<AtomicUsize>,
+}
+
+impl Instance {
+    fn new() -> Instance {
+        Instance {
+            key: WaitKey::issue(),
+            wakes: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    /// What a wait on this instance is filed under.
+    pub fn key(&self) -> WaitKey {
+        self.key
+    }
+
+    /// Record a wake, before the keyed wake itself is made.
+    pub fn note_wake(&self) {
+        self.wakes.fetch_add(1, Ordering::AcqRel);
+    }
+
+    fn wakes(&self) -> usize {
+        self.wakes.load(Ordering::Acquire)
+    }
+}
+
 /// An epoll instance: an interest list and the key its waits park on.
 pub struct Epoll {
     /// What this instance is interested in, in the order it was added.
     interest: Mutex<Vec<Interest>>,
-    /// What a wait on this instance is filed under.
-    key: WaitKey,
+    /// What a wait on this instance is filed under, and its count of wakes.
+    instance: Instance,
 }
 
 impl Epoll {
@@ -69,13 +110,30 @@ impl Epoll {
     pub fn new() -> Epoll {
         Epoll {
             interest: Mutex::new(Vec::new()),
-            key: WaitKey::issue(),
+            instance: Instance::new(),
         }
     }
 
     /// What a wait on this instance is filed under.
     pub fn key(&self) -> WaitKey {
-        self.key
+        self.instance.key
+    }
+
+    /// The handle a registration keeps, which is what a wake reaches through.
+    pub fn instance(&self) -> &Instance {
+        &self.instance
+    }
+
+    /// How many wakes this instance has been sent, read before a scan and
+    /// compared again before a park.
+    pub fn wakes(&self) -> usize {
+        self.instance.wakes()
+    }
+
+    /// Wake whatever waits on this instance, counting the wake first.
+    pub fn wake(&self) -> usize {
+        self.instance.note_wake();
+        crate::scheduler::wake_object(self.key(), usize::MAX)
     }
 
     /// Add one interest, or answer `false` when the descriptor is already in
@@ -121,10 +179,9 @@ impl Epoll {
 
     /// A copy of the interest list, for a scan that must not hold this lock.
     ///
-    /// The scan runs inside the scheduler's lock and takes the tables' lock
-    /// for each readiness question; this lock is the third one on that path
-    /// and the order is always this module's first, so the scan reads a copy
-    /// and answers, and nothing holds this lock across a question.
+    /// The scan takes the tables' lock for each readiness question, and the
+    /// order is always this module's first, so the scan reads a copy and
+    /// answers, and nothing holds this lock across a question.
     pub fn interest(&self) -> Vec<Interest> {
         self.interest.lock().clone()
     }
@@ -142,7 +199,7 @@ impl Drop for Epoll {
         // wake to nobody: a lookup every later fire pays for and an answer
         // nothing receives.  The table's own accounting, run from the
         // object's death, the way an exit releases the descriptors it owns.
-        unregister_instance(self.key);
+        unregister_instance(self.instance.key);
     }
 }
 
@@ -152,14 +209,14 @@ impl Drop for Epoll {
 /// instance's list, not a directory's, and the scan is the cost of the
 /// lookup.  When it outgrows that, the change is inside this module and
 /// nothing above it moves.
-static REGISTRATIONS: Mutex<Vec<(WaitKey, Vec<WaitKey>)>> = Mutex::new(Vec::new());
+static REGISTRATIONS: Mutex<Vec<(WaitKey, Vec<Instance>)>> = Mutex::new(Vec::new());
 
 /// Register `instance` as interested in `object`.
 ///
 /// A second registration of the same pair is nothing: the wake reaches the
 /// instance once either way, and a list of duplicates would only make the
 /// walk answer the same wake twice.
-pub fn register(object: WaitKey, instance: WaitKey) {
+pub fn register(object: WaitKey, instance: &Instance) {
     let mut table = REGISTRATIONS.lock();
     let row = match table.iter_mut().find(|(held, _)| *held == object) {
         Some(row) => row,
@@ -168,8 +225,8 @@ pub fn register(object: WaitKey, instance: WaitKey) {
             table.last_mut().unwrap()
         }
     };
-    if !row.1.contains(&instance) {
-        row.1.push(instance);
+    if !row.1.iter().any(|held| held.key == instance.key) {
+        row.1.push(instance.clone());
     }
 }
 
@@ -179,7 +236,7 @@ pub fn unregister(object: WaitKey, instance: WaitKey) {
     let Some(row) = table.iter_mut().find(|(held, _)| *held == object) else {
         return;
     };
-    row.1.retain(|held| *held != instance);
+    row.1.retain(|held| held.key != instance);
     // A row with no instances left is the same dead weight: an object key
     // that would be scanned on every fire and answer nothing for ever.
     if row.1.is_empty() {
@@ -194,7 +251,7 @@ pub fn unregister(object: WaitKey, instance: WaitKey) {
 pub fn unregister_instance(instance: WaitKey) {
     let mut table = REGISTRATIONS.lock();
     for row in table.iter_mut() {
-        row.1.retain(|held| *held != instance);
+        row.1.retain(|held| held.key != instance);
     }
     table.retain(|(_, instances)| !instances.is_empty());
 }
@@ -217,7 +274,8 @@ pub fn unregister_instance(instance: WaitKey) {
 pub fn fire(object: WaitKey) -> usize {
     let instances = registered(object);
     for instance in instances.iter() {
-        crate::scheduler::wake_object(*instance, usize::MAX);
+        instance.note_wake();
+        crate::scheduler::wake_object(instance.key, usize::MAX);
     }
     instances.len()
 }
@@ -227,8 +285,9 @@ pub fn fire(object: WaitKey) -> usize {
 /// The lookup [`fire`] is built on, named for the one caller that must not
 /// use `fire`: the expiry pass runs with the scheduler's lock already held,
 /// and `fire`'s wake would take that lock again.  It takes the instance
-/// list and wakes them itself, on the scheduler it already holds.
-pub fn registered(object: WaitKey) -> Vec<WaitKey> {
+/// list and wakes them itself, on the scheduler it already holds, and it owes
+/// each the same [`Instance::note_wake`] first.
+pub fn registered(object: WaitKey) -> Vec<Instance> {
     REGISTRATIONS
         .lock()
         .iter()
@@ -276,8 +335,8 @@ mod tests {
         let pipe = crate::pipe::Pipe::new(64);
         let first = Epoll::new();
         let second = Epoll::new();
-        register(pipe.key(), first.key());
-        register(pipe.key(), second.key());
+        register(pipe.key(), first.instance());
+        register(pipe.key(), second.instance());
 
         assert_eq!(fire(pipe.key()), 2, "the wake reached for both");
         // The answer is the width, the registrations, and not how many tasks
@@ -294,8 +353,8 @@ mod tests {
         let pipe = crate::pipe::Pipe::new(64);
         let first = Epoll::new();
         let second = Epoll::new();
-        register(pipe.key(), first.key());
-        register(pipe.key(), second.key());
+        register(pipe.key(), first.instance());
+        register(pipe.key(), second.instance());
         unregister(pipe.key(), first.key());
 
         assert_eq!(fire(pipe.key()), 1, "the remaining instance woke");
@@ -309,7 +368,7 @@ mod tests {
     fn a_dropped_instance_leaves_no_registration_behind() {
         let pipe = crate::pipe::Pipe::new(64);
         let instance = Epoll::new();
-        register(pipe.key(), instance.key());
+        register(pipe.key(), instance.instance());
         assert_eq!(fire(pipe.key()), 1, "reachable while it lives");
         drop(instance);
 
@@ -322,7 +381,7 @@ mod tests {
     fn closing_an_object_fires_its_instances_and_takes_its_rows_back() {
         let pipe = crate::pipe::Pipe::new(64);
         let instance = Epoll::new();
-        register(pipe.key(), instance.key());
+        register(pipe.key(), instance.instance());
 
         assert_eq!(close_registrations(pipe.key()), 1);
         assert_eq!(fire(pipe.key()), 0, "the rows are gone");
@@ -399,11 +458,33 @@ mod tests {
         // host and the fan-out has nobody to fan to, so the answer is zero.
         assert_eq!(notify(pipe.key()), 0);
 
-        register(pipe.key(), instance.key());
+        register(pipe.key(), instance.instance());
         assert_eq!(
             notify(pipe.key()),
             1,
             "the fan-out's width, added to the keyed wake's count"
         );
+    }
+
+    /// A wake moves the instance's count whether or not anything was parked,
+    /// which is what a wait that scanned before the wake compares against.
+    #[test]
+    fn a_wake_is_counted_for_the_wait_that_has_not_parked_yet() {
+        let pipe = crate::pipe::Pipe::new(64);
+        let instance = Epoll::new();
+        register(pipe.key(), instance.instance());
+
+        let before = instance.wakes();
+        fire(pipe.key());
+        assert_ne!(instance.wakes(), before, "the fan-out counts");
+
+        let before = instance.wakes();
+        instance.wake();
+        assert_ne!(instance.wakes(), before, "and so does a changed list");
+
+        let stranger = crate::pipe::Pipe::new(64);
+        let before = instance.wakes();
+        fire(stranger.key());
+        assert_eq!(instance.wakes(), before, "another object's wake does not");
     }
 }

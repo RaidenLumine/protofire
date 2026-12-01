@@ -4214,3 +4214,57 @@ mod rights_tests {
         assert_eq!(table.rights_at(number), Some(rights::HANDLE_RIGHT_READ));
     }
 }
+
+/// An epoll interest is about an object, and a slot that holds another one
+/// answers it the way an empty slot does.
+#[test]
+fn an_interest_does_not_follow_a_descriptor_to_another_object() {
+    let mut table = mounted();
+    let first = Arc::new(crate::eventfd::EventFd::new());
+    let key = Some(first.key());
+    first.add(1).expect("a counter takes one");
+    let slot = table
+        .insert(Descriptor::Event {
+            event: first,
+            owner: 7,
+        })
+        .expect("room");
+    assert_ne!(
+        table.readiness_of_interest(slot, key, Some(7)) & fs_abi::POLL_IN,
+        0,
+        "the object it was added for is ready"
+    );
+
+    table.close(slot).expect("close");
+    assert_eq!(
+        table.readiness_of_interest(slot, key, Some(7)),
+        fs_abi::POLL_ERR,
+        "an empty slot"
+    );
+
+    let second = Arc::new(crate::eventfd::EventFd::new());
+    second.add(1).expect("a counter takes one");
+    let reused = table
+        .insert(Descriptor::Event {
+            event: second,
+            owner: 7,
+        })
+        .expect("room");
+    assert_eq!(reused, slot, "the lowest free slot is the one just closed");
+    assert_eq!(
+        table.readiness_of_interest(slot, key, Some(7)),
+        fs_abi::POLL_ERR,
+        "a ready stranger in the slot is not the interest's object"
+    );
+
+    table.close(slot).expect("close");
+    let reused = table
+        .insert(Descriptor::Signal { mask: 2, owner: 7 })
+        .expect("room");
+    assert_eq!(reused, slot);
+    assert_eq!(
+        table.readiness_of_interest(slot, key, Some(7)),
+        fs_abi::POLL_ERR,
+        "and a descriptor no interest may name is never asked"
+    );
+}

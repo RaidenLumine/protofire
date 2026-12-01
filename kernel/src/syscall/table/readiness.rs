@@ -40,15 +40,29 @@ impl SyscallTable {
         self.readiness_of(descriptor, caller)
     }
 
+    /// How ready a descriptor is, if it still names the object an epoll
+    /// interest was added for.
+    pub(crate) fn readiness_of_interest(
+        &self,
+        descriptor: usize,
+        object: Option<crate::scheduler::task::WaitKey>,
+        caller: Option<u32>,
+    ) -> u16 {
+        let held = self
+            .descriptors
+            .get(descriptor)
+            .and_then(|slot| slot.as_ref())
+            .map(Descriptor::interest_key);
+        match held {
+            Some(Ok(key)) if key == object => self.readiness_of(descriptor, caller),
+            _ => fs_abi::POLL_ERR,
+        }
+    }
+
     /// How ready a descriptor is, without the ownership check.
     ///
-    /// The scan of an epoll instance asks this, and the scan runs with the
-    /// scheduler's lock held, which the ownership walk cannot do: the walk
-    /// takes the scheduler's lock itself, and taking it again is a spin that
-    /// never ends, measured as a boot that froze at its first parked wait.
-    /// The ownership was checked where the interest was added, which is the
-    /// check that matters; this question is only ever asked about entries
-    /// that check already admitted.
+    /// The two callers have made theirs: [`Self::readiness_at`] one line
+    /// above, and an epoll scan where the interest was added.
     pub(crate) fn readiness_of(&self, descriptor: usize, caller: Option<u32>) -> u16 {
         let Some(slot) = self
             .descriptors

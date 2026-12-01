@@ -94,7 +94,8 @@ impl Scheduler {
             woken += 1;
             if let Some(object) = object {
                 for instance in crate::epoll::registered(object) {
-                    self.wake_key(WaitKeyKind::Object(instance), usize::MAX);
+                    instance.note_wake();
+                    self.wake_key(WaitKeyKind::Object(instance.key()), usize::MAX);
                 }
             }
         }

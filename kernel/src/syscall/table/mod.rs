@@ -330,6 +330,22 @@ pub(crate) enum Descriptor {
 /// The clone is of the **handle**, not of the descriptor number: the child gets
 /// its own slot, and closing one process's end leaves the other's alone.
 impl Descriptor {
+    /// What an epoll interest on this descriptor registers for.
+    ///
+    /// [`interest_key_at`] states what the three answers mean.  Everything the
+    /// last arm covers either carries no key or is an instance itself, whose
+    /// readiness is the scan's own answer and not a slot's.
+    fn interest_key(&self) -> Result<Option<crate::scheduler::task::WaitKey>> {
+        match self {
+            Descriptor::File { .. } => Ok(None),
+            Descriptor::Pipe { end, .. } => Ok(Some(end.pipe().key())),
+            Descriptor::Event { event, .. } => Ok(Some(event.key())),
+            Descriptor::Timer { timer, .. } => Ok(Some(timer.key())),
+            Descriptor::Mq { queue, .. } => Ok(Some(queue.key())),
+            _ => Err(Error::InvalidArgument),
+        }
+    }
+
     fn for_owner(&self, owner: u32) -> Descriptor {
         match self {
             Descriptor::File {
@@ -883,18 +899,6 @@ pub fn readiness_for(descriptor: usize, caller: Option<u32>) -> u16 {
     })
 }
 
-/// How ready a descriptor is, without the ownership walk.
-///
-/// The scan's facade, and the one the epoll wait uses: it runs with the
-/// scheduler's lock held, and the walk `readiness_for` does would take that
-/// lock again.  The ownership was the `epoll_ctl` that added the interest's
-/// check; this answers only about entries that check admitted.
-pub fn readiness_of_for(descriptor: usize, caller: Option<u32>) -> u16 {
-    REGISTRY.lock().as_ref().map_or(fs_abi::POLL_ERR, |table| {
-        table.readiness_of(descriptor, caller)
-    })
-}
-
 /// The epoll instance a descriptor names, if it names one.
 ///
 /// A clone of the `Arc`, for the reason [`timer_at`] clones a timer's: the
@@ -944,16 +948,28 @@ pub fn interest_key_at(
         .get(descriptor)
         .and_then(|slot| slot.as_ref())
         .ok_or(abi::Error::InvalidArgument)?;
-    match slot {
-        Descriptor::File { .. } => Ok(None),
-        Descriptor::Pipe { end, .. } => Ok(Some(end.pipe().key())),
-        Descriptor::Event { event, .. } => Ok(Some(event.key())),
-        Descriptor::Timer { timer, .. } => Ok(Some(timer.key())),
-        Descriptor::Mq { queue, .. } => Ok(Some(queue.key())),
-        // Everything else either carries no key or is an instance itself,
-        // whose readiness is the scan's own answer and not a slot's.
-        _ => Err(abi::Error::InvalidArgument),
-    }
+    slot.interest_key()
+}
+
+/// How ready the object behind an epoll interest is.
+///
+/// The interest names a descriptor and the object it named when it was added,
+/// and the two part ways when the descriptor is closed: the next open takes
+/// the slot, and what answers there is a stranger the interest never asked
+/// about.  A slot whose object is not the interest's answers `POLL_ERR`, the
+/// same answer as an empty one, and the scan drops the entry.
+///
+/// Asked with no lock held.  The registry's is taken here and a readiness
+/// question may take the scheduler's inside it, which is the one order this
+/// kernel keeps the two in.
+pub fn readiness_of_interest(
+    descriptor: usize,
+    object: Option<crate::scheduler::task::WaitKey>,
+    caller: Option<u32>,
+) -> u16 {
+    REGISTRY.lock().as_ref().map_or(fs_abi::POLL_ERR, |table| {
+        table.readiness_of_interest(descriptor, object, caller)
+    })
 }
 
 /// Close a descriptor for the process that holds it.
