@@ -661,6 +661,24 @@ impl Scheduler {
         Some(tid)
     }
 
+    /// Whether the running task may replace its process's image.
+    ///
+    /// Only a task that is the whole process may.  A sibling would go on
+    /// running at addresses that name the new image, on a stack the old one
+    /// held, through a root this call frees.  POSIX ends every other thread;
+    /// this kernel does not do that yet, and a refusal the program can see is
+    /// the honest answer until it does.
+    #[cfg(target_os = "none")]
+    pub(crate) fn may_exec(&self, cpu: usize) -> bool {
+        let Some(index) = self.running.get(cpu).copied().flatten() else {
+            return false;
+        };
+        let Some(task) = self.tasks.get(index) else {
+            return false;
+        };
+        task.space.is_some() && self.surviving_thread(index, task.pid).is_none()
+    }
+
     #[cfg(target_os = "none")]
     pub fn exec_current(
         &mut self,
@@ -698,21 +716,15 @@ impl Scheduler {
             unsafe { space.release() };
             return Err(abi::Error::InternalError);
         };
-        // A spawned thread holds none of its process's space, and an `exec`
-        // from one would make this task a **second** holder of that process's
-        // pages while its sibling still ran the old image in them.  POSIX
-        // answers this by ending every other thread of the process; this
-        // kernel does not do that yet, and a refusal the program can see is
-        // the honest answer until it does.
-        //
-        // Measured to matter: without this, `task.space.replace` would leave
-        // the sibling's pages owned by two tasks, and whichever exited first
-        // would free what the other was still running.
+        // `may_exec` refused a spawned thread and a thread with siblings before
+        // anything was built, and only this task can have changed that since.
+        // The arm stays because the replacement below would otherwise leave the
+        // process's pages owned by two tasks, and whichever exited first would
+        // free what the other was still running.
         //
         // `InvalidArgument` and not `OutOfMemory`: nothing about the pool is
-        // wrong here, the caller is a thread and the call is one a thread may
-        // not make.  A program that retried on `OutOfMemory` would retry for
-        // ever.
+        // wrong here, and a program that retried on `OutOfMemory` would retry
+        // for ever.
         if task.space.is_none() {
             // SAFETY: this space was built by the call chain above and no
             // instruction since could have installed it, which is

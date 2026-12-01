@@ -1663,6 +1663,13 @@ pub fn exec_current(
     // closing the close-on-exec descriptors touches the registry: both take
     // the registry's lock, and a handler running under that lock takes this
     // one.  Two locks taken in one order everywhere cannot deadlock.
+    //
+    // The refusal comes before both.  An exec that is not going to happen must
+    // not have closed the caller's close-on-exec descriptors on the way.
+    let cpu = this_cpu();
+    if !with_scheduler(|scheduler| scheduler.as_ref().is_some_and(|s| s.may_exec(cpu))) {
+        return Err(abi::Error::InvalidArgument);
+    }
     let built = Scheduler::build_image_space(path, arguments)?;
     let closed = match current_pid() {
         Some(pid) => crate::syscall::close_on_exec(pid),
@@ -1677,7 +1684,6 @@ pub fn exec_current(
         arch::serial::write_u32(closed as u32);
         arch::serial::write_str(" close-on-exec descriptor(s)\n");
     }
-    let cpu = this_cpu();
     with_scheduler(|scheduler| {
         let Some(scheduler) = scheduler.as_mut() else {
             // SAFETY: built for this call; nothing has installed it.

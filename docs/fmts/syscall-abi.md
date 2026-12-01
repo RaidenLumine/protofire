@@ -272,7 +272,8 @@ The calls a ring-3 program can make today, and the slots each carries:
   refused.  The two extent values are absolute rather than distances, and their
   answer is the first byte of data or of a hole at or after the offset.
 - **`ExecProcess`**, `a0` the path, a NUL-terminated string in the caller's
-  memory naming the file the process becomes; `a1`-`a5` reserved zero.
+  memory naming the file the process becomes; `a1`-`a5` reserved zero.  A
+  process with more than one thread is refused, and keeps every descriptor.
 - **`Mmap`**, `a0` an address hint, or zero for "anywhere"; `a1` the length in
   bytes; `a2` a `PROT_*` set; `a3` a `MAP_*` set that has to name anonymous
   private memory; `a4`-`a5` reserved zero.  Answers the base address, which is

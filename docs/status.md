@@ -99,6 +99,7 @@ This section is the record of what a contributor reported and what closed it.
   - *A fault released nothing*, and one thread's exit released what its siblings
     held.
   - *A `fork` lost the caller's directory*, its name and its arguments.
+  - *An `exec` left sibling threads running* in the new image.
 
 - **The pipe demonstration's ordering is a time window, not an event.**  Fixed
   without adding a syscall flag or touching any other pipe in the system:
