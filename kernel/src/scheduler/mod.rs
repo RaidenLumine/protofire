@@ -910,6 +910,7 @@ pub fn preempt(frame: &mut arch::Context) {
     }
 
     let cpu = this_cpu();
+    let mut outcome = None;
     with_scheduler(|scheduler| {
         let Some(scheduler) = scheduler else {
             return;
@@ -927,8 +928,16 @@ pub fn preempt(frame: &mut arch::Context) {
             }
             return;
         }
-        let _ = scheduler.schedule(cpu, frame, false);
+        outcome = Some(scheduler.schedule(cpu, frame, false));
     });
+    // `Exit` is "nothing was installed": the frame still describes a task this
+    // CPU no longer holds, and the kernel's root is under it.  The question
+    // above is the selection's own, so this does not happen; returning to the
+    // program if it did would be a fetch through a table that has no program
+    // in it, so the CPU looks for work instead.
+    if matches!(outcome, Some(arch::CallOutcome::Exit)) {
+        switch_without_saving(frame);
+    }
 }
 
 /// Put the running program to sleep for `microseconds`.

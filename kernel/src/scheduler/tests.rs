@@ -1708,6 +1708,31 @@ fn a_pin_applies_to_every_thread_of_a_process() {
     );
 }
 
+/// A task pinned elsewhere is not work this CPU can be preempted for.
+///
+/// The predicate and the selection have to agree.  When only the second looked
+/// at affinity, a tick on a CPU whose one program had just been pinned away was
+/// told there was another task to run, found none, and resumed the program with
+/// the kernel's root installed.
+#[test]
+fn a_task_pinned_elsewhere_is_not_other_work_for_this_cpu() {
+    let mut scheduler = Scheduler::new();
+    scheduler.add(Task::without_space("running"));
+    scheduler.add(Task::without_space("pinned"));
+    scheduler.tasks[1].cpu_affinity = 0b10;
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+
+    assert!(!scheduler.has_other_runnable(0), "not on this CPU");
+    assert!(scheduler.has_other_runnable(1), "and on its own it is");
+
+    scheduler.tasks[0].cpu_affinity = 0b10;
+    assert!(
+        !scheduler.has_selectable(0),
+        "nor is it work an idle CPU waits for"
+    );
+    assert!(scheduler.has_selectable(1));
+}
+
 /// A process ends with its last thread, and exactly one thread is the last.
 ///
 /// The middle assertion is the one two CPUs need: a sibling that has begun to

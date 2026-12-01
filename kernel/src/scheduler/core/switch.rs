@@ -511,7 +511,7 @@ impl Scheduler {
                 // had not.
                 if task.state != State::Runnable
                     || self.is_running_elsewhere(cpu, candidate)
-                    || task.cpu_affinity & (1u64 << (cpu % 64)) == 0
+                    || !Self::may_run_on(task, cpu)
                 {
                     continue;
                 }

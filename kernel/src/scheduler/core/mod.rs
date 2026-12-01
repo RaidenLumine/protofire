@@ -575,17 +575,28 @@ impl Scheduler {
         Some((pid, !another))
     }
 
+    /// Whether `cpu` is one a task may run on.
+    fn may_run_on(task: &Task, cpu: usize) -> bool {
+        task.cpu_affinity & (1u64 << (cpu % 64)) != 0
+    }
+
     /// Whether a task other than the current one can run.
     ///
     /// A preemption with only one program is a timer tick, not a switch: the
     /// frame would be replaced with the same task's context and the total would
     /// count ticks instead of switches.
+    ///
+    /// "Can run" means on this CPU.  A question that ignored affinity was
+    /// answered yes by a task pinned elsewhere, the selection that followed
+    /// found nobody, and the tick returned to the interrupted program with the
+    /// kernel's root installed under it.
     pub fn has_other_runnable(&self, cpu: usize) -> bool {
         let mine = self.running.get(cpu).copied().flatten();
         self.tasks.iter().enumerate().any(|(index, task)| {
             index != mine.unwrap_or(usize::MAX)
                 && task.state == State::Runnable
                 && !self.is_running_elsewhere(cpu, index)
+                && Self::may_run_on(task, cpu)
         })
     }
 
@@ -645,7 +656,9 @@ impl Scheduler {
     /// had.
     pub fn has_selectable(&self, cpu: usize) -> bool {
         self.tasks.iter().enumerate().any(|(index, task)| {
-            task.state == State::Runnable && !self.is_running_elsewhere(cpu, index)
+            task.state == State::Runnable
+                && !self.is_running_elsewhere(cpu, index)
+                && Self::may_run_on(task, cpu)
         })
     }
 

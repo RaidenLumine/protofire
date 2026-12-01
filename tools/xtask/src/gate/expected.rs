@@ -339,6 +339,10 @@ impl Machine {
                 // identifier does not follow from this interface's MAC.
                 "slaac configured nothing",
                 "which is not the identifier this mac makes",
+                // A fault with no process to charge it to: a CPU returned to a
+                // program it no longer held, with the kernel's root installed.
+                // The boot goes on to its end, so only this keeps it out.
+                "protofire: process 0 died from a fault",
             ],
             Self::Riscv64Aia => &[
                 // The same two SLAAC failures as the other machines: this
@@ -347,6 +351,7 @@ impl Machine {
                 "slaac configured nothing",
                 "which is not the identifier this mac makes",
                 "NOT delivered and claimed",
+                "protofire: process 0 died from a fault",
                 // A delivery nobody claimed is silenced by the trap path, and
                 // on this machine that means a wired source or a message
                 // identity the boot did not expect.  The line is not fatal, so
