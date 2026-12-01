@@ -220,13 +220,15 @@ fn receive(call: arch::CallFrame, frame: &mut arch::Context, caller: Option<u32>
     if length == 0 || !crate::address_space::user_range(buffer, length, true) {
         return CallOutcome::Return(encode_error(Error::InvalidArgument));
     }
-    // SAFETY: the range is inside the user window and not empty, which
-    // `user_range` checked, and the pages behind it are mapped in the
-    // calling task's own root.
-    let destination = unsafe { core::slice::from_raw_parts_mut(buffer as *mut u8, length) };
+    // The take runs under the scheduler's lock, so it fills a kernel buffer:
+    // the queue's own bound is enough, because no message is longer.
+    let mut bytes = match super::bounce_buffer(length, queue.max_message()) {
+        Ok(bytes) => bytes,
+        Err(error) => return CallOutcome::Return(encode_error(error)),
+    };
     let key = queue.key();
     let outcome = crate::scheduler::block_on_object(key, None, frame, || {
-        queue.try_receive(destination).ok().flatten()
+        queue.try_receive(&mut bytes).ok().flatten()
     });
     let Some(count) = outcome else {
         // Parked, empty, and the retried receive is the one that takes.
@@ -236,6 +238,7 @@ fn receive(call: arch::CallFrame, frame: &mut arch::Context, caller: Option<u32>
         }
         return crate::scheduler::switch_without_saving(frame);
     };
+    super::copy_to_user(buffer, &bytes[..count]);
     let woken = crate::epoll::notify(key);
     if woken > 0 {
         // SAFETY: the boot's own IPI path, installed before any program ran.

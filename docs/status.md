@@ -78,6 +78,14 @@ This section is the record of what a contributor reported and what closed it.
 
 **Fixed.**
 
+- **Defects an outside audit found, none of which a gate could see.**  Each is
+  named at the code that changed, and the list is here because what they have in
+  common is the finding: every one sat behind a green gate, on a path no boot
+  program takes.
+
+  - *A parked read filled the program's buffer under the scheduler's lock*, and
+    the fault that makes a shared page writable takes that lock to resolve.
+
 - **The pipe demonstration's ordering is a time window, not an event.**  Fixed
   without adding a syscall flag or touching any other pipe in the system:
 

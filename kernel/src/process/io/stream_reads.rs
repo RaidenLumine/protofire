@@ -6,6 +6,10 @@
 //! One slice of `serve_io`: `None` means this family does not serve the
 //! number and the dispatcher tries the next one.
 
+use super::BOUNCE_MAX;
+use super::bounce_buffer;
+use super::copy_to_user;
+
 pub(super) fn serve_stream_reads(
     call: arch::CallFrame,
     frame: &mut arch::Context,
@@ -51,17 +55,16 @@ pub(super) fn serve_stream_reads(
                 abi::Error::InvalidArgument,
             )));
         };
-        // SAFETY: the range is inside the user window and not empty, which
-        // `user_range` checked, and the pages behind it are mapped in the
-        // calling task's own root.  The stream's receive
-        // writes the buffer and nothing past it.
-        let destination = unsafe { core::slice::from_raw_parts_mut(buffer as *mut u8, length) };
+        let mut bytes = match bounce_buffer(length, BOUNCE_MAX) {
+            Ok(bytes) => bytes,
+            Err(error) => return Some(CallOutcome::Return(abi::syscall::encode_error(error))),
+        };
 
         crate::net::pump();
-        let mut answer = crate::net::tcp_read(stream, destination);
+        let mut answer = crate::net::tcp_read(stream, &mut bytes);
         if answer == Ok(None) {
             match crate::scheduler::block_unless(frame, || {
-                match crate::net::tcp_read(stream, destination) {
+                match crate::net::tcp_read(stream, &mut bytes) {
                     Ok(None) => None,
                     other => Some(other),
                 }
@@ -78,6 +81,7 @@ pub(super) fn serve_stream_reads(
         }
         return Some(match answer {
             Ok(Some(count)) => {
+                copy_to_user(buffer, &bytes[..count]);
                 arch::serial::write_str("protofire: process ");
                 arch::serial::write_u32(crate::scheduler::current_pid().unwrap_or(0));
                 arch::serial::write_str(" read ");

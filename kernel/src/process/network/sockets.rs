@@ -174,24 +174,19 @@ pub(super) fn serve_sockets(
                 abi::Error::InvalidArgument,
             )));
         };
-        // SAFETY: both ranges are inside the user window and not empty, which
-        // `user_range` checked, and the pages behind them are mapped in the
-        // calling task's own root.  The receive writes the
-        // buffer and the sender record and nothing past them, which is what
-        // the record's length check is for.
-        let destination = unsafe { core::slice::from_raw_parts_mut(buffer as *mut u8, length) };
-        // SAFETY: the sender record passed `user_range` above with the write
-        // flag, so every page of it is writable in this task's own root.
-        let sender =
-            // SAFETY: the sender record passed `user_range` above with the
-            // write flag, so every page of it is writable in this task's root.
-            unsafe { core::slice::from_raw_parts_mut(sender_record as *mut u8, sender_len) };
+        let mut bytes = match bounce_buffer(length, BOUNCE_MAX) {
+            Ok(bytes) => bytes,
+            Err(error) => return Some(CallOutcome::Return(abi::syscall::encode_error(error))),
+        };
+        let mut record = [0u8; abi::network::UDP_SENDER6_RECORD_SIZE];
+        let sender_len = sender_len.min(record.len());
+        let sender = &mut record[..sender_len];
 
         crate::net::pump();
-        let mut answer = receive_datagram_answer(&socket, destination, sender);
+        let mut answer = receive_datagram_answer(&socket, &mut bytes, sender);
         if answer.is_none() {
             answer = crate::scheduler::block_unless(frame, || {
-                receive_datagram_answer(&socket, destination, sender)
+                receive_datagram_answer(&socket, &mut bytes, sender)
             });
         }
         return Some(match answer {
@@ -206,8 +201,10 @@ pub(super) fn serve_sockets(
                 }
                 crate::scheduler::switch_without_saving(frame)
             }
-            Some(status) => {
+            Some((status, filled)) => {
                 if !abi::syscall::is_error_status(status) {
+                    copy_to_user(buffer, &bytes[..status]);
+                    copy_to_user(sender_record, &sender[..filled]);
                     // The sender the record now holds is the line's evidence:
                     // a receive that answered names where its datagram came
                     // from, which a caller can compare against the peer it
@@ -266,15 +263,12 @@ pub(super) fn serve_sockets(
                 abi::Error::InvalidArgument,
             )));
         };
-        // SAFETY: both ranges are inside the user window and not empty, which
-        // `user_range` checked, and the pages behind them are mapped in the
-        // calling task's own root.  The receive writes the
-        // buffer and the sender record and nothing past them.
-        let destination = unsafe { core::slice::from_raw_parts_mut(buffer as *mut u8, length) };
-        let sender =
-            // SAFETY: the sender record passed `user_range` above with the
-            // write flag, so every page of it is writable in this task's root.
-            unsafe { core::slice::from_raw_parts_mut(sender_record as *mut u8, sender_len) };
+        let mut bytes = match bounce_buffer(length, BOUNCE_MAX) {
+            Ok(bytes) => bytes,
+            Err(error) => return Some(CallOutcome::Return(abi::syscall::encode_error(error))),
+        };
+        let mut record = [0u8; 16];
+        let sender = &mut record[..sender_len];
 
         // The card's ring is drained before the question is asked, the same
         // reason the datagram receive drains it: a frame the card is holding
@@ -283,36 +277,40 @@ pub(super) fn serve_sockets(
         let ask = |socket: &alloc::sync::Arc<crate::net::RawSocket>,
                    destination: &mut [u8],
                    sender: &mut [u8]|
-         -> Option<usize> {
+         -> Option<(usize, usize)> {
             match socket.try_recv(destination) {
-                Err(error) => Some(abi::syscall::encode_error(error)),
+                Err(error) => Some((abi::syscall::encode_error(error), 0)),
                 Ok(None) => None,
                 Ok(Some((source, count))) => {
-                    match source {
+                    let filled = match source {
                         net::address::Address::V4(bytes) => {
                             if sender.len() < 4 {
-                                return Some(abi::syscall::encode_error(
-                                    abi::Error::InvalidArgument,
+                                return Some((
+                                    abi::syscall::encode_error(abi::Error::InvalidArgument),
+                                    0,
                                 ));
                             }
                             sender[..4].copy_from_slice(&bytes);
+                            4
                         }
                         net::address::Address::V6(bytes) => {
                             if sender.len() < 16 {
-                                return Some(abi::syscall::encode_error(
-                                    abi::Error::InvalidArgument,
+                                return Some((
+                                    abi::syscall::encode_error(abi::Error::InvalidArgument),
+                                    0,
                                 ));
                             }
                             sender[..16].copy_from_slice(&bytes);
+                            16
                         }
-                    }
-                    Some(count)
+                    };
+                    Some((count, filled))
                 }
             }
         };
-        let mut answer = ask(&socket, destination, sender);
+        let mut answer = ask(&socket, &mut bytes, sender);
         if answer.is_none() {
-            answer = crate::scheduler::block_unless(frame, || ask(&socket, destination, sender));
+            answer = crate::scheduler::block_unless(frame, || ask(&socket, &mut bytes, sender));
         }
         return Some(match answer {
             None => {
@@ -322,8 +320,10 @@ pub(super) fn serve_sockets(
                 }
                 crate::scheduler::switch_without_saving(frame)
             }
-            Some(status) => {
+            Some((status, filled)) => {
                 if !abi::syscall::is_error_status(status) {
+                    copy_to_user(buffer, &bytes[..status]);
+                    copy_to_user(sender_record, &sender[..filled]);
                     arch::serial::write_str("protofire: process ");
                     arch::serial::write_u32(crate::scheduler::current_pid().unwrap_or(0));
                     arch::serial::write_str(" received a raw packet, ");

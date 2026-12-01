@@ -8,8 +8,11 @@
 //! `serve` tries the next one; `Some(outcome)` is the call's answer and ends
 //! the dispatch.
 
+use super::BOUNCE_MAX;
 use super::OPEN_PATH_MAX;
 use super::PROGRAM_OUTPUT;
+use super::bounce_buffer;
+use super::copy_to_user;
 use super::copy_user_path;
 use super::stat_kind_name;
 use super::through_registry;

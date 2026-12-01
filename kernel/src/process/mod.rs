@@ -441,7 +441,50 @@ fn fill_optional_text(
     }
 }
 
-/// Take one datagram from a bound socket, answering the call's status word.
+/// The most bytes one call carries through a kernel buffer.
+///
+/// A datagram is never longer, and a stream or a pipe answers a short read for
+/// the rest, which is what its caller already loops on.
+#[cfg(target_os = "none")]
+const BOUNCE_MAX: usize = 64 * 1024;
+
+/// A kernel buffer for a call that answers bytes, at most `length` long.
+///
+/// A read that parks asks its question again under the scheduler's lock, and a
+/// page a fork shared is writable only through a fault whose resolver takes
+/// that same lock.  Writing the program's buffer from there is a CPU waiting
+/// for itself, and writing it under the object's own lock is the same wait in
+/// two steps: this CPU holds the ring and wants the scheduler, the other holds
+/// the scheduler and wants the ring.  So the bytes land here, and
+/// [`copy_to_user`] moves them once every lock is down.
+///
+/// `OutOfMemory` rather than an abort when the heap has no room: the length is
+/// the program's word.
+#[cfg(target_os = "none")]
+fn bounce_buffer(length: usize, limit: usize) -> Result<alloc::vec::Vec<u8>, abi::Error> {
+    let length = length.min(limit);
+    let mut buffer = alloc::vec::Vec::new();
+    buffer
+        .try_reserve_exact(length)
+        .map_err(|_| abi::Error::OutOfMemory)?;
+    buffer.resize(length, 0);
+    Ok(buffer)
+}
+
+/// Move bytes the kernel holds into a range `user_range` admitted for writing.
+///
+/// The caller holds no lock: the store may take a copy-on-write fault, and the
+/// resolver takes the scheduler's.
+#[cfg(target_os = "none")]
+fn copy_to_user(address: usize, bytes: &[u8]) {
+    // SAFETY: the caller validated the range with the write flag, so every
+    // page of it is writable in this task's root or is one a fork left
+    // copy-on-write, and `bytes` is kernel memory the range cannot overlap.
+    unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), address as *mut u8, bytes.len()) };
+}
+
+/// Take one datagram from a bound socket, answering the call's status word and
+/// how many bytes of the sender record it filled.
 ///
 /// `None` is "nothing arrived", which is the caller's signal to park;
 /// `Some` is the answer, the byte count, or an error encoded the ABI's way.
@@ -453,9 +496,9 @@ fn receive_datagram_answer(
     socket: &alloc::sync::Arc<crate::net::UdpSocket>,
     destination: &mut [u8],
     sender: &mut [u8],
-) -> Option<usize> {
+) -> Option<(usize, usize)> {
     match socket.try_recv(destination) {
-        Err(error) => Some(abi::syscall::encode_error(error)),
+        Err(error) => Some((abi::syscall::encode_error(error), 0)),
         Ok(None) => None,
         Ok(Some((source, source_port, count))) => {
             // The record's shape follows the address's family.  A caller that
@@ -464,7 +507,7 @@ fn receive_datagram_answer(
             // datagram from an IPv6 peer has no two-word form, which is why
             // this answers `InvalidArgument` rather than truncating an
             // address into a word a program would read as something else.
-            match source {
+            let filled = match source {
                 net::address::Address::V4(bytes) => {
                     let record = abi::network::UdpSenderRecord {
                         address: abi::network::pack_address(bytes),
@@ -472,17 +515,19 @@ fn receive_datagram_answer(
                     };
                     sender[..8].copy_from_slice(&record.address.to_le_bytes());
                     sender[8..16].copy_from_slice(&record.port.to_le_bytes());
+                    abi::network::UDP_SENDER_RECORD_SIZE
                 }
                 net::address::Address::V6(bytes) => {
                     if sender.len() < abi::network::UDP_SENDER6_RECORD_SIZE {
-                        return Some(abi::syscall::encode_error(abi::Error::InvalidArgument));
+                        return Some((abi::syscall::encode_error(abi::Error::InvalidArgument), 0));
                     }
                     sender[..16].copy_from_slice(&bytes);
                     sender[16..16 + core::mem::size_of::<usize>()]
                         .copy_from_slice(&source_port.to_le_bytes());
+                    abi::network::UDP_SENDER6_RECORD_SIZE
                 }
-            }
-            Some(count)
+            };
+            Some((count, filled))
         }
     }
 }

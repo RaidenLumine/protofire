@@ -49,28 +49,36 @@ pub(super) fn serve_reads(
             )));
         };
         let pipe = halves.reader.pipe().clone();
-        // SAFETY: the range was validated above and the page tables are the
-        // ones this task runs through, so the buffer is writable from here.
-        let destination = unsafe { core::slice::from_raw_parts_mut(buffer as *mut u8, length) };
-        let progress = match halves.reader.try_read(&pipe, destination) {
+        let mut bytes = match bounce_buffer(length, BOUNCE_MAX) {
+            Ok(bytes) => bytes,
+            Err(error) => return Some(CallOutcome::Return(abi::syscall::encode_error(error))),
+        };
+        let progress = match halves.reader.try_read(&pipe, &mut bytes) {
             Ok(progress) => progress,
             Err(error) => return Some(CallOutcome::Return(abi::syscall::encode_error(error))),
         };
         return Some(match progress {
-            crate::pipe::Progress::Done(count) => CallOutcome::Return(count),
+            crate::pipe::Progress::Done(count) => {
+                copy_to_user(buffer, &bytes[..count]);
+                CallOutcome::Return(count)
+            }
             crate::pipe::Progress::Block => {
                 // The re-check inside the park is the pipe's own, for the
                 // reason its branch gives: a write on another CPU between the
                 // `Block` above and the park would otherwise wake a task that
                 // had not parked yet, and that task would wait for ever.
                 match crate::scheduler::block_unless(frame, || {
-                    match halves.reader.try_read(&pipe, destination) {
-                        Ok(crate::pipe::Progress::Done(count)) => Some(count),
+                    match halves.reader.try_read(&pipe, &mut bytes) {
+                        Ok(crate::pipe::Progress::Done(count)) => Some(Ok(count)),
                         Ok(crate::pipe::Progress::Block) => None,
-                        Err(error) => Some(abi::syscall::encode_error(error)),
+                        Err(error) => Some(Err(error)),
                     }
                 }) {
-                    Some(answer) => CallOutcome::Return(answer),
+                    Some(Ok(count)) => {
+                        copy_to_user(buffer, &bytes[..count]);
+                        CallOutcome::Return(count)
+                    }
+                    Some(Err(error)) => CallOutcome::Return(abi::syscall::encode_error(error)),
                     None => {
                         arch::serial::write_str("protofire: a program blocks on a local socket\n");
                         if !crate::scheduler::has_selectable() {
@@ -115,20 +123,22 @@ pub(super) fn serve_reads(
             )));
         };
         let pipe = end.pipe().clone();
-        // SAFETY: the range was validated above and the page tables are the
-        // ones this task runs through, so the buffer is writable from here.
-        let destination = unsafe { core::slice::from_raw_parts_mut(buffer as *mut u8, length) };
+        let mut bytes = match bounce_buffer(length, BOUNCE_MAX) {
+            Ok(bytes) => bytes,
+            Err(error) => return Some(CallOutcome::Return(abi::syscall::encode_error(error))),
+        };
 
         // The pipe is behind an `Arc` the descriptor table holds, and its
         // buffer is a cell, so this reads it through the shared reference
         // rather than needing to own it.
-        let progress = match end.try_read(&pipe, destination) {
+        let progress = match end.try_read(&pipe, &mut bytes) {
             Ok(progress) => progress,
             Err(error) => return Some(CallOutcome::Return(abi::syscall::encode_error(error))),
         };
         return Some(match progress {
             crate::pipe::Progress::Done(count) => {
-                report_boot_pipe_read(&pipe, &destination[..count]);
+                copy_to_user(buffer, &bytes[..count]);
+                report_boot_pipe_read(&pipe, &bytes[..count]);
                 CallOutcome::Return(count)
             }
             crate::pipe::Progress::Block => {
@@ -142,19 +152,21 @@ pub(super) fn serve_reads(
                 // to find, the fact first, and this call answers it here,
                 // or the task first, and the wake ends the wait.
                 match crate::scheduler::block_unless(frame, || {
-                    match end.try_read(&pipe, destination) {
-                        Ok(crate::pipe::Progress::Done(count)) => {
-                            report_boot_pipe_read(&pipe, &destination[..count]);
-                            Some(count)
-                        }
+                    match end.try_read(&pipe, &mut bytes) {
+                        Ok(crate::pipe::Progress::Done(count)) => Some(Ok(count)),
                         Ok(crate::pipe::Progress::Block) => None,
-                        Err(error) => Some(abi::syscall::encode_error(error)),
+                        Err(error) => Some(Err(error)),
                     }
                 }) {
                     // The wait answered itself: bytes arrived, or the write
                     // end closed, in the deciding moment.  The answer is the
                     // read's.
-                    Some(answer) => CallOutcome::Return(answer),
+                    Some(Ok(count)) => {
+                        copy_to_user(buffer, &bytes[..count]);
+                        report_boot_pipe_read(&pipe, &bytes[..count]);
+                        CallOutcome::Return(count)
+                    }
+                    Some(Err(error)) => CallOutcome::Return(abi::syscall::encode_error(error)),
                     None => {
                         // Parked.  Resume something else; the frame was
                         // saved, so a wake returns here and the call is
