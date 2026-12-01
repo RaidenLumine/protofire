@@ -558,6 +558,23 @@ impl Scheduler {
             .find(|task| task.status.is_some() && !task.status_reported)
     }
 
+    /// Begin the running task's exit, answering its pid and whether it is the
+    /// last thread of its process.
+    ///
+    /// The last one is the process's end, and what belongs to the process goes
+    /// with it.  The mark and the question are one step under this lock, which
+    /// is what makes exactly one of two threads exiting together the last.
+    pub(crate) fn begin_exit(&mut self, cpu: usize) -> Option<(u32, bool)> {
+        let index = self.running.get(cpu).copied().flatten()?;
+        let task = self.tasks.get_mut(index)?;
+        task.exiting = true;
+        let pid = task.pid;
+        let another = self.tasks.iter().enumerate().any(|(other, held)| {
+            other != index && held.pid == pid && held.state != State::Finished && !held.exiting
+        });
+        Some((pid, !another))
+    }
+
     /// Whether a task other than the current one can run.
     ///
     /// A preemption with only one program is a timer tick, not a switch: the

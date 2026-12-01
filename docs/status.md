@@ -96,6 +96,8 @@ This section is the record of what a contributor reported and what closed it.
     same two locks in the same wrong order.
   - *The event, timer, queue, signal and epoll lookups* did not ask who owned a
     number.
+  - *A fault released nothing*, and one thread's exit released what its siblings
+    held.
 
 - **The pipe demonstration's ordering is a time window, not an event.**  Fixed
   without adding a syscall flag or touching any other pipe in the system:
@@ -120,6 +122,11 @@ This section is the record of what a contributor reported and what closed it.
   requirement that could not fail: it also matched the truncate line
   (`set descriptor 6 to 2 byte(s)`) that is asserted separately, so a boot that
   never ran the flag exercise would still have satisfied it.
+
+  The number is `4` now, and the two it moved by are the finding the exact match
+  made possible: the boot's fork child dies by a fault, a fault released
+  nothing, and the two pipe ends it had inherited were counted into the `6` this
+  paragraph called stable.
 
 - **The pipe's payload was never asserted, and x86 sent four zero bytes.**
   The gate required the wake and nothing about the bytes that woke it, so a
@@ -538,7 +545,8 @@ writable-executable segment refused by name.  The task keeps its pid, and the
 exec'd program opens the boot's own file through `Open`/`Read`/`Close` and
 exits with the first byte it read, `116`, the `t` of "the quick brown pyrofox".
 Pipes and files share one descriptor numbering, and a descriptor belongs to
-the process that holds it: its exit releases every slot it owned, which for a
+the process that holds it: the end of its last thread, by `Exit` or by a fault,
+releases every slot it owned, which for a
 pipe end is the close that ends a reader's wait.  Every operation checks the
 owner, so another process's number is `InvalidArgument`, the same answer as a
 number that names nothing, because "denied" would tell a caller which slots
@@ -578,8 +586,8 @@ end-of-file only after the last handle goes.  Both properties are exercised
 from ring 3, and the gate asserts the two numbers the boot printed:
 
 ```
-protofire: process 1 duplicated descriptor 6 as 7
-protofire: process 1 placed descriptor 6 on 12
+protofire: process 1 duplicated descriptor 4 as 5
+protofire: process 1 placed descriptor 4 on 12
 ```
 
 The lines are exact rather than prefixes, because `as 6` is the defect a
@@ -603,8 +611,8 @@ The evidence is two exact gate lines, and both numbers are facts about this
 boot rather than constants a handler could return:
 
 ```
-protofire: process 1 fcntl command 3 on descriptor 6 answered 1
-protofire: process 1 fcntl command 0 on descriptor 6 answered 7
+protofire: process 1 fcntl command 3 on descriptor 4 answered 1
+protofire: process 1 fcntl command 0 on descriptor 4 answered 7
 ```
 
 Command 3 is `F_GETFL` answering `OPEN_READ`, and command 0 is `F_DUPFD`
@@ -703,8 +711,8 @@ parking needs the scheduler and the handler runs with the registry's lock held.
 A caller that gets zero ready descriptors asks again after its own wait.
 
 ```
-protofire: process 1 set descriptor 6 flags to 1
-protofire: process 1 set descriptor 6 flags to 0
+protofire: process 1 set descriptor 4 flags to 1
+protofire: process 1 set descriptor 4 flags to 0
 protofire: process 1 polled 1 descriptor(s), 1 ready
 ```
 
@@ -1823,7 +1831,7 @@ one datagram to the parent's port, and exits with the length it sent as its
 status.  Measured on x86_64:
 
 ```
-protofire: process 1 bound port 8612 as descriptor 6
+protofire: process 1 bound port 8612 as descriptor 4
 protofire: a program blocks on a datagram socket
 protofire: a datagram for port 8612 woke 1 blocked task(s)
 protofire: process 7 sent 9 byte(s) to 10.0.2.15 port 8612
@@ -3206,7 +3214,7 @@ version of this did exactly that.
 
 ```
 protofire: local socket 5 byte(s) forward, 6 back, both ways through one name
-protofire: process 1 bound the local name, descriptor 6
+protofire: process 1 bound the local name, descriptor 4
 protofire: a program waits to accept a local connection
 protofire: a local connect woke 1 blocked task(s)
 protofire: process 9 connected to the local name, descriptor 12
@@ -3251,7 +3259,7 @@ chain for its own transports either.
 
 ```
 protofire: raw socket sent 10 byte(s) as protocol 253, and received 10 from this machine
-protofire: process 1 made a raw socket for protocol 253 as descriptor 6
+protofire: process 1 made a raw socket for protocol 253 as descriptor 4
 protofire: process 1 sent a raw packet of 3 byte(s)
 protofire: process 1 received a raw packet, 3 byte(s)
 ```
@@ -3285,7 +3293,7 @@ back, the child's own read parks until the echo arrives.  Measured on
 x86_64:
 
 ```
-protofire: process 1 listening on port 9003 as descriptor 6
+protofire: process 1 listening on port 9003 as descriptor 4
 protofire: a program waits to accept a stream
 protofire: a stream event woke 1 blocked task(s)
 protofire: process 8 connected to 10.0.2.15 port 9003 as stream 12

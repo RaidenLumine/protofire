@@ -204,7 +204,37 @@ pub fn die_from_fault(
     arch::serial::write_str(", rsp ");
     arch::serial::write_hex(arch::stack_pointer(frame) as u64);
     arch::serial::write_str("\n");
-    advance_with_status(frame, true, FAULT_STATUS);
+    end_current(frame, FAULT_STATUS);
+}
+
+/// End the running task with `status`, and its process if it was the last.
+///
+/// The one way out, whether the program called `Exit` or a fault ended it: a
+/// descriptor is the process's, and a process that ends releases every slot it
+/// owned, the same `Drop` a `Close` runs, which for a pipe end is what moves
+/// the pipe's count and ends a reader's wait.  Two exits that each did their
+/// own part of this is how a fault came to leave every slot taken.
+///
+/// A thread that is not the last releases nothing.  What its siblings opened
+/// is theirs to go on using.
+///
+/// The release comes before the exit, because the exit's wake is what a reader
+/// parked on one of those pipes is waiting for, and it is made outside the
+/// scheduler's lock, because it takes the registry's.
+pub fn end_current(frame: &mut arch::Context, status: usize) -> arch::CallOutcome {
+    let cpu = this_cpu();
+    let ended = with_scheduler(|scheduler| scheduler.as_mut()?.begin_exit(cpu));
+    if let Some((pid, true)) = ended
+        && let Some(released) = crate::syscall::release_owned(pid)
+        && released > 0
+    {
+        arch::serial::write_str("protofire: process ");
+        arch::serial::write_u32(pid);
+        arch::serial::write_str(" released ");
+        arch::serial::write_u32(released as u32);
+        arch::serial::write_str(" descriptor(s)\n");
+    }
+    advance_with_status(frame, true, status)
 }
 
 /// What a task nobody pinned carries: every CPU a mask may name.

@@ -47,26 +47,10 @@ pub(crate) fn serve_lifecycle(
         if ran_on != usize::MAX {
             crate::programs::note_program_ran_on(ran_on);
         }
-        // **An exiting process closes what it held.**  A descriptor is not the
-        // table's, it is the process's, and a process that ends releases every
-        // slot it owned, the same `Drop` a `Close` runs, which for a pipe end
-        // is what moves the pipe's count and ends a reader's wait.  Without
-        // this an end stays in the table for ever, keeping a reader parked on
-        // a writer that no longer exists.
-        if let Some(pid) = crate::scheduler::current_pid()
-            && let Some(released) = crate::syscall::release_owned(pid)
-            && released > 0
-        {
-            arch::serial::write_str("protofire: process ");
-            arch::serial::write_u32(pid);
-            arch::serial::write_str(" released ");
-            arch::serial::write_u32(released as u32);
-            arch::serial::write_str(" descriptor(s)\n");
-        }
         // A CPU that gets no next task waits for work, or reports and stops
         // when the machine is finished; neither returns an uninstalled frame,
         // which is what makes the `sret` that follows always a real program.
-        let outcome = crate::scheduler::advance_with_status(frame, true, status);
+        let outcome = crate::scheduler::end_current(frame, status);
         return Some(outcome);
     }
     if number == SyscallNumber::Sleep as usize {

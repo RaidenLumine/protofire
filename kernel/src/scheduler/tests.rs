@@ -1707,3 +1707,41 @@ fn a_pin_applies_to_every_thread_of_a_process() {
         "the sibling is pinned with the process"
     );
 }
+
+/// A process ends with its last thread, and exactly one thread is the last.
+///
+/// The middle assertion is the one two CPUs need: a sibling that has begun to
+/// exit and is not finished yet is not a thread the descriptors are kept for,
+/// or two threads leaving together would each wait for the other to be gone.
+#[test]
+fn only_the_last_thread_of_a_process_ends_it() {
+    let mut scheduler = Scheduler::new();
+    scheduler.add(Task::without_space("main"));
+    scheduler.add(Task::without_space("thread"));
+    scheduler.add(Task::without_space("other process"));
+    scheduler.tasks[0].identify(5, 1);
+    scheduler.tasks[1].name_thread(6, 5, 1);
+    scheduler.tasks[2].identify(7, 1);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    assert_eq!(
+        scheduler.begin_exit(0),
+        Some((5, false)),
+        "a thread of the process is still running"
+    );
+
+    scheduler.assign(0, 1);
+    assert_eq!(
+        scheduler.begin_exit(0),
+        Some((5, true)),
+        "the other has begun to exit, so this one is the last"
+    );
+
+    scheduler.assign(0, 2);
+    assert_eq!(
+        scheduler.begin_exit(0),
+        Some((7, true)),
+        "another process's threads are not this one's"
+    );
+    scheduler.assign(0, usize::MAX);
+    assert_eq!(scheduler.begin_exit(0), None, "nothing was running");
+}

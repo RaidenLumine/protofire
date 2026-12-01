@@ -672,20 +672,22 @@ pub(crate) fn lines() -> &'static [(&'static str, bool)] {
         // an `F_GETFL` answering the wrong descriptor's mode, and
         // `answered 1` an `F_DUPFD` that ignored its floor.
         //
-        // The number `6` was measured to be stable once the boot's
-        // pipe demonstration became an event: four plain `run`s and
-        // six `check`s of x86_64 all read `descriptor 6`, because the
-        // reader now parks before the writer writes rather than the
-        // two racing, and the boot's two pipe ends are given back
-        // before `init` reaches this call.  A prefix here would have
-        // dropped `answered 1` and `answered 7` with it, which is the
-        // whole of what the pair asserts.
+        // The number `4` is stable because the boot's pipe
+        // demonstration is an event: the reader parks before the writer
+        // writes rather than the two racing, and the boot's two pipe
+        // ends are given back before `init` reaches this call.  It was
+        // `6` while a process that a fault ended released nothing: the
+        // boot's fork child dies storing into its own code, and the two
+        // ends it had inherited stayed in the table under every number
+        // `init` was given.  A prefix here would drop `answered 1` and
+        // `answered 7` with it, which is the whole of what the pair
+        // asserts, and the number is now what asserts the release.
         (
-            "protofire: process 1 fcntl command 3 on descriptor 6 answered 1",
+            "protofire: process 1 fcntl command 3 on descriptor 4 answered 1",
             true,
         ),
         (
-            "protofire: process 1 fcntl command 0 on descriptor 6 answered 7",
+            "protofire: process 1 fcntl command 0 on descriptor 4 answered 7",
             true,
         ),
         // The four extended-attribute calls, each reporting a number
@@ -720,12 +722,12 @@ pub(crate) fn lines() -> &'static [(&'static str, bool)] {
         // state in which a read would block.
         //
         // Two lines, not one prefix.  `set descriptor ` also matches
-        // this boot's truncate line (`set descriptor 6 to 2 byte(s)`,
+        // this boot's truncate line (`set descriptor 4 to 2 byte(s)`,
         // asserted on its own further up), so a prefix here would be a
         // required line that the truncate alone satisfied -- a
         // requirement that cannot fail.
-        ("protofire: process 1 set descriptor 6 flags to 1", true),
-        ("protofire: process 1 set descriptor 6 flags to 0", true),
+        ("protofire: process 1 set descriptor 4 flags to 1", true),
+        ("protofire: process 1 set descriptor 4 flags to 0", true),
         ("protofire: process 1 polled 1 descriptor(s), 1 ready", true),
         ("protofire: process 1 listed block device 0", true),
         // The second and third devices, through the dispatcher from

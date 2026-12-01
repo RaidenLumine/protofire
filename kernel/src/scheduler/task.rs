@@ -252,6 +252,15 @@ pub struct Task {
     /// number the kernel invented, and a parent waiting for that answer would
     /// read it as the program's own decision.
     pub(crate) status: Option<usize>,
+    /// Whether this task has begun to exit and will run no more of its program.
+    ///
+    /// Set before the task is `Finished`, and the gap is what it is for.  An
+    /// exit releases its process's descriptors only when no other thread is
+    /// left to use them, and that release takes the registry's lock, so it
+    /// cannot be one step with the scheduler's.  Two threads that exit together
+    /// on two CPUs would each see the other still unfinished, and neither would
+    /// release; this is what the second of them sees instead.
+    pub(crate) exiting: bool,
     /// Whether a wait has consumed that status.
     ///
     /// A zombie is the pair of a finished task and an unreported status.  Once
@@ -665,6 +674,7 @@ impl Task {
             tid: 0,
             parent: 0,
             status: None,
+            exiting: false,
             status_reported: false,
             handler: None,
             last_cpu: usize::MAX,
@@ -739,6 +749,7 @@ impl Task {
             tid: 0,
             parent: 0,
             status: None,
+            exiting: false,
             status_reported: false,
             handler: None,
             last_cpu: usize::MAX,
