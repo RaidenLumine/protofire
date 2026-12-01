@@ -588,7 +588,7 @@ pub fn attach_pipe(end: pipe::End, owner: u32) -> Option<usize> {
 pub fn event_at(descriptor: usize, caller: Option<u32>) -> Option<Arc<crate::eventfd::EventFd>> {
     let table = REGISTRY.lock();
     let table = table.as_ref()?;
-    let _ = caller;
+    table.check_owner(descriptor, caller).ok()?;
     let slot = table.descriptors.get(descriptor)?.as_ref()?;
     match slot {
         Descriptor::Event { event, .. } => Some(Arc::clone(event)),
@@ -724,7 +724,7 @@ pub fn attach_service(
 pub fn timer_at(descriptor: usize, caller: Option<u32>) -> Option<Arc<crate::timer::Timer>> {
     let table = REGISTRY.lock();
     let table = table.as_ref()?;
-    let _ = caller;
+    table.check_owner(descriptor, caller).ok()?;
     let slot = table.descriptors.get(descriptor)?.as_ref()?;
     match slot {
         Descriptor::Timer { timer, .. } => Some(Arc::clone(timer)),
@@ -750,7 +750,7 @@ pub fn attach_timer(timer: Arc<crate::timer::Timer>, owner: u32) -> Option<usize
 pub fn mq_at(descriptor: usize, caller: Option<u32>) -> Option<Arc<crate::mq::Queue>> {
     let table = REGISTRY.lock();
     let table = table.as_ref()?;
-    let _ = caller;
+    table.check_owner(descriptor, caller).ok()?;
     let slot = table.descriptors.get(descriptor)?.as_ref()?;
     match slot {
         Descriptor::Mq { queue, .. } => Some(Arc::clone(queue)),
@@ -869,7 +869,7 @@ pub fn attach_mq(queue: Arc<crate::mq::Queue>, owner: u32) -> Option<usize> {
 pub fn signalfd_mask_at(descriptor: usize, caller: Option<u32>) -> Option<u32> {
     let table = REGISTRY.lock();
     let table = table.as_ref()?;
-    let _ = caller;
+    table.check_owner(descriptor, caller).ok()?;
     let slot = table.descriptors.get(descriptor)?.as_ref()?;
     match slot {
         Descriptor::Signal { mask, .. } => Some(*mask),
@@ -906,7 +906,7 @@ pub fn readiness_for(descriptor: usize, caller: Option<u32>) -> u16 {
 pub fn epoll_at(descriptor: usize, caller: Option<u32>) -> Option<Arc<crate::epoll::Epoll>> {
     let table = REGISTRY.lock();
     let table = table.as_ref()?;
-    let _ = caller;
+    table.check_owner(descriptor, caller).ok()?;
     let slot = table.descriptors.get(descriptor)?.as_ref()?;
     match slot {
         Descriptor::Epoll { epoll, .. } => Some(Arc::clone(epoll)),

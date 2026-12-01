@@ -94,6 +94,8 @@ This section is the record of what a contributor reported and what closed it.
     takes the registry's second, where every handler takes it first.
   - *The two parking accepts made a descriptor under the scheduler's lock*, the
     same two locks in the same wrong order.
+  - *The event, timer, queue, signal and epoll lookups* did not ask who owned a
+    number.
 
 - **The pipe demonstration's ordering is a time window, not an event.**  Fixed
   without adding a syscall flag or touching any other pipe in the system:
