@@ -12,6 +12,7 @@
 use core::sync::atomic::AtomicU64;
 use core::sync::atomic::Ordering;
 
+use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -140,10 +141,55 @@ impl CacheEntry {
     }
 }
 
+/// The slots, and the two maps that keep a lookup from walking all 512 of
+/// them.  `index` names the slot holding an LBA; `free` names the empty ones.
+/// All three move under one lock, so a reader can never see an LBA in the
+/// index whose slot has already been given to another block.
+struct Slots {
+    entries: Vec<CacheEntry>,
+    index: BTreeMap<u64, usize>,
+    free: Vec<usize>,
+    generation: u64,
+}
+
+impl Slots {
+    fn new() -> Self {
+        let free = (0..CACHE_CAPACITY).rev().collect();
+        Self {
+            entries: vec![CacheEntry::empty(); CACHE_CAPACITY],
+            index: BTreeMap::new(),
+            free,
+            generation: 0,
+        }
+    }
+
+    fn next_generation(&mut self) -> u64 {
+        let current = self.generation;
+        self.generation = current.wrapping_add(1);
+        current
+    }
+
+    fn fill(&mut self, slot: usize, lba: u64, data: &[u8], dirty: bool) {
+        let generation = self.next_generation();
+        let dirty_since = if dirty { cache_tick() } else { 0 };
+        let entry = &mut self.entries[slot];
+        entry.lba = lba;
+        entry.data.copy_from_slice(data);
+        entry.generation = generation;
+        entry.dirty = dirty;
+        entry.dirty_since = dirty_since;
+        self.index.insert(lba, slot);
+    }
+
+    fn release(&mut self, slot: usize) {
+        self.entries[slot] = CacheEntry::empty();
+        self.free.push(slot);
+    }
+}
+
 pub struct BlockCache {
     device: Arc<dyn QueuedBlockDevice>,
-    entries: Mutex<Vec<CacheEntry>>,
-    generation: Mutex<u64>,
+    slots: Mutex<Slots>,
     stats: Mutex<CacheStats>,
     /// Last LBA accessed via `read_cached`, used for sequential-access
     /// detection and lightweight read-ahead.
@@ -158,8 +204,7 @@ impl BlockCache {
     pub fn new(device: Arc<dyn QueuedBlockDevice>) -> Self {
         Self {
             device,
-            entries: Mutex::new(vec![CacheEntry::empty(); CACHE_CAPACITY]),
-            generation: Mutex::new(0),
+            slots: Mutex::new(Slots::new()),
             stats: Mutex::new(CacheStats::default()),
             last_read_lba: Mutex::new(u64::MAX),
             read_ahead_depth: 0, // disabled by default; enable via `with_read_ahead()`
@@ -202,11 +247,11 @@ impl BlockCache {
         );
 
         {
-            let entries = self.entries.lock();
-            if let Some(entry) = entries.iter().find(|e| e.lba == lba) {
-                buffer.copy_from_slice(&entry.data);
-                drop(entries);
-                self.bump_generation_and_update(lba);
+            let mut slots = self.slots.lock();
+            if let Some(&slot) = slots.index.get(&lba) {
+                buffer.copy_from_slice(&slots.entries[slot].data);
+                let generation = slots.next_generation();
+                slots.entries[slot].generation = generation;
                 self.inc_hits();
 
                 // Count a sequential hit: this block follows the one read
@@ -283,13 +328,13 @@ impl BlockCache {
 
         self.device.write_blocks(lba, data)?;
 
-        let mut entries = self.entries.lock();
-        if let Some(entry) = entries.iter_mut().find(|e| e.lba == lba) {
-            entry.data.copy_from_slice(data);
-            entry.dirty = false;
-            entry.dirty_since = 0;
-            drop(entries);
-            self.bump_generation_and_update(lba);
+        let mut slots = self.slots.lock();
+        if let Some(&slot) = slots.index.get(&lba) {
+            slots.entries[slot].data.copy_from_slice(data);
+            slots.entries[slot].dirty = false;
+            slots.entries[slot].dirty_since = 0;
+            let generation = slots.next_generation();
+            slots.entries[slot].generation = generation;
         }
 
         Ok(())
@@ -307,13 +352,13 @@ impl BlockCache {
         );
 
         {
-            let mut entries = self.entries.lock();
-            if let Some(entry) = entries.iter_mut().find(|e| e.lba == lba) {
-                entry.data.copy_from_slice(data);
-                entry.dirty = true;
-                entry.dirty_since = cache_tick();
-                drop(entries);
-                self.bump_generation_and_update(lba);
+            let mut slots = self.slots.lock();
+            if let Some(&slot) = slots.index.get(&lba) {
+                slots.entries[slot].data.copy_from_slice(data);
+                slots.entries[slot].dirty = true;
+                slots.entries[slot].dirty_since = cache_tick();
+                let generation = slots.next_generation();
+                slots.entries[slot].generation = generation;
                 return Ok(());
             }
         }
@@ -455,9 +500,9 @@ impl BlockCache {
         pending: &mut Vec<PendingWrite>,
         attempted: &mut Vec<u64>,
     ) -> Result<()> {
-        let mut entries = self.entries.lock();
+        let mut slots = self.slots.lock();
         while pending.len() < depth {
-            let Some(index) = entries.iter().position(|entry| {
+            let Some(index) = slots.entries.iter().position(|entry| {
                 entry.dirty
                     && select(entry)
                     // One write per block per flush.  This is also what keeps
@@ -472,9 +517,9 @@ impl BlockCache {
             // The generation marks the content that is on its way out.  A
             // rewrite while the write is in flight takes a new one, which is
             // how the completion knows the entry moved on.
-            let generation = self.next_generation();
-            entries[index].generation = generation;
-            let entry = &entries[index];
+            let generation = slots.next_generation();
+            slots.entries[index].generation = generation;
+            let entry = &slots.entries[index];
             let ticket = self.device.submit_write(entry.lba, &entry.data)?;
             attempted.push(entry.lba);
             pending.push(PendingWrite {
@@ -512,20 +557,20 @@ impl BlockCache {
     /// content than the device now holds, so it stays dirty for the next
     /// flush.
     fn retire_write(&self, write: &PendingWrite) -> bool {
-        let mut entries = self.entries.lock();
-        let Some(entry) = entries
-            .iter_mut()
-            .find(|entry| entry.lba == write.lba && entry.generation == write.generation)
-        else {
+        let mut slots = self.slots.lock();
+        let Some(slot) = slots.index.get(&write.lba).copied() else {
             // The block was evicted, or rewritten into a different generation;
             // the write still happened, so it counts.
             return true;
         };
-        if !entry.dirty {
+        if slots.entries[slot].generation != write.generation {
+            return true;
+        }
+        if !slots.entries[slot].dirty {
             return false;
         }
-        entry.dirty = false;
-        entry.dirty_since = 0;
+        slots.entries[slot].dirty = false;
+        slots.entries[slot].dirty_since = 0;
         true
     }
 
@@ -533,8 +578,9 @@ impl BlockCache {
     /// tests and diagnostics).
     pub fn aged_dirty_count(&self, age_ticks: u64) -> usize {
         let now = cache_tick();
-        let entries = self.entries.lock();
-        entries
+        let slots = self.slots.lock();
+        slots
+            .entries
             .iter()
             .filter(|e| e.dirty && now.wrapping_sub(e.dirty_since) >= age_ticks)
             .count()
@@ -554,10 +600,10 @@ impl BlockCache {
     /// Remove a specific LBA from the cache so the next read fetches fresh
     /// data from the underlying device.
     pub fn invalidate(&self, lba: u64) {
-        let mut entries = self.entries.lock();
-        if let Some(entry) = entries.iter_mut().find(|e| e.lba == lba) {
-            *entry = CacheEntry::empty();
-            drop(entries);
+        let mut slots = self.slots.lock();
+        if let Some(slot) = slots.index.remove(&lba) {
+            slots.release(slot);
+            drop(slots);
             self.inc_evictions();
         }
     }
@@ -566,15 +612,19 @@ impl BlockCache {
     /// `[start_lba, start_lba + count)`.
     pub fn invalidate_range(&self, start_lba: u64, count: u64) {
         let end_lba = start_lba.saturating_add(count);
-        let mut entries = self.entries.lock();
+        let mut slots = self.slots.lock();
         let mut evicted = 0_u64;
-        for entry in entries.iter_mut() {
-            if !entry.is_empty() && entry.lba >= start_lba && entry.lba < end_lba {
-                *entry = CacheEntry::empty();
+        for slot in 0..CACHE_CAPACITY {
+            let lba = slots.entries[slot].lba;
+            if lba != EMPTY_LBA && lba >= start_lba && lba < end_lba {
+                slots.release(slot);
                 evicted += 1;
             }
         }
-        drop(entries);
+        slots
+            .index
+            .retain(|lba, _| !(*lba >= start_lba && *lba < end_lba));
+        drop(slots);
         if evicted > 0 {
             self.add_evictions(evicted);
         }
@@ -582,14 +632,14 @@ impl BlockCache {
 
     /// Current number of populated cache slots (visible for tests).
     pub fn populated_slots(&self) -> usize {
-        let entries = self.entries.lock();
-        entries.iter().filter(|e| !e.is_empty()).count()
+        let slots = self.slots.lock();
+        slots.entries.iter().filter(|e| !e.is_empty()).count()
     }
 
     /// Number of dirty blocks currently in the cache (visible for tests).
     pub fn dirty_slots(&self) -> usize {
-        let entries = self.entries.lock();
-        entries.iter().filter(|e| e.dirty).count()
+        let slots = self.slots.lock();
+        slots.entries.iter().filter(|e| e.dirty).count()
     }
 
     /// Populate the cache with data for `lba` without marking the entry
@@ -673,7 +723,7 @@ impl BlockCache {
 
     /// Whether a block is in the pool.
     fn is_cached(&self, lba: u64) -> bool {
-        self.entries.lock().iter().any(|e| e.lba == lba)
+        self.slots.lock().index.contains_key(&lba)
     }
 
     /// Copy the cached copy of `lba`, if there is one.
@@ -685,29 +735,12 @@ impl BlockCache {
     /// bookkeeping, and charging that to the counters would describe the
     /// comparison instead of the workload the counters are there to report.
     pub fn cached(&self, lba: u64) -> Option<[u8; BLOCK_SIZE]> {
-        let entries = self.entries.lock();
-        entries
-            .iter()
-            .find(|entry| entry.lba == lba)
-            .map(|entry| entry.data)
+        let slots = self.slots.lock();
+        let slot = *slots.index.get(&lba)?;
+        Some(slots.entries[slot].data)
     }
 
     // internal helpers
-
-    fn next_generation(&self) -> u64 {
-        let mut generation_value = self.generation.lock();
-        let current = *generation_value;
-        *generation_value = current.wrapping_add(1);
-        current
-    }
-
-    fn bump_generation_and_update(&self, lba: u64) {
-        let generation_value = self.next_generation();
-        let mut entries = self.entries.lock();
-        if let Some(entry) = entries.iter_mut().find(|e| e.lba == lba) {
-            entry.generation = generation_value;
-        }
-    }
 
     /// Insert `data` for `lba` into the cache.  When `dirty` is true the
     /// entry is marked as needing write-back; otherwise it is considered
@@ -717,89 +750,56 @@ impl BlockCache {
     /// dirty data is not prematurely flushed.  When a dirty entry must be
     /// evicted its contents are written to the device first.
     fn insert(&self, lba: u64, data: &[u8], dirty: bool) {
-        let generation_value = self.next_generation();
-        let dirty_since = if dirty { cache_tick() } else { 0 };
-        let mut entries = self.entries.lock();
+        loop {
+            let mut slots = self.slots.lock();
 
-        // If the same LBA is already present, just update in place.
-        if let Some(entry) = entries.iter_mut().find(|e| e.lba == lba) {
-            entry.data.copy_from_slice(data);
-            entry.generation = generation_value;
-            entry.dirty = dirty;
-            entry.dirty_since = dirty_since;
-            return;
-        }
+            // An LBA already in the index owns its slot; no walk needed.
+            if let Some(&slot) = slots.index.get(&lba) {
+                slots.fill(slot, lba, data, dirty);
+                return;
+            }
 
-        // Prefer an empty slot.
-        if let Some(slot) = entries.iter_mut().find(|e| e.is_empty()) {
-            slot.lba = lba;
-            slot.data.copy_from_slice(data);
-            slot.generation = generation_value;
-            slot.dirty = dirty;
-            slot.dirty_since = dirty_since;
-            return;
-        }
+            if let Some(slot) = slots.free.pop() {
+                slots.fill(slot, lba, data, dirty);
+                return;
+            }
 
-        // Cache is full, choose an eviction victim.
-        // Strategy: prefer the least-recently-used *clean* entry so dirty
-        // blocks stay resident and are only written back when necessary.
-        {
-            let clean_lru = entries
+            // Cache is full, choose an eviction victim.  Prefer the
+            // least-recently-used clean entry so dirty blocks stay resident.
+            let clean_lru = slots
+                .entries
                 .iter()
                 .enumerate()
                 .filter(|(_, e)| !e.dirty)
                 .min_by_key(|(_, e)| e.generation)
                 .map(|(i, _)| i);
+            let victim_idx = clean_lru.unwrap_or_else(|| {
+                slots
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, e)| e.generation)
+                    .map(|(i, _)| i)
+                    .expect("cache capacity must be > 0")
+            });
 
-            if let Some(idx) = clean_lru {
-                // Evict a clean entry, cheap, no device I/O needed.
-                let victim = &mut entries[idx];
-                victim.lba = lba;
-                victim.data.copy_from_slice(data);
-                victim.generation = generation_value;
-                victim.dirty = dirty;
-                victim.dirty_since = dirty_since;
-                drop(entries);
-                self.inc_evictions();
-                return;
+            let victim_lba = slots.entries[victim_idx].lba;
+            let flush_data = slots.entries[victim_idx].data;
+            let victim_dirty = slots.entries[victim_idx].dirty;
+            // The slot is empty under the lock; the write happens below,
+            // outside it, exactly as it did before the index existed.
+            slots.index.remove(&victim_lba);
+            slots.release(victim_idx);
+            drop(slots);
+
+            if victim_dirty {
+                let _ = self.device.write_blocks(victim_lba, &flush_data);
+                self.inc_dirty_writebacks();
             }
-        }
-
-        // All entries are dirty.  Pick the LRU one and flush it first.
-        {
-            let victim_idx = entries
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, e)| e.generation)
-                .map(|(i, _)| i)
-                .expect("cache capacity must be > 0");
-
-            let flush_lba = entries[victim_idx].lba;
-            let flush_data = entries[victim_idx].data;
-            // Mark the slot empty while we hold the lock so it isn't
-            // double-counted; the write happens below outside the lock.
-            entries[victim_idx] = CacheEntry::empty();
-            drop(entries);
-
-            // Write the dirty victim back to the device.
-            let _ = self.device.write_blocks(flush_lba, &flush_data);
             self.inc_evictions();
-            self.inc_dirty_writebacks();
+            // Another caller may have taken the freed slot.  Loop and pick
+            // another victim rather than asserting that this one survived.
         }
-
-        // The victim was flushed and its slot is now empty.  Re-acquire
-        // and find that (or any) empty slot.  In the single-threaded kernel
-        // no other thread can steal it, but we re-check to be safe.
-        let mut entries = self.entries.lock();
-        let slot = entries
-            .iter_mut()
-            .find(|e| e.is_empty())
-            .expect("a slot must have been freed by eviction");
-        slot.lba = lba;
-        slot.data.copy_from_slice(data);
-        slot.generation = generation_value;
-        slot.dirty = dirty;
-        slot.dirty_since = dirty_since;
     }
 
     // stats helpers
