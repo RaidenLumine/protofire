@@ -521,53 +521,405 @@ mod tests {
 // would be a kernel with two of them wrong, and the defect would be a program
 // that faults at an address the kernel chose.
 //
-// ## The instructions
-//
-// | bytes | encoding | meaning |
-// |---|---|---|
-// | `41 B8 40 00 00 00` | `mov r8d, 0x40` | the outer count |
-// | `41 B9 00 10 00 00` | `mov r9d, 0x1000` | the inner count |
-// | `41 83 E9 01` | `sub r9d, 1` | |
-// | `75 FA` | `jne -6` | back to the inner `sub` |
-// | `41 83 E8 01` | `sub r8d, 1` | |
-// | `75 EE` | `jne -18` | back to the inner reload |
-// | `BE nn 00 00 00` | `mov esi, nn` | this program's number |
-// | `B8 06 00 00 00` | `mov eax, 6` | syscall 6, `Write` |
-// | `CD 80` | `int 0x80` | call the kernel |
-// | `BF 20 4E 00 00` | `mov edi, 0x4E20` | 20000 microseconds |
-// | `B8 31 00 00 00` | `mov eax, 0x31` | syscall 49, `Sleep` |
-// | `CD 80` | `int 0x80` | |
-// | `B8 06 00 00 00` | `mov eax, 6` | syscall 6, `Write`, after the wake |
-// | `CD 80` | `int 0x80` | |
-// | `B8 3E 00 00 00` | `mov eax, 0x3E` | syscall 62, `Fork` |
-// | `CD 80` | `int 0x80` | |
-// | `41 89 C0` | `mov r8d, eax` | keep the fork's answer |
-// | `44 89 C6` | `mov esi, r8d` | and announce it |
-// | `B8 06 00 00 00` | `mov eax, 6` | syscall 6, `Write` |
-// | `CD 80` | `int 0x80` | |
-// | `45 85 C0` | `test r8d, r8d` | the child's answer is zero |
-// | `74 0E` | `jz +14` | the child takes the second path |
-// | `6A 2A` | `push 42` | write the stack: the copy-on-write fault |
-// | `BF 04 00 00 00` | `mov edi, 4` | the image `exec` hands the task to |
-// | `B8 1A 00 00 00` | `mov eax, 0x1A` | syscall 26, `ExecProcess` |
-// | `CD 80` | `int 0x80` | |
-// | `EB FE` | `jmp $` | never reached: exec replaced the program |
-// | `6A 2A` | `push 42` | the child writes the stack too |
-// | `31 FF` | `xor edi, edi` | the child exits zero |
-// | `B8 03 00 00 00` | `mov eax, 3` | syscall 3, `Exit` |
-// | `CD 80` | `int 0x80` | |
-// | `EB FE` | `jmp $` | never reached |
+// Every instruction below is built by an `enc` helper whose arguments name the
+// register and the value or the branch target.  There is no decoding table
+// beside the bytes: the helper is the only account of the encoding, and the
+// tests decode the result back against the ABI and the branch targets.  Call
+// numbers come from `abi`, so a number in a comment cannot disagree with the
+// number in `eax`.
 //
 // The first `Write` says which program ran.  `Sleep` then takes it out of the
 // rotation for `SLEEP_MICROSECONDS`, during which the other program runs, so a
 // log that shows two "says hello" lines before the second program's is a log
 // where sleeping worked.  The second `Write` after the sleep is what makes the
 // wake visible: a program that never woke prints one line, not two.
-//
-// The bytes were assembled by GNU `as` and disassembled by `objdump` before
-// they were written down here, which is the check that they are the
-// instructions this table says they are, the same discipline the aarch64
-// program's words had.
+
+/// x86-64 instruction encoders used by the boot programs.
+///
+/// Each helper takes semantic operands and returns the bytes the ISA gives
+/// that instruction.  A register is named, an immediate is a value and a
+/// branch takes the offset the author means; the displacement is derived from
+/// it rather than written down beside the opcode.  The tests in this file
+/// decode the built programs back, which is the check on the helpers.
+mod enc {
+    /// Longest instruction these helpers emit: `mov dword [rip+d], imm32`.
+    pub const MAX_INSN: usize = 10;
+
+    /// An instruction's bytes and how many of them are real.
+    ///
+    /// The array is padded so every helper returns one value type; only the
+    /// first `len` bytes are an instruction, and the builder copies those.
+    #[derive(Clone, Copy)]
+    pub struct Insn {
+        pub bytes: [u8; MAX_INSN],
+        pub len: usize,
+    }
+
+    impl Insn {
+        /// Whether a byte window is this exact instruction.
+        pub fn matches(&self, bytes: &[u8]) -> bool {
+            if bytes.len() < self.len {
+                return false;
+            }
+            let mut at = 0;
+            while at < self.len {
+                if bytes[at] != self.bytes[at] {
+                    return false;
+                }
+                at += 1;
+            }
+            true
+        }
+    }
+
+    const fn insn(bytes: [u8; MAX_INSN], len: usize) -> Insn {
+        Insn { bytes, len }
+    }
+
+    const fn i1(b: [u8; 1]) -> Insn {
+        insn([b[0], 0, 0, 0, 0, 0, 0, 0, 0, 0], 1)
+    }
+
+    const fn i2(b: [u8; 2]) -> Insn {
+        insn([b[0], b[1], 0, 0, 0, 0, 0, 0, 0, 0], 2)
+    }
+
+    const fn i3(b: [u8; 3]) -> Insn {
+        insn([b[0], b[1], b[2], 0, 0, 0, 0, 0, 0, 0], 3)
+    }
+
+    const fn i4(b: [u8; 4]) -> Insn {
+        insn([b[0], b[1], b[2], b[3], 0, 0, 0, 0, 0, 0], 4)
+    }
+
+    const fn i5(b: [u8; 5]) -> Insn {
+        insn([b[0], b[1], b[2], b[3], b[4], 0, 0, 0, 0, 0], 5)
+    }
+
+    const fn i6(b: [u8; 6]) -> Insn {
+        insn([b[0], b[1], b[2], b[3], b[4], b[5], 0, 0, 0, 0], 6)
+    }
+
+    const fn i7(b: [u8; 7]) -> Insn {
+        insn([b[0], b[1], b[2], b[3], b[4], b[5], b[6], 0, 0, 0], 7)
+    }
+
+    const fn i10(b: [u8; 10]) -> Insn {
+        insn(b, 10)
+    }
+
+    // Register numbers are the ISA's low three bits, with 8..15 naming the
+    // extended registers through a REX prefix.
+    pub const EAX: u8 = 0;
+    pub const ECX: u8 = 1;
+    pub const EDX: u8 = 2;
+    pub const ESI: u8 = 6;
+
+    pub const EDI: u8 = 7;
+    pub const R8D: u8 = 8;
+    pub const R9D: u8 = 9;
+    pub const RAX: u8 = 0;
+    pub const RDX: u8 = 2;
+    pub const RSI: u8 = 6;
+    pub const RDI: u8 = 7;
+    pub const R8: u8 = 8;
+
+    pub const JNE: u8 = 0x75;
+    pub const JZ: u8 = 0x74;
+    const JMP: u8 = 0xEB;
+
+    /// Bytes after `pop rdi`, and the operand's place after `add rdi, imm32`.
+    /// The reader patches the call's return address with these two facts.
+    pub const POP_R64_LEN: usize = 1;
+    pub const ADD_R64_IMM32_OPERAND_OFFSET: usize = 3;
+
+    const fn check_reg(reg: u8) {
+        if reg > 15 {
+            panic!("register out of range");
+        }
+    }
+
+    const fn rex(dst: u8, src: u8, wide: bool) -> u8 {
+        check_reg(dst);
+        check_reg(src);
+        let mut prefix = 0x40;
+        if wide {
+            prefix |= 0x08;
+        }
+        if src >= 8 {
+            prefix |= 0x04;
+        }
+        if dst >= 8 {
+            prefix |= 0x01;
+        }
+        prefix
+    }
+
+    const fn modrm(dst: u8, src: u8) -> u8 {
+        check_reg(dst);
+        check_reg(src);
+        0xC0 | ((src & 7) << 3) | (dst & 7)
+    }
+
+    /// `mov <reg32>, imm32`, with the REX.B form for the extended registers.
+    pub const fn mov_r32_imm32(reg: u8, imm: u32) -> Insn {
+        check_reg(reg);
+        let b = imm.to_le_bytes();
+        if reg < 8 {
+            i5([0xB8 + reg, b[0], b[1], b[2], b[3]])
+        } else {
+            i6([0x41, 0xB8 + (reg & 7), b[0], b[1], b[2], b[3]])
+        }
+    }
+
+    /// `sub <reg32>, imm8`, the short form the busy loop uses.
+    pub const fn sub_r32_imm8(reg: u8, imm: u8) -> Insn {
+        check_reg(reg);
+        if reg < 8 {
+            i3([0x83, 0xE8 + reg, imm])
+        } else {
+            i4([0x41, 0x83, 0xE8 + (reg & 7), imm])
+        }
+    }
+
+    /// `mov <dst32>, <src32>`, with REX bits for either extended register.
+    pub const fn mov_r32_r32(dst: u8, src: u8) -> Insn {
+        let prefix = rex(dst, src, false);
+        if prefix != 0x40 {
+            i3([prefix, 0x89, modrm(dst, src)])
+        } else {
+            i2([0x89, modrm(dst, src)])
+        }
+    }
+
+    /// `test <a32>, <b32>`.
+    pub const fn test_r32_r32(a: u8, b: u8) -> Insn {
+        let prefix = rex(a, b, false);
+        if prefix != 0x40 {
+            i3([prefix, 0x85, modrm(a, b)])
+        } else {
+            i2([0x85, modrm(a, b)])
+        }
+    }
+
+    /// `xor <dst32>, <src32>`, used to clear an argument register.
+    pub const fn xor_r32_r32(dst: u8, src: u8) -> Insn {
+        let prefix = rex(dst, src, false);
+        if prefix != 0x40 {
+            i3([prefix, 0x31, modrm(dst, src)])
+        } else {
+            i2([0x31, modrm(dst, src)])
+        }
+    }
+
+    /// `mov <dst64>, <src64>`.
+    pub const fn mov_r64_r64(dst: u8, src: u8) -> Insn {
+        i3([rex(dst, src, true), 0x89, modrm(dst, src)])
+    }
+
+    /// `mov <reg64>, imm32` sign-extended, for `mov rsi, -1`.
+    pub const fn mov_r64_imm32(reg: u8, imm: i32) -> Insn {
+        check_reg(reg);
+        let b = imm.to_le_bytes();
+        i7([
+            rex(reg, 0, true),
+            0xC7,
+            0xC0 | (reg & 7),
+            b[0],
+            b[1],
+            b[2],
+            b[3],
+        ])
+    }
+
+    /// `add <reg64>, imm8`.
+    pub const fn add_r64_imm8(reg: u8, imm: u8) -> Insn {
+        check_reg(reg);
+        i4([rex(reg, 0, true), 0x83, 0xC0 | (reg & 7), imm])
+    }
+
+    /// `add <reg64>, imm32`, whose operand the reader patches.
+    pub const fn add_r64_imm32(reg: u8, imm: i32) -> Insn {
+        check_reg(reg);
+        let b = imm.to_le_bytes();
+        i7([
+            rex(reg, 0, true),
+            0x81,
+            0xC0 | (reg & 7),
+            b[0],
+            b[1],
+            b[2],
+            b[3],
+        ])
+    }
+
+    /// `and rax, imm32`, for clearing the code page's low twelve bits.
+    pub const fn and_rax_imm32(imm: u32) -> Insn {
+        let b = imm.to_le_bytes();
+        i6([0x48, 0x25, b[0], b[1], b[2], b[3]])
+    }
+
+    /// `lea <reg64>, [rsp + disp8]`, for a stack argument.
+    pub const fn lea_r64_rsp_disp8(reg: u8, disp: i8) -> Insn {
+        check_reg(reg);
+        let mut prefix = 0x48;
+        if reg >= 8 {
+            prefix |= 0x04;
+        }
+        i5([prefix, 0x8D, 0x44 | ((reg & 7) << 3), 0x24, disp as u8])
+    }
+
+    /// `mov <reg32>, [rsp]`, the boot's first stack argument.
+    pub const fn mov_r32_rsp(reg: u8) -> Insn {
+        check_reg(reg);
+        let modrm = 0x04 | ((reg & 7) << 3);
+        if reg < 8 {
+            i3([0x8B, modrm, 0x24])
+        } else {
+            i4([0x41, 0x8B, modrm, 0x24])
+        }
+    }
+
+    /// `mov <reg64>, [rsp + disp8]`, for the exec path below the hand-over top.
+    pub const fn mov_r64_rsp_disp8(reg: u8, disp: i8) -> Insn {
+        check_reg(reg);
+        let mut prefix = 0x48;
+        if reg >= 8 {
+            prefix |= 0x04;
+        }
+        i5([prefix, 0x8B, 0x44 | ((reg & 7) << 3), 0x24, disp as u8])
+    }
+
+    /// `mov dword [rax], imm32`, the deliberate fault.
+    pub const fn mov_rax_mem_imm32(imm: u32) -> Insn {
+        let b = imm.to_le_bytes();
+        i6([0xC7, 0x00, b[0], b[1], b[2], b[3]])
+    }
+
+    /// `mov dword [rip + disp32], imm32`, the child's fatal write.
+    pub const fn mov_rip_mem_imm32(disp: i32, imm: u32) -> Insn {
+        let d = disp.to_le_bytes();
+        let b = imm.to_le_bytes();
+        i10([0xC7, 0x05, d[0], d[1], d[2], d[3], b[0], b[1], b[2], b[3]])
+    }
+
+    /// `push imm8`, the write that faults a copy-on-write stack page.
+    pub const fn push_imm8(imm: u8) -> Insn {
+        i2([0x6A, imm])
+    }
+
+    /// `pop <reg64>`, for learning the call's return address.
+    pub const fn pop_r64(reg: u8) -> Insn {
+        check_reg(reg);
+        if reg < 8 {
+            i1([0x58 + reg])
+        } else {
+            i2([0x41, 0x58 + (reg & 7)])
+        }
+    }
+
+    /// `int 0x80`, the call gate on this machine.
+    pub const fn int_0x80() -> Insn {
+        i2([0xCD, 0x80])
+    }
+
+    /// The signed eight-bit displacement from the end of an instruction.
+    pub const fn rel8(at_end: usize, target: usize) -> u8 {
+        let delta = target as i64 - at_end as i64;
+        if delta < -128 || delta > 127 {
+            panic!("branch out of range");
+        }
+        (delta as i8) as u8
+    }
+
+    /// The signed thirty-two-bit displacement from the end of a call.
+    const fn rel32(at_end: usize, target: usize) -> i32 {
+        let delta = target as i64 - at_end as i64;
+        if delta < i32::MIN as i64 || delta > i32::MAX as i64 {
+            panic!("call out of range");
+        }
+        delta as i32
+    }
+
+    /// A conditional short branch, with `at` the opcode's byte offset.
+    pub const fn jcc_rel8(opcode: u8, at: usize, target: usize) -> Insn {
+        i2([opcode, rel8(at + 2, target)])
+    }
+
+    /// An unconditional short branch, normally to itself at `at`.
+    pub const fn jmp_rel8(at: usize, target: usize) -> Insn {
+        i2([JMP, rel8(at + 2, target)])
+    }
+
+    /// `call rel32`, with `at` the opcode's byte offset.
+    pub const fn call_rel32(at: usize, target: usize) -> Insn {
+        let b = rel32(at + 5, target).to_le_bytes();
+        i5([0xE8, b[0], b[1], b[2], b[3]])
+    }
+}
+
+/// A fixed-size byte buffer that records where each instruction was emitted.
+struct Builder<const N: usize> {
+    bytes: [u8; N],
+    at: usize,
+}
+
+impl<const N: usize> Builder<N> {
+    const fn new() -> Self {
+        Self {
+            bytes: [0u8; N],
+            at: 0,
+        }
+    }
+
+    const fn here(&self) -> usize {
+        self.at
+    }
+
+    const fn emit(&mut self, instruction: enc::Insn) {
+        let mut at = 0;
+        while at < instruction.len {
+            self.bytes[self.at + at] = instruction.bytes[at];
+            at += 1;
+        }
+        self.at += instruction.len;
+    }
+
+    const fn patch_byte(&mut self, at: usize, byte: u8) {
+        self.bytes[at] = byte;
+    }
+
+    const fn finish(self) -> [u8; N] {
+        if self.at != N {
+            panic!("program length does not match its builder");
+        }
+        self.bytes
+    }
+}
+
+/// The nested countdown all three images start with.
+///
+/// A branch takes the offset the author means, captured from the builder at
+/// the instruction it targets.  No displacement is counted by hand here.
+const fn busy_loop<const N: usize>(program: &mut Builder<N>) {
+    program.emit(enc::mov_r32_imm32(enc::R8D, 0x40));
+    // The outer branch returns here, reloading the inner count as well.  A
+    // branch to the `sub` alone would spin on a count that was already zero.
+    let outer = program.here();
+    program.emit(enc::mov_r32_imm32(enc::R9D, 0x1000));
+    let inner = program.here();
+    program.emit(enc::sub_r32_imm8(enc::R9D, 1));
+    let inner_jump = program.here();
+    program.emit(enc::jcc_rel8(enc::JNE, inner_jump, inner));
+    program.emit(enc::sub_r32_imm8(enc::R8D, 1));
+    let outer_jump = program.here();
+    program.emit(enc::jcc_rel8(enc::JNE, outer_jump, outer));
+}
+
+/// `READ_OFFSET_CURRENT`, the argument Read uses for the current position.
+/// No crate a boot links may name the kernel's constant, so the programs carry
+/// the ABI value themselves, as they do on the other two machines.
+const READ_OFFSET_CURRENT: i32 = -1;
 
 /// The longer of the four images.  A program is copied into a whole page, so
 /// the exact length matters only to the copy; a shorter array would truncate
@@ -580,12 +932,32 @@ pub const SLEEP_MICROSECONDS: u64 = 20_000;
 
 /// The byte at which the number is written.
 ///
-/// `mov esi, imm32` is opcode `0xBE` at 24 and its immediate at 25, so the four
-/// bytes to patch begin one past the opcode.  Getting this wrong writes the
-/// value over the opcode: the first version did, and the program's first
-/// instruction became the number rather than the instruction the table
-/// describes.
-const NUMBER_OFFSET: usize = 25;
+/// Found by locating the `mov esi, imm32` the builder emitted, so a change to
+/// the loop above moves the patch with the instruction.  Getting this wrong
+/// writes the value over the opcode: the first version did, and the program's
+/// first instruction became the number rather than the instruction it says.
+const NUMBER_OFFSET: usize = const {
+    let mov_esi = enc::mov_r32_imm32(enc::ESI, 0);
+    let mut at = 0;
+    while at + mov_esi.len <= PROGRAM_BASE.len() {
+        let mut same = true;
+        let mut index = 0;
+        while index < mov_esi.len {
+            if PROGRAM_BASE[at + index] != mov_esi.bytes[index] {
+                same = false;
+            }
+            index += 1;
+        }
+        if same {
+            break;
+        }
+        at += 1;
+    }
+    if at + mov_esi.len > PROGRAM_BASE.len() {
+        panic!("the announcing program does not set esi");
+    }
+    at + 1
+};
 
 /// One program's bytes, with `number` in its `Write` argument.
 ///
@@ -603,14 +975,16 @@ pub fn program_bytes(number: u16) -> [u8; PROGRAM_LEN] {
         // of the byte after the `call`, which is one past the `call`'s five
         // bytes, and the handler is `at`.  The operand is patched from those
         // two facts rather than written down beside them.
+        let call_next = enc::call_rel32(0, 5);
         let call = PIPE_READER_PROGRAM
-            .windows(5)
-            .position(|window| *window == [0xE8, 0x00, 0x00, 0x00, 0x00])
+            .windows(call_next.len)
+            .position(|window| call_next.matches(window))
             .expect("the reader learns its own position");
-        let after_call = call + 5;
+        let after_call = call + call_next.len;
         let displacement = at as i64 - after_call as i64;
-        // `pop rdi` is one byte, then `48 81 C7` (three) and the operand.
-        let operand = after_call + 1 + 3;
+        // The `pop` is one byte, then the `add`'s three opcode bytes before
+        // the displacement it carries.
+        let operand = after_call + enc::POP_R64_LEN + enc::ADD_R64_IMM32_OPERAND_OFFSET;
         bytes[operand..operand + 4].copy_from_slice(&(displacement as i32).to_le_bytes());
         return bytes;
     }
@@ -633,55 +1007,72 @@ pub const PIPE_READER: u16 = 3;
 
 pub const PIPE_WRITER: u16 = 2;
 
-/// The writer: announce, sleep, announce again, put bytes in the pipe, close
-/// the write end.
+/// The writer: announce, sleep, announce again, put bytes in the pipe, then
+/// exit with the write end still open.
 ///
 /// The reader has to reach its `Read` first and block, or there is nothing to
 /// prove, a write into a pipe nobody has read yet is an ordinary copy.  The
 /// reader's loop is shorter and it makes no earlier call, so it blocks; this
 /// program's sleep then guarantees the order rather than relying on it.
 ///
-/// The `Close` is the boot's own proof of end-of-file: the reader's second
-/// read can only return because the write end went away, and a close that
-/// did not move the pipe's count would leave the reader parked and the boot
-/// unfinished.  The end is still in `edi`, the pipe write answers in `eax`
-/// and touches nothing else, so the close needs its number and nothing
-/// more.
+/// There is no `Close`.  The exit ends the process and releases the descriptor
+/// it owned, which is the reader's end-of-file: a release that never ran would
+/// leave the reader parked on a writer that no longer exists, and the boot's
+/// own report would never print.  The status is zero on purpose, because the
+/// pipe write answers in `eax` and leaves the descriptor in `edi`, which is
+/// where `Exit` reads its status.
 ///
 /// `[rsp]` holds the write end's descriptor and `[rsp + 8]` is the four bytes
 /// it sends, as on the other two machines: the boot leaves the payload in the
 /// word above the descriptor.
-const PIPE_WRITER_PROGRAM: [u8; 91] = [
-    0x41, 0xB8, 0x40, 0x00, 0x00, 0x00, // mov r8d, 0x40
-    0x41, 0xB9, 0x00, 0x10, 0x00, 0x00, // mov r9d, 0x1000
-    0x41, 0x83, 0xE9, 0x01, // sub r9d, 1
-    0x75, 0xFA, // jne -6
-    0x41, 0x83, 0xE8, 0x01, // sub r8d, 1
-    0x75, 0xEE, // jne -18
-    0xBE, 0x02, 0x00, 0x00, 0x00, // mov esi, 2          (this program's number)
-    0xB8, 0x06, 0x00, 0x00, 0x00, // mov eax, 6          (Write)
-    0xCD, 0x80, // int 0x80
-    0xBF, 0x20, 0x4E, 0x00, 0x00, // mov edi, 20000      (the sleep)
-    0xB8, 0x31, 0x00, 0x00, 0x00, // mov eax, 49         (Sleep)
-    0xCD, 0x80, // int 0x80
-    0xBE, 0x02, 0x00, 0x00, 0x00, // mov esi, 2          (Write, after the wake)
-    0xB8, 0x06, 0x00, 0x00, 0x00, // mov eax, 6
-    0xCD, 0x80, // int 0x80
-    0x8B, 0x3C, 0x24, // mov edi, [rsp]      (the write end)
-    0x48, 0x8D, 0x74, 0x24, 0x08, // lea rsi, [rsp + 8] (the bytes)
-    0xBA, 0x04, 0x00, 0x00, 0x00, // mov edx, 4
-    0xB8, 0x06, 0x00, 0x00, 0x00, // mov eax, 6          (Write to the pipe)
-    0xCD, 0x80, // int 0x80
+const PIPE_WRITER_PROGRAM: [u8; 91] = const {
+    let mut program = Builder::<91>::new();
+    busy_loop(&mut program);
+
+    program.emit(enc::mov_r32_imm32(enc::ESI, PIPE_WRITER as u32));
+    program.emit(enc::mov_r32_imm32(
+        enc::EAX,
+        abi::SyscallNumber::Write as u32,
+    ));
+    program.emit(enc::int_0x80());
+    program.emit(enc::mov_r32_imm32(enc::EDI, SLEEP_MICROSECONDS as u32));
+    program.emit(enc::mov_r32_imm32(
+        enc::EAX,
+        abi::SyscallNumber::Sleep as u32,
+    ));
+    program.emit(enc::int_0x80());
+    program.emit(enc::mov_r32_imm32(enc::ESI, PIPE_WRITER as u32));
+    program.emit(enc::mov_r32_imm32(
+        enc::EAX,
+        abi::SyscallNumber::Write as u32,
+    ));
+    program.emit(enc::int_0x80());
+
+    program.emit(enc::mov_r32_rsp(enc::EDI));
+    program.emit(enc::lea_r64_rsp_disp8(enc::RSI, 8));
+    program.emit(enc::mov_r32_imm32(enc::EDX, 4));
+    program.emit(enc::mov_r32_imm32(
+        enc::EAX,
+        abi::SyscallNumber::Write as u32,
+    ));
+    program.emit(enc::int_0x80());
+
     // **No `Close`.**  The writer exits with its write end still open, so the
     // reader's end-of-file is the exit's release: the descriptor belongs to
     // the process, and the process ending closes it.  The status is zero on
     // purpose: `edi` still holds the descriptor the write used, and `Exit`
     // reads its status from `edi` on this machine.
-    0x31, 0xFF, // xor edi, edi        (the exit status is zero)
-    0xB8, 0x03, 0x00, 0x00, 0x00, // mov eax, 3          (Exit)
-    0xCD, 0x80, // int 0x80
-    0xEB, 0xFE, // jmp $
-];
+    program.emit(enc::xor_r32_r32(enc::EDI, enc::EDI));
+    program.emit(enc::mov_r32_imm32(
+        enc::EAX,
+        abi::SyscallNumber::Exit as u32,
+    ));
+    program.emit(enc::int_0x80());
+    let here = program.here();
+    program.emit(enc::jmp_rel8(here, here));
+
+    program.finish()
+};
 
 /// The pipe reader: wait on a descriptor the boot left on its stack, and read
 /// again after the wake.
@@ -705,77 +1096,98 @@ const PIPE_WRITER_PROGRAM: [u8; 91] = [
 /// ever" can answer it: a read that returned would have to be end-of-file,
 /// and a close that never moved the pipe's count would leave this program
 /// parked with the boot unfinished.
-const PIPE_READER_PROGRAM: [u8; 162] = [
-    0x41, 0xB8, 0x40, 0x00, 0x00, 0x00, // mov r8d, 0x40
-    0x41, 0xB9, 0x00, 0x10, 0x00, 0x00, // mov r9d, 0x1000
-    0x41, 0x83, 0xE9, 0x01, // sub r9d, 1
-    0x75, 0xFA, // jne -6
-    0x41, 0x83, 0xE8, 0x01, // sub r8d, 1
-    0x75, 0xEE, // jne -18
-    0xBE, 0x03, 0x00, 0x00, 0x00, // mov esi, 3          (announce)
-    0xB8, 0x06, 0x00, 0x00, 0x00, // mov eax, 6          (Write)
-    0xCD, 0x80, // int 0x80
-    0x8B, 0x3C, 0x24, // mov edi, [rsp]      (the read end)
-    0x48, 0xC7, 0xC6, 0xFF, 0xFF, 0xFF, 0xFF, // mov rsi, -1         (READ_OFFSET_CURRENT)
-    0x48, 0x8D, 0x54, 0x24, 0x08, // lea rdx, [rsp + 8]  (the buffer)
-    0xB9, 0x04, 0x00, 0x00, 0x00, // mov ecx, 4          (the length)
-    0xB8, 0x05, 0x00, 0x00, 0x00, // mov eax, 5          (Read)
-    0xCD, 0x80, // int 0x80
+const PIPE_READER_PROGRAM: [u8; 162] = const {
+    let mut program = Builder::<162>::new();
+    busy_loop(&mut program);
+
+    program.emit(enc::mov_r32_imm32(enc::ESI, PIPE_READER as u32));
+    program.emit(enc::mov_r32_imm32(
+        enc::EAX,
+        abi::SyscallNumber::Write as u32,
+    ));
+    program.emit(enc::int_0x80());
+    program.emit(enc::mov_r32_rsp(enc::EDI));
+    program.emit(enc::mov_r64_imm32(enc::RSI, READ_OFFSET_CURRENT));
+    program.emit(enc::lea_r64_rsp_disp8(enc::RDX, 8));
+    program.emit(enc::mov_r32_imm32(enc::ECX, 4));
+    program.emit(enc::mov_r32_imm32(
+        enc::EAX,
+        abi::SyscallNumber::Read as u32,
+    ));
+    program.emit(enc::int_0x80());
+
     // The length is cleared before the second announcement.  `edx` still holds
     // the read's buffer, and a write with a length to a descriptor that names a
     // pipe is a pipe write, so the announcement would go into the pipe and
     // print nothing.  The buffer's slot is Write's length slot, which is why it
     // is this one and not `rcx`.  This is the same confusion the kernel's
     // length test exists to end, seen from the program's side.
-    0x31, 0xD2, // xor edx, edx        (announce has no length)
-    0xBE, 0x03, 0x00, 0x00, 0x00, // mov esi, 3          (Write, after the wait)
-    0xB8, 0x06, 0x00, 0x00, 0x00, // mov eax, 6
-    0xCD, 0x80, // int 0x80
-    0x8B, 0x3C, 0x24, // mov edi, [rsp]      (the read end, again)
-    0x48, 0xC7, 0xC6, 0xFF, 0xFF, 0xFF, 0xFF, // mov rsi, -1         (READ_OFFSET_CURRENT)
-    0x48, 0x8D, 0x54, 0x24, 0x08, // lea rdx, [rsp + 8]  (the buffer)
-    0xB9, 0x04, 0x00, 0x00, 0x00, // mov ecx, 4          (the length)
-    0xB8, 0x05, 0x00, 0x00, 0x00, // mov eax, 5          (Read, the one end-of-file ends)
-    0xCD, 0x80, // int 0x80
-    // The wait: its answer is the status, so nothing clears `eax` between the
-    // two calls.  A status already recorded answers here; one that has not
-    // parks this task and the writer's exit wakes it.
-    // Wait for **the writer**, by pid, and make its status this program's.
-    // `WaitProcess` answers about whichever process finished first, and this
-    // boot's forked child dies before the writer does.
-    // Install a fault handler, then take a fault on purpose.
-    //
-    // `call +0; pop rdi` makes the image learn a position it does not know at
-    // assembly time: the `call` pushes the address of the next byte and `pop`
-    // takes it.  That address is where `READER_FAULT_HANDLER` begins, because
-    // `program_bytes` splices the handler at exactly this array's end, so the
-    // displacement is zero and cannot drift.  A hand-computed `lea rip+disp32`
-    // puts the entry one byte off the moment any instruction above it changes
-    // length, which on this machine is any edit at all.
-    0xE8, 0x00, 0x00, 0x00, 0x00, // call +0            (push the next address)
-    0x5F, // pop rdi            (that address)
-    0x48, 0x81, 0xC7, 0x00, 0x00, 0x00,
-    0x00, // add rdi, disp32 (patched to reach the handler)
-    0xB8, 0x16, 0x00, 0x00, 0x00, // mov eax, 22         (InstallExceptionHandler)
-    0xCD, 0x80, // int 0x80
+    program.emit(enc::xor_r32_r32(enc::EDX, enc::EDX));
+    program.emit(enc::mov_r32_imm32(enc::ESI, PIPE_READER as u32));
+    program.emit(enc::mov_r32_imm32(
+        enc::EAX,
+        abi::SyscallNumber::Write as u32,
+    ));
+    program.emit(enc::int_0x80());
+    program.emit(enc::mov_r32_rsp(enc::EDI));
+    program.emit(enc::mov_r64_imm32(enc::RSI, READ_OFFSET_CURRENT));
+    program.emit(enc::lea_r64_rsp_disp8(enc::RDX, 8));
+    program.emit(enc::mov_r32_imm32(enc::ECX, 4));
+    program.emit(enc::mov_r32_imm32(
+        enc::EAX,
+        abi::SyscallNumber::Read as u32,
+    ));
+    program.emit(enc::int_0x80());
+
+    // Install a fault handler, then take a fault on purpose.  `call +0; pop
+    // rdi` lets the image learn a position it does not know at assembly time:
+    // the call pushes the address of the next byte and the pop takes it.  That
+    // address is where `READER_FAULT_HANDLER` begins, because `program_bytes`
+    // splices the handler at exactly this array's end, so the displacement is
+    // zero and cannot drift.  The `add` operand is patched from those two
+    // facts, not computed by a reader counting bytes.
+    let call = program.here();
+    program.emit(enc::call_rel32(call, call + 5));
+    program.emit(enc::pop_r64(enc::RDI));
+    program.emit(enc::add_r64_imm32(enc::RDI, 0));
+    program.emit(enc::mov_r32_imm32(
+        enc::EAX,
+        abi::SyscallNumber::InstallExceptionHandler as u32,
+    ));
+    program.emit(enc::int_0x80());
+
     // The fault: a write to this program's own read-execute code page.  Its
-    // address is the handler's, with the low twelve bits cleared, `and rax,
-    // ~0xFFF`, so the program never has to know where the boot mapped it.
-    0x48, 0x89, 0xF8, // mov rax, rdi        (the handler address)
-    0x48, 0x25, 0x00, 0xF0, 0xFF, 0xFF, // and rax, ~0xFFF (this code page)
-    0xC7, 0x00, 0x00, 0x00, 0x00, 0x00, // mov dword [rax], 0 (the fault)
-    0xBF, 0x02, 0x00, 0x00, 0x00, // mov edi, 2          (the writer's pid)
-    0xB8, 0xC4, 0x00, 0x00, 0x00, // mov eax, 196        (WaitProcessOf)
-    0xCD, 0x80, // int 0x80
+    // address is the handler's, with the low twelve bits cleared, so the
+    // program never has to know where the boot mapped it.
+    program.emit(enc::mov_r64_r64(enc::RAX, enc::RDI));
+    program.emit(enc::and_rax_imm32(!0xFFF));
+    program.emit(enc::mov_rax_mem_imm32(0));
+
+    // Wait for **the writer**, by pid, and make its status this program's.
+    // `WaitProcessOf` names the one this program waits for, rather than taking
+    // whichever of this boot's processes finished first.
+    program.emit(enc::mov_r32_imm32(enc::EDI, PIPE_WRITER as u32));
+    program.emit(enc::mov_r32_imm32(
+        enc::EAX,
+        abi::SyscallNumber::WaitProcessOf as u32,
+    ));
+    program.emit(enc::int_0x80());
+
     // The answer comes back in `eax` and `Exit` reads its status from `edi` on
     // this machine, so the value has to be moved: this is the one place the
-    // two registers differ, and leaving it moves the *pid* into the status
-    // measured as `3 -> 2` before this line existed.
-    0x89, 0xC7, // mov edi, eax        (the status is the wait's answer)
-    0xB8, 0x03, 0x00, 0x00, 0x00, // mov eax, 3          (Exit)
-    0xCD, 0x80, // int 0x80
-    0xEB, 0xFE, // jmp $
-];
+    // two registers differ, and leaving it moves the writer's pid into the
+    // status instead of the wait's answer.
+    program.emit(enc::mov_r32_r32(enc::EDI, enc::EAX));
+    program.emit(enc::mov_r32_imm32(
+        enc::EAX,
+        abi::SyscallNumber::Exit as u32,
+    ));
+    program.emit(enc::int_0x80());
+    let here = program.here();
+    program.emit(enc::jmp_rel8(here, here));
+
+    program.finish()
+};
 
 /// The reader's fault handler, spliced into its image at the program's end.
 ///
@@ -785,22 +1197,33 @@ const PIPE_READER_PROGRAM: [u8; 162] = [
 /// `rcx` holds the faulting instruction, and this machine's instructions are
 /// not a fixed width, which is why the address to continue at is the
 /// handler's to supply.
-const READER_FAULT_HANDLER: [u8; 33] = [
-    0xBE, 0x40, 0x00, 0x00, 0x00, // mov esi, 64        (the line)
-    0xB8, 0x06, 0x00, 0x00, 0x00, // mov eax, 6         (Write)
-    0xCD, 0x80, // int 0x80
-    // The store that faulted is `C7 00 00 00 00 00`, six bytes: the opcode,
-    // the ModRM and a disp32.  Three would land in the middle of it, which is
-    // what a handler that assumed a two-byte ModRM wrote, and the machine then
+const READER_FAULT_HANDLER: [u8; 33] = const {
+    let mut program = Builder::<33>::new();
+    program.emit(enc::mov_r32_imm32(enc::ESI, 64));
+    program.emit(enc::mov_r32_imm32(
+        enc::EAX,
+        abi::SyscallNumber::Write as u32,
+    ));
+    program.emit(enc::int_0x80());
+
+    // The store that faulted is six bytes: the opcode, the ModRM and an
+    // immediate.  Three would land in the middle of it, which is what a
+    // handler that assumed a two-byte ModRM wrote, and the machine then
     // faulted at `0x1`.  The length is this handler's own fact about its own
     // instruction, and it is why the kernel asks rather than computing.
-    0x49, 0x83, 0xC0, 0x06, // add r8, 6          (the store is six bytes)
-    0x4C, 0x89, 0xC7, // mov rdi, r8        (where to continue)
-    0xBE, 0x01, 0x00, 0x00, 0x00, // mov esi, 1         (the call's value)
-    0xB8, 0x17, 0x00, 0x00, 0x00, // mov eax, 23        (ReturnFromException)
-    0xCD, 0x80, // int 0x80
-    0xEB, 0xFE, // jmp $
-];
+    program.emit(enc::add_r64_imm8(enc::R8, 6));
+    program.emit(enc::mov_r64_r64(enc::RDI, enc::R8));
+    program.emit(enc::mov_r32_imm32(enc::ESI, 1));
+    program.emit(enc::mov_r32_imm32(
+        enc::EAX,
+        abi::SyscallNumber::ReturnFromException as u32,
+    ));
+    program.emit(enc::int_0x80());
+    let here = program.here();
+    program.emit(enc::jmp_rel8(here, here));
+
+    program.finish()
+};
 
 /// The program with a zero number, which [`program_bytes`] patches.
 ///
@@ -815,34 +1238,52 @@ const READER_FAULT_HANDLER: [u8; 33] = [
 /// bound is real: 0x1000 × 0x10000 was too long, and under the emulator the
 /// trap cost of ten thousand ticks a second left the program unable to reach
 /// its first `int` at all.
-const PROGRAM_BASE: [u8; 117] = [
-    0x41, 0xB8, 0x40, 0x00, 0x00, 0x00, // mov r8d, 0x40
-    0x41, 0xB9, 0x00, 0x10, 0x00, 0x00, // mov r9d, 0x1000
-    0x41, 0x83, 0xE9, 0x01, // sub r9d, 1
-    0x75, 0xFA, // jne -6
-    0x41, 0x83, 0xE8, 0x01, // sub r8d, 1
-    0x75, 0xEE, // jne -18
-    0xBE, 0x00, 0x00, 0x00, 0x00, // mov esi, 0
-    0xB8, 0x06, 0x00, 0x00, 0x00, // mov eax, 6 (Write)
-    0xCD, 0x80, // int 0x80
-    0xBF, 0x20, 0x4E, 0x00, 0x00, // mov edi, 20000 (the sleep)
-    0xB8, 0x31, 0x00, 0x00, 0x00, // mov eax, 49 (Sleep)
-    0xCD, 0x80, // int 0x80
-    0xB8, 0x06, 0x00, 0x00, 0x00, // mov eax, 6 (Write, after the wake)
-    0xCD, 0x80, // int 0x80
+const PROGRAM_BASE: [u8; 117] = const {
+    let mut program = Builder::<117>::new();
+    busy_loop(&mut program);
+
+    program.emit(enc::mov_r32_imm32(enc::ESI, 0));
+    program.emit(enc::mov_r32_imm32(
+        enc::EAX,
+        abi::SyscallNumber::Write as u32,
+    ));
+    program.emit(enc::int_0x80());
+    program.emit(enc::mov_r32_imm32(enc::EDI, SLEEP_MICROSECONDS as u32));
+    program.emit(enc::mov_r32_imm32(
+        enc::EAX,
+        abi::SyscallNumber::Sleep as u32,
+    ));
+    program.emit(enc::int_0x80());
+    program.emit(enc::mov_r32_imm32(
+        enc::EAX,
+        abi::SyscallNumber::Write as u32,
+    ));
+    program.emit(enc::int_0x80());
+
     // A pipe of this program's own before the fork, so the child has
     // something to inherit.
-    0xB8, 0x40, 0x00, 0x00, 0x00, // mov eax, 64 (Pipe)
-    0xCD, 0x80, // int 0x80
-    0xB8, 0x3E, 0x00, 0x00, 0x00, // mov eax, 62 (Fork)
-    0xCD, 0x80, // int 0x80
+    program.emit(enc::mov_r32_imm32(
+        enc::EAX,
+        abi::SyscallNumber::Pipe as u32,
+    ));
+    program.emit(enc::int_0x80());
+    program.emit(enc::mov_r32_imm32(
+        enc::EAX,
+        abi::SyscallNumber::Fork as u32,
+    ));
+    program.emit(enc::int_0x80());
+
     // The answer is kept in `r8d`, which no call here writes: `Write` fills
     // `eax`, and `Exit` reads `edi`, so the fork's answer left in `eax` would
     // be the write's count by the time the status is taken.
-    0x41, 0x89, 0xC0, // mov r8d, eax (keep the fork's answer)
-    0x44, 0x89, 0xC6, // mov esi, r8d (Write prints it)
-    0xB8, 0x06, 0x00, 0x00, 0x00, // mov eax, 6 (Write)
-    0xCD, 0x80, // int 0x80
+    program.emit(enc::mov_r32_r32(enc::R8D, enc::EAX));
+    program.emit(enc::mov_r32_r32(enc::ESI, enc::R8D));
+    program.emit(enc::mov_r32_imm32(
+        enc::EAX,
+        abi::SyscallNumber::Write as u32,
+    ));
+    program.emit(enc::int_0x80());
+
     // The two processes part ways here, and the fork's answer is the only
     // thing that tells them apart: the parent holds its child's pid, the
     // child holds zero.  Each then writes the stack page it inherited, a
@@ -850,33 +1291,44 @@ const PROGRAM_BASE: [u8; 117] = [
     // page, which is the write the copy-on-write fork exists for: the page
     // is shared and read-only now, so the write faults, and the kernel's
     // answer to that fault is the whole of what this image exercises.
-    0x45, 0x85, 0xC0, // test r8d, r8d
-    0x74, 0x10, // jz +16 (the child takes the second path)
+    program.emit(enc::test_r32_r32(enc::R8D, enc::R8D));
+    let child_jump = program.here();
+    program.emit(enc::jcc_rel8(enc::JZ, child_jump, child_jump + 2));
+
     // The parent: write, then become the image `exec` names.  The task
     // survives the change with its pid, and its exit status comes from the
     // image it became, which asks the kernel who it is and exits with the
     // answer, so the boot's report of `1 -> 1` is the evidence that identity
     // carried over.
     // The pointer comes before the push: `rsp` here is the hand-over top,
-    // and `[rsp-32]` is exactly where the boot left the exec path.  `rdi`
+    // and `[rsp-64]` is exactly where the boot left the exec path.  `rdi`
     // survives the copy-on-write fault below, the resolver restores every
     // register, so the exec that follows reads what this loaded.
-    0x48, 0x8B, 0x7C, 0x24, 0xC0, // mov rdi, [rsp-64] (the boot's exec path)
-    0x6A, 0x2A, // push 42 (the copy-on-write fault)
-    0xB8, 0x1A, 0x00, 0x00, 0x00, // mov eax, 26 (ExecProcess)
-    0xCD, 0x80, // int 0x80
-    0xEB, 0xFE, // jmp $ (never reached: exec replaced the program)
+    program.emit(enc::mov_r64_rsp_disp8(enc::RDI, -64));
+    program.emit(enc::push_imm8(42));
+    program.emit(enc::mov_r32_imm32(
+        enc::EAX,
+        abi::SyscallNumber::ExecProcess as u32,
+    ));
+    program.emit(enc::int_0x80());
+    let parent_end = program.here();
+    program.emit(enc::jmp_rel8(parent_end, parent_end));
+
     // The child: the same write, on its own copy of the page, and then the
     // deliberate one, a store into its own **code** page, read-only and not
     // copy-on-write, which no resolver answers.  The kernel kills the process
     // for it and the machine goes on; the boot's report reads
     // `process 4 died from a fault`, and the child's status is the kernel's,
     // not its own.
-    0x6A, 0x2A, // push 42 (the child's copy-on-write fault)
-    0xC7, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, // mov dword [rip+0], 0 (the fatal write)
-    0xEB, 0xFE, // jmp $ (never reached: the child is dead)
-];
+    let child = program.here();
+    program.patch_byte(child_jump + 1, enc::rel8(child_jump + 2, child));
+    program.emit(enc::push_imm8(42));
+    program.emit(enc::mov_rip_mem_imm32(0, 0));
+    let child_end = program.here();
+    program.emit(enc::jmp_rel8(child_end, child_end));
+
+    program.finish()
+};
 
 /// The syscall numbers a program's bytes ask for, in order.
 ///
@@ -922,7 +1374,87 @@ mod program_tests {
     use super::PIPE_WRITER;
     use super::PIPE_WRITER_PROGRAM;
     use super::PROGRAM_LEN;
+    use super::enc;
     use super::program_bytes;
+
+    /// The encoders emit the bytes the ISA specifies.
+    ///
+    /// The programs are now built from `enc::*` calls, so these assertions bind
+    /// each helper to its encoding.  A wrong helper would otherwise be shared
+    /// silently by every instruction using it.  The bytes here are the ones
+    /// the hand-written programs carried before they were built from helpers,
+    /// so the boot's machine code is unchanged.
+    #[test]
+    fn the_encoders_match_the_instruction_bytes() {
+        macro_rules! assert_encoding {
+            ($instruction:expr, [$($byte:expr),+ $(,)?]) => {{
+                let instruction = $instruction;
+                let expected = [$($byte),+];
+                assert_eq!(instruction.len, expected.len());
+                let mut at = 0;
+                while at < expected.len() {
+                    assert_eq!(instruction.bytes[at], expected[at]);
+                    at += 1;
+                }
+            }};
+        }
+
+        assert_encoding!(enc::mov_r32_imm32(enc::EAX, 6), [0xB8, 6, 0, 0, 0]);
+        assert_encoding!(
+            enc::mov_r32_imm32(enc::R8D, 0x40),
+            [0x41, 0xB8, 0x40, 0, 0, 0]
+        );
+        assert_encoding!(enc::mov_r32_imm32(enc::ESI, 2), [0xBE, 2, 0, 0, 0]);
+        assert_encoding!(enc::sub_r32_imm8(enc::R9D, 1), [0x41, 0x83, 0xE9, 1]);
+        assert_encoding!(enc::sub_r32_imm8(enc::R8D, 1), [0x41, 0x83, 0xE8, 1]);
+        assert_encoding!(enc::mov_r32_r32(enc::R8D, enc::EAX), [0x41, 0x89, 0xC0]);
+        assert_encoding!(enc::mov_r32_r32(enc::ESI, enc::R8D), [0x44, 0x89, 0xC6]);
+        assert_encoding!(enc::mov_r32_r32(enc::EDI, enc::EAX), [0x89, 0xC7]);
+        assert_encoding!(enc::test_r32_r32(enc::R8D, enc::R8D), [0x45, 0x85, 0xC0]);
+        assert_encoding!(enc::xor_r32_r32(enc::EDI, enc::EDI), [0x31, 0xFF]);
+        assert_encoding!(enc::xor_r32_r32(enc::EDX, enc::EDX), [0x31, 0xD2]);
+        assert_encoding!(enc::mov_r64_r64(enc::RAX, enc::RDI), [0x48, 0x89, 0xF8]);
+        assert_encoding!(enc::mov_r64_r64(enc::RDI, enc::R8), [0x4C, 0x89, 0xC7]);
+        assert_encoding!(
+            enc::mov_r64_imm32(enc::RSI, -1),
+            [0x48, 0xC7, 0xC6, 0xFF, 0xFF, 0xFF, 0xFF]
+        );
+        assert_encoding!(enc::add_r64_imm8(enc::R8, 6), [0x49, 0x83, 0xC0, 6]);
+        assert_encoding!(
+            enc::add_r64_imm32(enc::RDI, 0),
+            [0x48, 0x81, 0xC7, 0, 0, 0, 0]
+        );
+        assert_encoding!(
+            enc::and_rax_imm32(!0xFFF),
+            [0x48, 0x25, 0x00, 0xF0, 0xFF, 0xFF]
+        );
+        assert_encoding!(
+            enc::lea_r64_rsp_disp8(enc::RSI, 8),
+            [0x48, 0x8D, 0x74, 0x24, 8]
+        );
+        assert_encoding!(
+            enc::lea_r64_rsp_disp8(enc::RDX, 8),
+            [0x48, 0x8D, 0x54, 0x24, 8]
+        );
+        assert_encoding!(enc::mov_r32_rsp(enc::EDI), [0x8B, 0x3C, 0x24]);
+        assert_encoding!(
+            enc::mov_r64_rsp_disp8(enc::RDI, -64),
+            [0x48, 0x8B, 0x7C, 0x24, 0xC0]
+        );
+        assert_encoding!(enc::mov_rax_mem_imm32(0), [0xC7, 0x00, 0, 0, 0, 0]);
+        assert_encoding!(
+            enc::mov_rip_mem_imm32(0, 0),
+            [0xC7, 0x05, 0, 0, 0, 0, 0, 0, 0, 0]
+        );
+        assert_encoding!(enc::push_imm8(42), [0x6A, 42]);
+        assert_encoding!(enc::pop_r64(enc::RDI), [0x5F]);
+        assert_encoding!(enc::int_0x80(), [0xCD, 0x80]);
+        assert_encoding!(enc::jcc_rel8(enc::JNE, 16, 12), [0x75, 0xFA]);
+        assert_encoding!(enc::jcc_rel8(enc::JNE, 22, 6), [0x75, 0xEE]);
+        assert_encoding!(enc::jcc_rel8(enc::JZ, 85, 103), [0x74, 0x10]);
+        assert_encoding!(enc::jmp_rel8(89, 89), [0xEB, 0xFE]);
+        assert_encoding!(enc::call_rel32(0, 5), [0xE8, 0, 0, 0, 0]);
+    }
 
     /// The three programs are three different images.
     ///
