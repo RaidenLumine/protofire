@@ -14,10 +14,15 @@ use crate::block_cache::BlockCache;
 use crate::profiler::FsProfiler;
 use block::QueuedBlockDevice;
 
-#[allow(dead_code)] // wired for compilation; the read/write path consumes it later (see types.rs)
+// These implement the V4 on-disk compressed and deduplicated extent formats
+// that `types.rs` decodes the flags for.  The read/write path does not call
+// them yet.  Remove each `allow` when that path first calls into the module:
+// compression when `encode_file`/`decode_file` are wired into a V4 write or
+// read, dedup when `maybe_dedup_inode`/`unshare_inode_extent` are.
+#[allow(dead_code)]
 pub(crate) mod compression;
 pub(crate) mod constants;
-#[allow(dead_code)] // wired for compilation; complements the inline dedup pool in PyroFsState
+#[allow(dead_code)]
 pub(crate) mod dedup;
 pub(crate) mod dir_ops;
 pub(crate) mod extent_repair;
