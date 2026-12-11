@@ -113,9 +113,10 @@ worse than either choice.
   the old licence text fails.
 - `sh scripts/check-rfcs.sh --record` regenerates the RFC index from
   the documents, and `sh scripts/check-rfcs.sh` then passes.
-- No declaration states CC BY 4.0 as the current licence: a search of
-  `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `MAINTAINERS`, `NOTICE`
-  and `LICENSES/README.md` finds only CC BY-SA 4.0 as the live choice.
-  The older licence is named only as history and in this record.
+- No declaration states CC BY 4.0 as the current licence: the six
+  declarations this record names are now checked by
+  [`scripts/check-licences.sh`](../../scripts/check-licences.sh), which
+  finds only CC BY-SA 4.0 as the live choice.  The older licence is named
+  only as history, tied to `de414291`, and in this record.
 - `sh scripts/check-commits.sh <range>` and `git diff --check` pass
   on the commits that land this decision.

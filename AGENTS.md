@@ -198,6 +198,8 @@ than unsupported.
 ## Licence
 
 Source code is Apache-2.0; prose this tree wrote, every Markdown document
-this one included except the third-party ones under `vendor/`, is CC BY-SA
-4.0.  [`LICENSES/README.md`](LICENSES/README.md) says which files fall on
+this one included except the third-party ones under `vendor/`, is
+CC BY-SA 4.0.  [`LICENSES/README.md`](LICENSES/README.md) says which files fall on
 which side and why the split exists.
+[`scripts/check-licences.sh`](scripts/check-licences.sh) keeps the six published
+declarations on that choice.

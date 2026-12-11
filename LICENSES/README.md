@@ -35,8 +35,8 @@ argument is recorded there.
 
 [RFC 0025](../docs/rfcs/0025-return-the-prose-to-cc-by-sa-4.0.md) records the
 decision to return to share-alike and the permission from the two outside
-contributors whose prose had landed under CC BY 4.0.  No contribution is left
-under the old terms.
+contributors whose prose had landed under that earlier choice.  No
+contribution is left under the old terms.
 
 The source half is unchanged, and the two halves are still separated by what a
 file *is*: `.md` against `.rs`, with no file in both.  A doc comment inside a
