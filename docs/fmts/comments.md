@@ -312,7 +312,9 @@ is not required; do not invent a taxonomy of tags.
 ones should not be introduced, `TODO:` and `NOTE:` cover the same ground with
 less ceremony. If you need to flag something as dangerous, that is what the
 review thread and an issue are for; a comment cannot block a merge and an issue
-can.
+can. `scripts/check-markers.sh` refuses these forms, with the quoted names in
+this paragraph stripped before the scan so that the document can say what it
+forbids.
 
 ---
 

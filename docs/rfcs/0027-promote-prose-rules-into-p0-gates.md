@@ -93,7 +93,7 @@ whole file from the compiler.
 The script prints one `path:line: reason` per offence and a count, then exits
 non-zero if any offence was found.
 
-### 2. `scripts/check-licences.sh`
+### 2. The licence gate
 
 The script checks the six declarations by name rather than searching the
 whole corpus, because the corpus includes `vendor/` and RFCs that describe
@@ -110,7 +110,7 @@ It also refuses a `CC BY` or `Creative Commons` header in the first twenty
 lines of any tracked `.rs` file. Source is Apache-2.0 by file type, and a
 per-file prose header redraws that boundary without a decision.
 
-### 3. `scripts/check-docs-inventory.sh`
+### 3. The shelf inventory gate
 
 `docs/tree.md` gains a small table that the gate parses and a reader can see:
 
@@ -142,7 +142,7 @@ Where a gate now states a fact, `AGENTS.md` and `docs/fmts/comments.md` say
 which gate states it instead of repeating the matching rule. The reason for
 the rule stays in the document; only the mechanical statement moves.
 
-`check-maintainers.sh` is deferred. RFC 0024 is still deciding what
+The maintainer gate is deferred. RFC 0024 is still deciding what
 `MAINTAINERS` entries mean, and a gate that counts entries whose meaning may
 change would have to be rewritten.
 
@@ -204,5 +204,5 @@ ones Issue 4 measured.
 
 ## Unresolved questions
 
-- Whether `check-maintainers.sh` becomes cheap enough after RFC 0024 settles
+- Whether the maintainer gate becomes cheap enough after RFC 0024 settles
   the meaning of its entries. That is a later decision, not a blocker.

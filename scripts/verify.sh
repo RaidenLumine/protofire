@@ -173,6 +173,13 @@ run_p0() {
     sh scripts/check-comment-punctuation.sh \
         || fail "a comment or a document uses punctuation the style refuses"
 
+    # The marker forms the style document names, and the file-level dead-code
+    # suppressions AGENTS.md asks about. Both rules were prose until Issue 15
+    # made them mechanical; RFC 0027 says why the word `probe` is not banned.
+    step "scripts/check-markers.sh"
+    sh scripts/check-markers.sh \
+        || fail "a named debug marker or an unconditional file-level dead_code suppression is present"
+
     step "scripts/check-docs.sh"
     sh scripts/check-docs.sh || fail "a document cites a file the tree does not have"
 

@@ -173,9 +173,10 @@ before a 1.0 ships, and `docs/fmts/syscall-abi.md` §3.2 says why.
 
 🚫 **Never**: push, or run any other command that publishes to a remote, on
 your own initiative; `git reset --hard`, or `git checkout -- <path>`, over work
-that is not yours; leave probe, `TEMPORARY` or debug code in a commit; commit
-with a gate red; add a file-level `#![allow(dead_code)]` without the condition
-that removes it; write `unsafe` without its argument.
+that is not yours; leave a debug marker in a commit, where the named forms are
+what `scripts/check-markers.sh` refuses and `probe` stays a normal word for
+hardware and log discovery; commit with a gate red; write `unsafe` without its
+argument.
 
 A push is the maintainer's decision and nobody else's, including an agent that
 has been writing the code all session.  It is the one action here that editing
