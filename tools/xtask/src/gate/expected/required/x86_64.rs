@@ -1082,6 +1082,10 @@ pub(crate) fn lines() -> &'static [(&'static str, bool)] {
         // never woke fails: the sleeping program's first `Write` is
         // there, and its second never is.
         ("program 1 says hello", true),
+        // The park itself, ordered on this machine by the writer's wait
+        // for the reader's latch rather than left to a race.  The local
+        // socket's park is not required for the opposite reason.
+        ("protofire: a program blocks on a pipe", true),
         // The payload, not just the wake.  The boot leaves "abcd" on
         // each pipe program's stack and the reader reports the bytes
         // it got back.  This line was what x86 failed: its writer read
