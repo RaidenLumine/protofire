@@ -881,20 +881,32 @@ const PROGRAM_BASE: [u8; 117] = [
 /// The syscall numbers a program's bytes ask for, in order.
 ///
 /// Every call is `mov eax, <number>` followed by `int 0x80`, so the pair names
-/// it, a scan for the register write rather than a table of byte offsets.
+/// it, a scan for the two instructions rather than a table of byte offsets.
+/// The trap is checked as well as the register write, the way aarch64 and
+/// riscv64 check `svc #0` and `ecall`: a write with no trap is not a call.
 #[cfg(test)]
 fn call_numbers(bytes: &[u8]) -> alloc::vec::Vec<u32> {
     let mut calls = alloc::vec::Vec::new();
     let mut at = 0;
-    while at + 6 <= bytes.len() {
+    // A call needs the five bytes of `mov eax, imm32` and the two of
+    // `int 0x80`, so the last six bytes cannot start one.
+    while at + 7 <= bytes.len() {
         // A `0xB8` is `mov eax, imm32` only when it is not preceded by a REX
         // prefix: `41 B8` is `mov r8d, imm32`, which is the busy loop's counter
         // and not a syscall number.
         let prefixed = at > 0 && bytes[at - 1] & 0xF0 == 0x40;
         if bytes[at] == 0xB8 && !prefixed {
-            let number =
-                u32::from_le_bytes([bytes[at + 1], bytes[at + 2], bytes[at + 3], bytes[at + 4]]);
-            calls.push(number);
+            if bytes[at + 5] == 0xCD && bytes[at + 6] == 0x80 {
+                let number = u32::from_le_bytes([
+                    bytes[at + 1],
+                    bytes[at + 2],
+                    bytes[at + 3],
+                    bytes[at + 4],
+                ]);
+                calls.push(number);
+            }
+            // Skip the whole `mov`, trap or no trap, so an immediate that
+            // happens to contain `0xB8` is never mistaken for an opcode.
             at += 5;
             continue;
         }
@@ -1000,6 +1012,39 @@ mod program_tests {
                 .windows(5)
                 .any(|window| window == [0x48, 0x8B, 0x7C, 0x24, 0xC0]),
             "the exec's argument is the boot's exec-path pointer, from [rsp-64]"
+        );
+    }
+
+    /// A call needs its trap, not just its register write.
+    ///
+    /// `call_numbers` is the test that pins the program's calls against the
+    /// ABI.  If it stopped at the `mov eax, n`, a byte mutation that replaced
+    /// one `int 0x80` with two NOPs would still decode every number and this
+    /// test would call the program healthy.  The boot would then lose that
+    /// call's line, and the unit test meant to catch exactly that would not.
+    /// The other two machines check their trap word; this test makes x86_64
+    /// answer the same way.
+    #[test]
+    fn a_call_without_its_trap_is_not_a_call() {
+        let mut bytes = program_bytes(1);
+        let before = super::call_numbers(&bytes);
+        assert!(
+            before.len() >= 2,
+            "the program has at least two calls to lose one of"
+        );
+
+        // Replace one `int 0x80` with two NOPs, keeping its `mov eax, n`.
+        let trap = bytes
+            .windows(2)
+            .position(|pair| pair == [0xCD, 0x80])
+            .expect("the program has an int 0x80");
+        bytes[trap] = 0x90;
+        bytes[trap + 1] = 0x90;
+
+        assert_eq!(
+            super::call_numbers(&bytes).len(),
+            before.len() - 1,
+            "a register write with no trap must not decode as a call"
         );
     }
 
