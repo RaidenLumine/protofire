@@ -50,10 +50,11 @@ worse than either choice.
 
 ## Design
 
-- Prose returns to CC BY-SA 4.0: every Markdown document, `NOTICE`,
-  and the prose in the licence README.  Source files keep Apache-2.0,
-  including rustdoc comments, because the split is by file type and
-  this decision does not redraw it.
+- Prose this tree wrote returns to CC BY-SA 4.0: every Markdown document it
+  authored, `NOTICE`, and the prose in the licence README.  The third-party
+  documents under `vendor/` keep their own licences.  Source files keep
+  Apache-2.0, including rustdoc comments, because the split is by file type
+  and this decision does not redraw it.
 - The old CC BY licence text is replaced by
   `LICENSES/CC-BY-SA-4.0.txt`.  The text is the legal code this tree
   carried before `de414291`, recovered from that commit's parent
