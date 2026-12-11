@@ -35,6 +35,107 @@ pub const PROGRAM_LEN: usize = 44 * 4;
 /// image against before it maps one page of it.
 pub const ELF_MACHINE: u16 = 183; // EM_AARCH64
 
+/// AArch64 instruction encoders.
+///
+/// A program is a list of these calls, not a list of magic words with a
+/// decoding comment beside each.  The operand is the intent; the word is
+/// derived from it, so a call number comes from `abi` and a branch target is
+/// the word offset the author means.  A decoding comment can no longer drift
+/// from the word it describes, because there is no hand-written word to
+/// drift.  The tests in this file decode the result back and check it against
+/// the ABI and the branches, which is the check on these encoders.
+mod enc {
+    /// movz `<rd>`, `#imm`: 0xD280_0000 | imm<<5 | Rd.
+    pub const fn movz(rd: u32, imm: u32) -> u32 {
+        0xD280_0000 | ((imm & 0xFFFF) << 5) | rd
+    }
+
+    /// movn `<rd>`, `#imm`: 0x9280_0000 | imm<<5 | Rd.
+    pub const fn movn(rd: u32, imm: u32) -> u32 {
+        0x9280_0000 | ((imm & 0xFFFF) << 5) | rd
+    }
+
+    /// mov `<rd>`, `<rm>`: the ORR alias with the zero register.
+    pub const fn mov(rd: u32, rm: u32) -> u32 {
+        0xAA00_03E0 | (rm << 16) | rd
+    }
+
+    /// subs `<rd>`, `<rn>`, `#imm`: 0xF100_0000 | imm<<10 | Rn<<5 | Rd.
+    pub const fn subs(rd: u32, rn: u32, imm: u32) -> u32 {
+        0xF100_0000 | ((imm & 0xFFF) << 10) | (rn << 5) | rd
+    }
+
+    /// add `<rd>`, `<rn>`, `#imm`: 0x9100_0000 | imm<<10 | Rn<<5 | Rd.
+    pub const fn add(rd: u32, rn: u32, imm: u32) -> u32 {
+        0x9100_0000 | ((imm & 0xFFF) << 10) | (rn << 5) | rd
+    }
+
+    /// sub `<rd>`, `<rn>`, `#imm`: 0xD100_0000 | imm<<10 | Rn<<5 | Rd.
+    pub const fn sub(rd: u32, rn: u32, imm: u32) -> u32 {
+        0xD100_0000 | ((imm & 0xFFF) << 10) | (rn << 5) | rd
+    }
+
+    /// ldr `<rt>`, `[<rn>, #imm]`: unsigned-offset word load.
+    pub const fn ldr(rt: u32, rn: u32, imm: u32) -> u32 {
+        0xF940_0000 | ((imm & 0xFFF) << 10) | (rn << 5) | rt
+    }
+
+    /// str `<rt>`, `[<rn>, #imm]`: unsigned-offset word store.
+    pub const fn str(rt: u32, rn: u32, imm: u32) -> u32 {
+        0xF900_0000 | ((imm & 0xFFF) << 10) | (rn << 5) | rt
+    }
+
+    /// str `<wt>`, `[<rn>]`: 32-bit store, for `str wzr, [x0]`.
+    pub const fn str_w(rt: u32, rn: u32) -> u32 {
+        0xB900_0000 | (rn << 5) | rt
+    }
+
+    /// ldur `<rt>`, `[<rn>, #imm]`: unscaled-offset load, for a negative
+    /// displacement the unsigned form cannot carry.
+    pub const fn ldur(rt: u32, rn: u32, imm: i32) -> u32 {
+        0xF840_0000 | ((imm as u32 & 0x1FF) << 12) | (rn << 5) | rt
+    }
+
+    /// adrp `<rd>`, `#imm`: page-relative address, imm in pages.
+    pub const fn adrp(rd: u32, imm: u32) -> u32 {
+        0x9000_0000 | ((imm & 3) << 29) | (((imm >> 2) & 0x7FFFF) << 5) | rd
+    }
+
+    /// b.<cond> with a signed word offset, cond in the low four bits.
+    pub const fn b_cond(cond: u32, offset_words: i32) -> u32 {
+        0x5400_0000 | ((offset_words as u32 & 0x7FFFF) << 5) | cond
+    }
+
+    /// cbz `<rt>`, with a signed word offset.
+    pub const fn cbz(rt: u32, offset_words: i32) -> u32 {
+        0xB400_0000 | ((offset_words as u32 & 0x7FFFF) << 5) | rt
+    }
+
+    /// svc #0, the supervisor call every syscall here uses.
+    pub const fn svc() -> u32 {
+        0xD400_0001
+    }
+
+    /// b ., the unconditional self-loop that ends a path never reached.
+    pub const fn b_self() -> u32 {
+        0x1400_0000
+    }
+}
+
+/// The condition code for `b.ne`, used by the busy loops.
+const NE: u32 = 1;
+
+/// Register numbers the programs use, named so an operand reads as intent.
+const X0: u32 = 0;
+const X1: u32 = 1;
+const X2: u32 = 2;
+const X3: u32 = 3;
+const X4: u32 = 4;
+const X8: u32 = 8;
+const X19: u32 = 19;
+const XZR: u32 = 31;
+const SP: u32 = 31;
+
 pub const PIPE_READER: u16 = 3;
 
 pub const PIPE_WRITER: u16 = 2;
@@ -59,37 +160,37 @@ pub const PIPE_WRITER: u16 = 2;
 /// `[sp]` holds the write end's descriptor and `[sp + 8]` is the four bytes it
 /// sends.
 const PIPE_WRITER_PROGRAM: [u32; 25] = [
-    0xD280_0803, // movz x3, #64
-    0xD280_2002, // movz x2, #256
-    0xF100_0442, // subs x2, x2, #1
-    0x54FF_FFE1, // b.ne -1
-    0xF100_0463, // subs x3, x3, #1
-    0x54FF_FF81, // b.ne -4
-    0xD280_0041, // movz x1, #2   (this program's number)
-    0xD280_00C8, // movz x8, #6   (Write)
-    0xD400_0001, // svc #0
-    0xD289_C400, // movz x0, #20000 (the sleep)
-    0xD280_0628, // movz x8, #49  (Sleep)
-    0xD400_0001, // svc #0
-    0xD280_0041, // movz x1, #2   (Write, after the wake)
-    0xD280_00C8, // movz x8, #6
-    0xD400_0001, // svc #0
-    0xF940_03E0, // ldr x0, [sp]  (the write end)
-    0x9100_23E1, // add x1, sp, #8 (the bytes)
-    0xD280_0082, // movz x2, #4
-    0xD280_00C8, // movz x8, #6   (Write to the pipe)
-    0xD400_0001, // svc #0
+    enc::movz(X3, 64),  // the busy loop's outer count
+    enc::movz(X2, 256), // its inner count
+    enc::subs(X2, X2, 1),
+    enc::b_cond(NE, -1), // back to the inner decrement
+    enc::subs(X3, X3, 1),
+    enc::b_cond(NE, -4),               // back to the inner reload
+    enc::movz(X1, PIPE_WRITER as u32), // this program's number
+    enc::movz(X8, abi::SyscallNumber::Write as u32),
+    enc::svc(),
+    enc::movz(X0, SLEEP_MICROSECONDS as u32), // the sleep
+    enc::movz(X8, abi::SyscallNumber::Sleep as u32),
+    enc::svc(),
+    enc::movz(X1, PIPE_WRITER as u32), // Write, after the wake
+    enc::movz(X8, abi::SyscallNumber::Write as u32),
+    enc::svc(),
+    enc::ldr(X0, SP, 0), // the write end
+    enc::add(X1, SP, 8), // the bytes
+    enc::movz(X2, 4),
+    enc::movz(X8, abi::SyscallNumber::Write as u32), // to the pipe
+    enc::svc(),
     // **No `Close`.**  The program exits with its write end still open, and
     // the reader's end-of-file is then the exit's release, the descriptor
     // belongs to the process, so the process ending closes it.  That is the
     // claim this image makes on the boot: a release that did not run would
     // leave the reader parked on a writer that no longer exists, the boot
     // would never finish, and the gate's own report would never print.
-    0xD280_0000, // movz x0, #0
-    0xD280_0068, // movz x8, #3   (Exit)
-    0xD400_0001, // svc #0
-    0xD280_0080, // movz x0, #4   (a no-op before the branch)
-    0x1400_0000, // b .
+    enc::movz(X0, 0),
+    enc::movz(X8, abi::SyscallNumber::Exit as u32),
+    enc::svc(),
+    enc::movz(X0, 4), // a no-op before the branch
+    enc::b_self(),
 ];
 
 /// The reader: wait on a descriptor the boot left on its stack, read again
@@ -122,36 +223,36 @@ const PIPE_WRITER_PROGRAM: [u32; 25] = [
 /// answered an error puts that error in the boot's status line and the gate
 /// refuses it.
 const PIPE_READER_PROGRAM: [u32; 44] = [
-    0xD280_0803, // movz x3, #64
-    0xD280_2002, // movz x2, #256
-    0xF100_0442, // subs x2, x2, #1
-    0x54FF_FFE1, // b.ne -1
-    0xF100_0463, // subs x3, x3, #1
-    0x54FF_FF81, // b.ne -4
-    0xD280_0061, // movz x1, #3     (announce)
-    0xD280_00C8, // movz x8, #6     (Write)
-    0xD400_0001, // svc #0
-    0xF940_03E0, // ldr x0, [sp]    (the read end)
-    0x9280_0001, // movn x1, #0     (READ_OFFSET_CURRENT, all ones)
-    0x9100_23E2, // add x2, sp, #8  (the buffer)
-    0xD280_0083, // movz x3, #4     (the length)
-    0xD280_00A8, // movz x8, #5     (Read)
-    0xD400_0001, // svc #0
+    enc::movz(X3, 64),  // busy loop: outer count
+    enc::movz(X2, 256), // inner count
+    enc::subs(X2, X2, 1),
+    enc::b_cond(NE, -1), // back to the inner decrement
+    enc::subs(X3, X3, 1),
+    enc::b_cond(NE, -4),               // back to the inner reload
+    enc::movz(X1, PIPE_READER as u32), // announce
+    enc::movz(X8, abi::SyscallNumber::Write as u32),
+    enc::svc(),
+    enc::ldr(X0, SP, 0), // the read end
+    enc::movn(X1, 0),    // READ_OFFSET_CURRENT, all ones
+    enc::add(X2, SP, 8), // the buffer
+    enc::movz(X3, 4),    // the length
+    enc::movz(X8, abi::SyscallNumber::Read as u32),
+    enc::svc(),
     // The length is cleared before the second announcement: `x2` still holds
     // the read's buffer, and a write with a length to a pipe descriptor is a
     // pipe write, so the announcement would go into the pipe and print
     // nothing.  The buffer's slot is Write's length slot, which is why it is
     // this one and not `x3`.
-    0xD280_0002, // movz x2, #0     (announce has no length)
-    0xD280_0061, // movz x1, #3     (Write, after the wait)
-    0xD280_00C8, // movz x8, #6
-    0xD400_0001, // svc #0
-    0xF940_03E0, // ldr x0, [sp]    (the read end, again)
-    0x9280_0001, // movn x1, #0     (READ_OFFSET_CURRENT, all ones)
-    0x9100_23E2, // add x2, sp, #8  (the buffer)
-    0xD280_0083, // movz x3, #4     (the length)
-    0xD280_00A8, // movz x8, #5     (Read, the one end-of-file ends)
-    0xD400_0001, // svc #0
+    enc::movz(X2, 0),                  // announce has no length
+    enc::movz(X1, PIPE_READER as u32), // Write, after the wait
+    enc::movz(X8, abi::SyscallNumber::Write as u32),
+    enc::svc(),
+    enc::ldr(X0, SP, 0),                            // the read end, again
+    enc::movn(X1, 0),                               // READ_OFFSET_CURRENT
+    enc::add(X2, SP, 8),                            // the buffer
+    enc::movz(X3, 4),                               // the length
+    enc::movz(X8, abi::SyscallNumber::Read as u32), // end-of-file ends this one
+    enc::svc(),
     // **Install a fault handler** and then take a fault on purpose.  The
     // store below writes the program's own code page, which is mapped
     // read-execute and not copy-on-write: no resolver answers it, so without a
@@ -160,44 +261,43 @@ const PIPE_READER_PROGRAM: [u32; 44] = [
     // the direction in `x2`, and the handler's `ReturnFromException` is what
     // brings it back here.
     // The handler's **virtual** address: this page's base plus the handler's
-    // offset.  `movz x0, #offset` alone installs an offset, `0x68`, and the
-    // first fault then lands outside the program's mapping, which is a fault
-    // the handler answers by faulting again.  Measured: an endless run of
-    // `handled its own fault at 0x68`.
-    0x9000_0000, // adrp x0, #0     (this page's base)
-    0x91024000,  // add x0, x0, #144 (HANDLER_OFFSET)
-    0xD280_02C8, // movz x8, #22    (InstallExceptionHandler)
-    0xD400_0001, // svc #0
-    0x9000_0000, // adrp x0, #0     (this code page's base)
-    0xB900_001F, // str wzr, [x0]   (the fault the handler answers)
+    // offset.  Installing just an offset, `0x68`, lands the first fault
+    // outside the mapping, which the handler answers by faulting again.
+    // Measured: an endless run of `handled its own fault at 0x68`.
+    enc::adrp(X0, 0), // this page's base
+    enc::add(X0, X0, HANDLER_OFFSET),
+    enc::movz(X8, abi::SyscallNumber::InstallExceptionHandler as u32),
+    enc::svc(),
+    enc::adrp(X0, 0),    // this code page's base
+    enc::str_w(XZR, X0), // the fault the handler answers
     // Wait for **the writer**, by pid, and make its status this program's.
     // `WaitProcess` answers about whichever process finished first, and this
     // boot's forked child dies before the writer does, so the status it
     // hands back can be another process's.  `WaitProcessOf(2)` names the one
     // this program is waiting for, and `2` is the writer's own number because
     // the boot names each program after the number it was built with.
-    0xD280_0040, // movz x0, #2     (the writer's pid)
-    0xD280_1888, // movz x8, #196   (WaitProcessOf)
-    0xD400_0001, // svc #0
-    0xD280_0068, // movz x8, #3     (Exit, the status is the writer's)
-    0xD400_0001, // svc #0
+    enc::movz(X0, PIPE_WRITER as u32), // the writer's pid
+    enc::movz(X8, abi::SyscallNumber::WaitProcessOf as u32),
+    enc::svc(),
+    enc::movz(X8, abi::SyscallNumber::Exit as u32), // status is the writer's
+    enc::svc(),
     // The fault handler, at `HANDLER_OFFSET` bytes into the page.  It
     // writes one line saying it ran and returns the fault's vector as the
     // call's answer, so the boot has both a line and a status that only a
     // handler could produce.
-    0xD280_0801, // movz x1, #64     (this program's number, the line's text)
-    0xD280_00C8, // movz x8, #6      (Write)
-    0xD400_0001, // svc #0
+    enc::movz(X1, 64), // this program's number, the line's text
+    enc::movz(X8, abi::SyscallNumber::Write as u32),
+    enc::svc(),
     // `ReturnFromException(faulting_instruction + 4, value)`.  The fourth
     // argument, in `x3`, is where the fault happened; this machine's
     // instructions are four bytes, so the instruction after it is `+ 4`.  On
     // x86_64 that size is not a constant and the handler is the only thing
     // that knows it, which is why the kernel asks rather than computes.
-    0x9100_1080, // add x0, x4, #4    (the instruction after the fault)
-    0xD280_0021, // movz x1, #1      (the value the call answers with)
-    0xD280_02E8, // movz x8, #23     (ReturnFromException)
-    0xD400_0001, // svc #0
-    0x1400_0000, // b .              (never reached: the call above returns)
+    enc::add(X0, X4, 4), // the instruction after the fault
+    enc::movz(X1, 1),    // the value the call answers with
+    enc::movz(X8, abi::SyscallNumber::ReturnFromException as u32),
+    enc::svc(),
+    enc::b_self(), // never reached: the call above returns
 ];
 
 /// Where the reader's fault handler sits, in words from the page's base.
@@ -234,74 +334,59 @@ pub const SLEEP_MICROSECONDS: u64 = 20_000;
 /// this image exercises.
 const fn program_words(number: u16) -> [u32; 34] {
     [
-        // A busy loop, so a program outlives a time slice.
-        //
-        // Without it a program finishes in microseconds, no tick arrives, and a
-        // boot that never preempted is indistinguishable from one that could
-        // not.  The loop is nested because one register's 16-bit immediate is
-        // about twelve microseconds, the first version was one register and
-        // the count was zero.
-        0xD280_0803, // movz x3, #64      (outer)
-        0xD280_2002, // movz x2, #256     (inner)
-        0xF100_0442, // subs x2, x2, #1
-        0x54FF_FFE1, /* b.ne -1            (inner, to the
-                      * subs) */
-        0xF100_0463, // subs x3, x3, #1
-        0x54FF_FF81, /* b.ne -4            (outer, to the
-                      * inner reload) */
-        0xD280_0000 | ((number as u32 & 0xFFFF) << 5) | 1, // movz x1, #number
-        0xD280_00C8,                                       // movz x8, #6  (Write)
-        0xD400_0001,                                       // svc #0
-        0xD289_C400,                                       /* movz x0, #20000   (the sleep's
-                                                            * microseconds) */
-        0xD280_0628, // movz x8, #49      (Sleep)
-        0xD400_0001, // svc #0
-        0xD280_00C8, // movz x8, #6       (Write, after the wake)
-        0xD400_0001, // svc #0
+        // A busy loop, so a program outlives a time slice.  Nested because
+        // one register's 16-bit immediate is about twelve microseconds.
+        enc::movz(X3, 64),  // outer count
+        enc::movz(X2, 256), // inner count
+        enc::subs(X2, X2, 1),
+        enc::b_cond(NE, -1), // inner, back to the decrement
+        enc::subs(X3, X3, 1),
+        enc::b_cond(NE, -4),          // outer, back to the inner reload
+        enc::movz(X1, number as u32), // this program's number
+        enc::movz(X8, abi::SyscallNumber::Write as u32),
+        enc::svc(),
+        enc::movz(X0, SLEEP_MICROSECONDS as u32), // the sleep's microseconds
+        enc::movz(X8, abi::SyscallNumber::Sleep as u32),
+        enc::svc(),
+        enc::movz(X8, abi::SyscallNumber::Write as u32), // after the wake
+        enc::svc(),
         // A pipe of this program's own, so the fork below has something to
         // inherit: two descriptors owned by this process, copied to the child
         // and owned by it.  Without this the inheritance runs on a boot whose
         // programs hold nothing, which is a mechanism nothing observes.
-        0xD280_0808, // movz x8, #64      (Pipe)
-        0xD400_0001, // svc #0
+        enc::movz(X8, abi::SyscallNumber::Pipe as u32),
+        enc::svc(),
         // Fork: the two processes that result are told apart by what it
         // answered, and by nothing else.
-        0xD280_07C8, // movz x8, #62      (Fork)
-        0xD400_0001, // svc #0
+        enc::movz(X8, abi::SyscallNumber::Fork as u32),
+        enc::svc(),
         // The answer is kept in `x19`, which no call here writes: `Write` fills
         // `x0`, and `Exit` reads `x0`, so the fork's answer left in `x0` would
         // be the write's count by the time the status is taken.
-        0xAA00_03F3, // mov x19, x0       (keep the fork's answer)
-        0xAA13_03E1, // mov x1, x19       (Write prints it)
-        0xD280_00C8, // movz x8, #6       (Write)
-        0xD400_0001, // svc #0
+        enc::mov(X19, X0), // keep the fork's answer
+        enc::mov(X1, X19), // Write prints it
+        enc::movz(X8, abi::SyscallNumber::Write as u32),
+        enc::svc(),
         // The parent holds its child's pid, the child holds zero: `cbz` sends
-        // the child five words down, to the same shape with a zero status.
-        0xB400_00F3, // cbz x19, +7 words (the child takes the second path)
+        // the child seven words down, to the same shape with a zero status.
+        enc::cbz(X19, 7),
         // The parent: write the shared page, then become the image `exec`
-        // names.  The task survives the change with its pid, and its exit
-        // status comes from the image it became, which asks the kernel who it
-        // is and exits with the answer.
-        // The pointer comes before the sub: `sp` here is the hand-over top,
-        // and `[sp, #-32]` is exactly where the boot left the exec path.
-        // `x0` survives the copy-on-write fault below, the resolver restores
-        // every register, so the exec that follows reads what this loaded.
-        0xF85C_03E0, // ldur x0, [sp, #-64] (the boot's exec path)
-        0xD100_43FF, // sub sp, sp, #16     (room below the boundary)
-        0xF900_03E0, // str x0, [sp]        (the copy-on-write fault)
-        0xD280_0348, // movz x8, #26        (ExecProcess)
-        0xD400_0001, // svc #0
-        0x1400_0000, // b .               (never reached: exec replaced the program)
-        // The child: the same write, on its own copy of the page, and then
-        // the deliberate one, a store into its own **code** page, read-only
-        // and not copy-on-write, which no resolver answers.  The kernel kills
-        // the process for it and the machine goes on; the child's status is
-        // the kernel's, not its own.
-        0xD100_43FF, // sub sp, sp, #16   (room below the boundary)
-        0xF900_03E0, // str x0, [sp]      (the child's copy-on-write fault)
-        0x9000_0000, // adrp x0, #0       (this page's base)
-        0xB900_001F, // str wzr, [x0]     (the fatal write)
-        0x1400_0000, // b .               (never reached: the child is dead)
+        // names.  `sp` here is the hand-over top, `[sp, #-64]` is where the
+        // boot left the exec path, and `x0` survives the fault below.
+        enc::ldur(X0, SP, -64), // the boot's exec path
+        enc::sub(SP, SP, 16),   // room below the boundary
+        enc::str(X0, SP, 0),    // the copy-on-write fault
+        enc::movz(X8, abi::SyscallNumber::ExecProcess as u32),
+        enc::svc(),
+        enc::b_self(), // never reached: exec replaced the program
+        // The child: the same write, then a store into its own **code** page,
+        // read-only and not copy-on-write, which no resolver answers.  The
+        // kernel kills the process for it and the machine goes on.
+        enc::sub(SP, SP, 16), // room below the boundary
+        enc::str(X0, SP, 0),  // the child's copy-on-write fault
+        enc::adrp(X0, 0),     // this page's base
+        enc::str_w(XZR, X0),  // the fatal write
+        enc::b_self(),        // never reached: the child is dead
     ]
 }
 
@@ -332,6 +417,35 @@ mod tests {
     //!
     //! The two helpers below the header are test-only: a scan for a call's
     //! `movz x8, n` and a lookup of the `movz` that set a register before it.
+
+    /// The encoders emit the words the ISA document specifies.
+    ///
+    /// The programs are now built from `enc::*` calls, so these are the
+    /// assertions that bind each encoder to its encoding. A wrong encoder
+    /// would otherwise be shared silently by every instruction using it.
+    /// The words here are the ones the hand-written programs carried before
+    /// they were built from helpers, so the boot bytes are unchanged.
+    #[test]
+    fn the_encoders_match_the_instruction_words() {
+        assert_eq!(super::enc::movz(3, 64), 0xD280_0803);
+        assert_eq!(super::enc::movz(8, 196), 0xD280_1888);
+        assert_eq!(super::enc::movn(1, 0), 0x9280_0001);
+        assert_eq!(super::enc::mov(19, 0), 0xAA00_03F3);
+        assert_eq!(super::enc::subs(2, 2, 1), 0xF100_0442);
+        assert_eq!(super::enc::add(1, 31, 8), 0x9100_23E1);
+        assert_eq!(super::enc::add(0, 0, 144), 0x9102_4000);
+        assert_eq!(super::enc::sub(31, 31, 16), 0xD100_43FF);
+        assert_eq!(super::enc::ldr(0, 31, 0), 0xF940_03E0);
+        assert_eq!(super::enc::str(0, 31, 0), 0xF900_03E0);
+        assert_eq!(super::enc::str_w(31, 0), 0xB900_001F);
+        assert_eq!(super::enc::ldur(0, 31, -64), 0xF85C_03E0);
+        assert_eq!(super::enc::adrp(0, 0), 0x9000_0000);
+        assert_eq!(super::enc::b_cond(1, -1), 0x54FF_FFE1);
+        assert_eq!(super::enc::b_cond(1, -4), 0x54FF_FF81);
+        assert_eq!(super::enc::cbz(19, 7), 0xB400_00F3);
+        assert_eq!(super::enc::svc(), 0xD400_0001);
+        assert_eq!(super::enc::b_self(), 0x1400_0000);
+    }
 
     /// The syscall numbers a program's words ask for, in order.
     ///
