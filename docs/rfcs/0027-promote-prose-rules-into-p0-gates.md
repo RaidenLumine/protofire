@@ -110,7 +110,7 @@ It also refuses a `CC BY` or `Creative Commons` header in the first twenty
 lines of any tracked `.rs` file. Source is Apache-2.0 by file type, and a
 per-file prose header redraws that boundary without a decision.
 
-### 3. The shelf inventory gate
+### 3. `scripts/check-docs-inventory.sh`
 
 `docs/tree.md` gains a small table that the gate parses and a reader can see:
 

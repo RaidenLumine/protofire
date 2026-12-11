@@ -22,6 +22,16 @@ addresses and nothing else, which is how `devices/` appeared and `ipc` joined
 `libs/` without a gate noticing anything
 but the file headers.
 
+| Shelf | Crates |
+|---|---:|
+| `arch/` | 4 |
+| `drivers/` | 13 |
+| `libs/` | 13 |
+| `apps/` | 3 |
+
+`scripts/check-docs-inventory.sh` compares the table with the manifests a
+shelf actually holds, so the map above has to move when a crate does.
+
 The shelves answer *where would I look*; the crates answer *what may name
 what*.  A small crate standing on no shelf reads like a subsystem, and that
 was worth fixing twice: `service_table` became a module of the kernel, and

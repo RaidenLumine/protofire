@@ -190,6 +190,12 @@ run_p0() {
     sh scripts/check-licences.sh \
         || fail "a licence declaration does not state the tree's current choice"
 
+    # The human map says how many crates each shelf holds. A prose count went
+    # stale once already; RFC 0027 makes the table this reads the authority.
+    step "scripts/check-docs-inventory.sh"
+    sh scripts/check-docs-inventory.sh \
+        || fail "a shelf count in docs/tree.md does not match its manifests"
+
     # The design record's own invariants: one decimal number per RFC, a status
     # from the fixed set, supersede links that agree at both ends, and an index
     # generated from the documents rather than maintained beside them.  It runs
