@@ -29,10 +29,11 @@ pub(super) fn serve_reads(
     // range whose "buffer" was the sentinel `0xffff_ffff_ffff_ffff`.  Both
     // halves of the exchange failed that way, and the exit statuses 243 and
     // 245 are what found it.
+    // One lookup routes and serves. The old guard looked the descriptor up
+    // again to get the halves it had just thrown away.
     if number == SyscallNumber::Read as usize
-        && crate::syscall::local_halves_for(call.arguments[0], caller).is_some()
+        && let Some(halves) = crate::syscall::local_halves_for(call.arguments[0], caller)
     {
-        let descriptor = call.arguments[0];
         let buffer = call.arguments[2];
         let length = call.arguments[3];
         if length == 0 {
@@ -43,11 +44,6 @@ pub(super) fn serve_reads(
                 abi::Error::InvalidArgument,
             )));
         }
-        let Some(halves) = crate::syscall::local_halves_for(descriptor, caller) else {
-            return Some(CallOutcome::Return(abi::syscall::encode_error(
-                abi::Error::InvalidArgument,
-            )));
-        };
         let pipe = halves.reader.pipe().clone();
         let mut bytes = match bounce_buffer(length, BOUNCE_MAX) {
             Ok(bytes) => bytes,
@@ -64,9 +60,10 @@ pub(super) fn serve_reads(
             }
             crate::pipe::Progress::Block => {
                 // The re-check inside the park is the pipe's own, for the
-                // reason its branch gives: a write on another CPU between the
-                // `Block` above and the park would otherwise wake a task that
-                // had not parked yet, and that task would wait for ever.
+                // reason its branch gives: a write on another CPU between
+                // the `Block` above and the park would otherwise wake a
+                // task that had not parked yet, and that task would wait
+                // for ever.
                 match crate::scheduler::block_unless(frame, || {
                     match halves.reader.try_read(&pipe, &mut bytes) {
                         Ok(crate::pipe::Progress::Done(count)) => Some(Ok(count)),
@@ -91,25 +88,26 @@ pub(super) fn serve_reads(
         });
     }
     if number == SyscallNumber::Read as usize
-        && crate::pipe::lookup_for(call.arguments[0], caller).is_some()
+        && let Some(end) = crate::pipe::lookup_for(call.arguments[0], caller)
     {
         // `Read(descriptor, buffer, length)`, where the descriptor names a
         // pipe.
         //
-        // The buffer is the third word and its length the fourth, the layout
-        // every other `Read` branch takes, because the second word is the
-        // offset slot and a ring-3 caller passes `READ_OFFSET_CURRENT` there,
-        // which is `usize::MAX` and a pointer no window contains.  Measured:
-        // this branch read the buffer from the offset slot, the boot's own
-        // reader never noticed because its frames are hand-built, and the
-        // first ring-3 `Read` on a pipe was refused with
-        // `refused a pointer outside the user window at 0xffffffffffffffff`.
+        // The buffer is the third word and its length the fourth, the
+        // layout every other `Read` branch takes, because the second word
+        // is the offset slot and a ring-3 caller passes
+        // `READ_OFFSET_CURRENT` there, which is `usize::MAX` and a pointer
+        // no window contains.  Measured: this branch read the buffer from
+        // the offset slot, the boot's own reader never noticed because its
+        // frames are hand-built, and the first ring-3 `Read` on a pipe was
+        // refused with `refused a pointer outside the user window at
+        // 0xffffffffffffffff`.
         //
-        // `try_read` answers `Block` only when the pipe could still fill, no
-        // bytes now, and a writer alive.  That is the one case where waiting is
-        // right: a drained pipe whose writers are gone answers `Done(0)` and a
-        // program's loop ends, which is what end-of-file is.
-        let descriptor = call.arguments[0];
+        // `try_read` answers `Block` only when the pipe could still fill,
+        // no bytes now, and a writer alive.  That is the one case where
+        // waiting is right: a drained pipe whose writers are gone answers
+        // `Done(0)` and a program's loop ends, which is what end-of-file
+        // is.
         let buffer = call.arguments[2];
         let length = call.arguments[3];
         if !crate::address_space::user_range(buffer, length, true) {
@@ -117,11 +115,6 @@ pub(super) fn serve_reads(
                 abi::Error::InvalidArgument,
             )));
         }
-        let Some(end) = crate::pipe::lookup_for(descriptor, caller) else {
-            return Some(CallOutcome::Return(abi::syscall::encode_error(
-                abi::Error::InvalidArgument,
-            )));
-        };
         let pipe = end.pipe().clone();
         let mut bytes = match bounce_buffer(length, BOUNCE_MAX) {
             Ok(bytes) => bytes,
@@ -145,12 +138,12 @@ pub(super) fn serve_reads(
                 // Park, but let the park ask the question once more under
                 // the scheduler's own lock.  Between the `Block` above and
                 // the park, a writer on another CPU can put bytes in or
-                // close its write end, and the wake that fact sends can fire
-                // into the gap: a task parked after the wake it was waiting
-                // for is a task parked for ever.  The re-check and the park
-                // are one critical section, so the wake has only two orders
-                // to find, the fact first, and this call answers it here,
-                // or the task first, and the wake ends the wait.
+                // close its write end, and the wake that fact sends can
+                // fire into the gap: a task parked after the wake it was
+                // waiting for is a task parked for ever.  The re-check and
+                // the park are one critical section, so the wake has only
+                // two orders to find, the fact first, and this call answers
+                // it here, or the task first, and the wake ends the wait.
                 match crate::scheduler::block_unless(frame, || {
                     match end.try_read(&pipe, &mut bytes) {
                         Ok(crate::pipe::Progress::Done(count)) => Some(Ok(count)),
@@ -159,8 +152,8 @@ pub(super) fn serve_reads(
                     }
                 }) {
                     // The wait answered itself: bytes arrived, or the write
-                    // end closed, in the deciding moment.  The answer is the
-                    // read's.
+                    // end closed, in the deciding moment.  The answer is
+                    // the read's.
                     Some(Ok(count)) => {
                         copy_to_user(buffer, &bytes[..count]);
                         report_boot_pipe_read(&pipe, &bytes[..count]);
@@ -170,8 +163,8 @@ pub(super) fn serve_reads(
                     None => {
                         // Parked.  Resume something else; the frame was
                         // saved, so a wake returns here and the call is
-                        // retried by the program, which is what makes this a
-                        // short read rather than a lost one.
+                        // retried by the program, which is what makes this
+                        // a short read rather than a lost one.
                         arch::serial::write_str("protofire: a program blocks on a pipe\n");
                         if pipe.note_reader_parked() {
                             crate::scheduler::wake_object(pipe.writer_key(), 1);
@@ -183,11 +176,12 @@ pub(super) fn serve_reads(
                         }
                         // Install whatever can run next and answer with it.
                         // This task's frame was saved by the park, so the
-                        // wake resumes the read.  The answer is the switch's,
-                        // not `Exit` on a frame still describing this task:
-                        // that shape resumed the reader at the instruction
-                        // after its `svc` with the previous call's answer in
-                        // its register, which is a read that never happened.
+                        // wake resumes the read.  The answer is the
+                        // switch's, not `Exit` on a frame still describing
+                        // this task: that shape resumed the reader at the
+                        // instruction after its `svc` with the previous
+                        // call's answer in its register, which is a read
+                        // that never happened.
                         crate::scheduler::switch_without_saving(frame)
                     }
                 }

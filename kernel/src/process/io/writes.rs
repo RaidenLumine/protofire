@@ -18,11 +18,12 @@ pub(super) fn serve_writes(
     // descriptor's two.  The wake is the pipe's, and the count is what the
     // pipe carried: a full pipe answers a short write, which is the contract a
     // program's loop already handles.
+    // One lookup routes and serves. The old guard looked the descriptor up
+    // again to get the halves it had just thrown away.
     if number == SyscallNumber::Write as usize
         && call.arguments[2] != 0
-        && crate::syscall::local_halves_for(call.arguments[0], caller).is_some()
+        && let Some(halves) = crate::syscall::local_halves_for(call.arguments[0], caller)
     {
-        let descriptor = call.arguments[0];
         let buffer = call.arguments[1];
         let length = call.arguments[2];
         if !crate::address_space::user_range(buffer, length, false) {
@@ -30,11 +31,6 @@ pub(super) fn serve_writes(
                 abi::Error::InvalidArgument,
             )));
         }
-        let Some(halves) = crate::syscall::local_halves_for(descriptor, caller) else {
-            return Some(CallOutcome::Return(abi::syscall::encode_error(
-                abi::Error::InvalidArgument,
-            )));
-        };
         let pipe = halves.writer.pipe().clone();
         // SAFETY: the range was validated above and the page tables are the
         // ones this task runs through, so the buffer is readable from here.
@@ -47,15 +43,16 @@ pub(super) fn serve_writes(
             crate::pipe::Progress::Done(count) => {
                 if count > 0 {
                     let woken = crate::scheduler::wake_blocked();
-                    // The same event through the second wake, so a task parked
-                    // on the pipe's own key is released too.  Both are kept
-                    // because both kinds of waiter exist: a broadcast is
-                    // correct where the waiter re-checks, a key where it
-                    // cannot, and a pipe's reader can be either.
-                    // The one call: the keyed wake and the fan-out to the
-                    // instances registered on this pipe together, the fold
-                    // RFC 0004 states, because either half alone would leave
-                    // a reader or a waiter asleep through the write.
+                    // The same event through the second wake, so a task
+                    // parked on the pipe's own key is released too.  Both
+                    // are kept because both kinds of waiter exist: a
+                    // broadcast is correct where the waiter re-checks, a
+                    // key where it cannot, and a pipe's reader can be
+                    // either. The one call: the keyed wake and the fan-out
+                    // to the instances registered on this pipe together,
+                    // the fold RFC 0004 states, because either half alone
+                    // would leave a reader or a waiter asleep through the
+                    // write.
                     let keyed = crate::epoll::notify(pipe.key());
                     arch::serial::write_str("protofire: a local write woke ");
                     arch::serial::write_u32(woken as u32);
@@ -72,9 +69,9 @@ pub(super) fn serve_writes(
                 }
                 CallOutcome::Return(count)
             }
-            // A full pipe with a reader: this boot does not park a writer, for
-            // the reason the plain pipe's branch gives, and zero says the
-            // bytes did not go.
+            // A full pipe with a reader: this boot does not park a writer,
+            // for the reason the plain pipe's branch gives, and zero says
+            // the bytes did not go.
             crate::pipe::Progress::Block => CallOutcome::Return(0),
         });
     }
@@ -97,15 +94,14 @@ pub(super) fn serve_writes(
     // genuinely lacks and a real write genuinely has.
     if number == SyscallNumber::Write as usize
         && call.arguments[2] != 0
-        && crate::pipe::lookup_for(call.arguments[0], caller).is_some()
+        && let Some(end) = crate::pipe::lookup_for(call.arguments[0], caller)
     {
         // `Write(descriptor, buffer, length)`, where the descriptor names a
         // pipe's write end.
         //
-        // The same validation the read uses, for the same reason: an address
-        // from ring 3 is a number, and reading it because a program said so is
-        // the one thing the kernel must not do.
-        let descriptor = call.arguments[0];
+        // The same validation the read uses, for the same reason: an
+        // address from ring 3 is a number, and reading it because a program
+        // said so is the one thing the kernel must not do.
         let buffer = call.arguments[1];
         let length = call.arguments[2];
         if !crate::address_space::user_range(buffer, length, false) {
@@ -113,27 +109,22 @@ pub(super) fn serve_writes(
                 abi::Error::InvalidArgument,
             )));
         }
-        let Some(end) = crate::pipe::lookup_for(descriptor, caller) else {
-            return Some(CallOutcome::Return(abi::syscall::encode_error(
-                abi::Error::InvalidArgument,
-            )));
-        };
         let pipe = end.pipe().clone();
         // The boot demonstration's ordering, and only its ordering.
         //
-        // `needs_parked_reader` is false for every pipe in the system but the
-        // one `kernel/src/programs.rs` marks, so this branch is dead on a
-        // shell's `echo | cat` and on every other pipe a program makes.  That
-        // confinement is what the two attempts before this one got wrong: a
-        // wait on every write ordered the boot's pair and also changed when
-        // every other writer ran.
+        // `needs_parked_reader` is false for every pipe in the system but
+        // the one `kernel/src/programs.rs` marks, so this branch is dead on
+        // a shell's `echo | cat` and on every other pipe a program makes.
+        // That confinement is what the two attempts before this one got
+        // wrong: a wait on every write ordered the boot's pair and also
+        // changed when every other writer ran.
         //
         // ## Why `None` for the deadline, and what that costs
         //
-        // The wait ends on the reader's park and on nothing else, so there is
-        // no duration to give it.  What a deadline would buy is a writer that
-        // recovers when the reader never parks -- and the reader can fail to
-        // park two ways, both of which this boot cannot reach:
+        // The wait ends on the reader's park and on nothing else, so there
+        // is no duration to give it.  What a deadline would buy is a writer
+        // that recovers when the reader never parks -- and the reader can
+        // fail to park two ways, both of which this boot cannot reach:
         //
         // * It exits before its `Read`.  A `Drop` on the read end decrements
         //   `readers` and does **not** wake `writer_key`, so this park would
@@ -141,14 +132,14 @@ pub(super) fn serve_writes(
         //   the `Read`, and the writer is started after it.
         // * It never exists.  Same shape: the count goes nowhere.
         //
-        // Both are real boundaries of this mechanism rather than of this call,
-        // and neither is reachable from the boot that uses it.  A change that
-        // marks a second pipe this way, or that makes a marked pipe's reader
-        // something other than a fixed image, has to give `close_reader` the
-        // wake this park needs -- the fix belongs there, in the drop, because
-        // that is the moment the reader's promise stops being true.  Writing
-        // a deadline here instead would hide the same defect behind a timeout
-        // that reports a park as a write.
+        // Both are real boundaries of this mechanism rather than of this
+        // call, and neither is reachable from the boot that uses it.  A
+        // change that marks a second pipe this way, or that makes a marked
+        // pipe's reader something other than a fixed image, has to give
+        // `close_reader` the wake this park needs -- the fix belongs there,
+        // in the drop, because that is the moment the reader's promise
+        // stops being true.  Writing a deadline here instead would hide the
+        // same defect behind a timeout that reports a park as a write.
         if pipe.needs_parked_reader() {
             match crate::scheduler::block_on_object(pipe.writer_key(), None, frame, || {
                 if !pipe.needs_parked_reader() {
@@ -159,15 +150,15 @@ pub(super) fn serve_writes(
             }) {
                 Some(()) => {}
                 None => {
-                    // Parked.  The frame was rewound to this call, so the wake
-                    // re-enters it and the re-check above answers then; the
-                    // switch is the `without_saving` kind for the reason the
-                    // keyboard's is, a saving switch would resume the program
-                    // after the call.
+                    // Parked.  The frame was rewound to this call, so the
+                    // wake re-enters it and the re-check above answers
+                    // then; the switch is the `without_saving` kind for the
+                    // reason the keyboard's is, a saving switch would
+                    // resume the program after the call.
                     //
-                    // `idle_until_woken` runs only when nothing else can: with
-                    // the reader still runnable this switch finds it, and the
-                    // reader's park is what wakes this task.
+                    // `idle_until_woken` runs only when nothing else can:
+                    // with the reader still runnable this switch finds it,
+                    // and the reader's park is what wakes this task.
                     if !crate::scheduler::has_selectable() {
                         crate::scheduler::idle_until_woken();
                     }
@@ -175,8 +166,8 @@ pub(super) fn serve_writes(
                 }
             }
         }
-        // SAFETY: the range was validated above and the page tables are this
-        // task's, so the buffer is readable from here.
+        // SAFETY: the range was validated above and the page tables are
+        // this task's, so the buffer is readable from here.
         let source = unsafe { core::slice::from_raw_parts(buffer as *const u8, length) };
 
         let progress = match end.try_write(&pipe, source) {
@@ -187,37 +178,39 @@ pub(super) fn serve_writes(
             crate::pipe::Progress::Done(count) => {
                 // A writer that put bytes in is what a blocked reader was
                 // waiting for, so this is where the wake belongs.  Waking
-                // before answering means the reader is selectable by the time
-                // the next scheduling decision looks.
+                // before answering means the reader is selectable by the
+                // time the next scheduling decision looks.
                 if count > 0 {
                     let woken = crate::scheduler::wake_blocked();
-                    // The second wake, for a reader parked on the pipe's key
-                    // rather than in a broadcast re-check.  Both are kept: a
-                    // pipe's reader can be either kind, and releasing only one
-                    // would leave the other parked with the bytes in the ring.
-                    // The one call, for the reason the local write's gives:
-                    // the keyed wake and the fan-out together, or the half
-                    // forgotten is a reader or a waiter asleep.
+                    // The second wake, for a reader parked on the pipe's
+                    // key rather than in a broadcast re-check.  Both are
+                    // kept: a pipe's reader can be either kind, and
+                    // releasing only one would leave the other parked with
+                    // the bytes in the ring. The one call, for the reason
+                    // the local write's gives: the keyed wake and the
+                    // fan-out together, or the half forgotten is a reader
+                    // or a waiter asleep.
                     let keyed = crate::epoll::notify(pipe.key());
                     // Reported **whether or not a task was blocked**.  The
                     // count is the fact, and zero is a fact: the reader was
-                    // already awake, or had not yet reached its wait, and the
-                    // bytes it asked for are in the pipe either way.  Printing
-                    // only the non-zero case made the line a function of an
-                    // interleaving, and the gate requires it, 2 of 100 runs
-                    // found the reader awake when the write landed and failed
-                    // a boot that did everything right.
+                    // already awake, or had not yet reached its wait, and
+                    // the bytes it asked for are in the pipe either way.
+                    // Printing only the non-zero case made the line a
+                    // function of an interleaving, and the gate requires
+                    // it, 2 of 100 runs found the reader awake when the
+                    // write landed and failed a boot that did everything
+                    // right.
                     arch::serial::write_str("protofire: a write woke ");
                     arch::serial::write_u32(woken as u32);
                     arch::serial::write_str(" blocked and ");
                     arch::serial::write_u32(keyed as u32);
                     arch::serial::write_str(" keyed task(s)\n");
                     if woken + keyed > 0 {
-                        // The task that woke may be held by another CPU, and
-                        // that CPU is parked in a wait whose own clock may not
-                        // move: without this, the woken task stays Runnable
-                        // and unclaimed for ever, and both cores end up
-                        // waiting.
+                        // The task that woke may be held by another CPU,
+                        // and that CPU is parked in a wait whose own clock
+                        // may not move: without this, the woken task stays
+                        // Runnable and unclaimed for ever, and both cores
+                        // end up waiting.
                         // SAFETY: the boot's own IPI path, installed before
                         // any program ran.
                         unsafe { arch::send_ipi_to_others() };
@@ -225,11 +218,11 @@ pub(super) fn serve_writes(
                 }
                 CallOutcome::Return(count)
             }
-            // A full pipe with a reader: the writer could block here, and this
-            // boot does not make it.  Answering zero says the bytes did not go,
-            // which is a fact the program can act on; blocking instead would be
-            // a second place a task can park and a second place to get wrong,
-            // and no program in this tree fills a pipe.
+            // A full pipe with a reader: the writer could block here, and
+            // this boot does not make it.  Answering zero says the bytes
+            // did not go, which is a fact the program can act on; blocking
+            // instead would be a second place a task can park and a second
+            // place to get wrong, and no program in this tree fills a pipe.
             crate::pipe::Progress::Block => CallOutcome::Return(0),
         });
     }
