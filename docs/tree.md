@@ -14,10 +14,12 @@ what it may depend on.  The layering gate walks crates; it cannot see
 directories.
 
 **A shelf** is a directory that groups crates of one kind.  It has no
-manifest, compiles nothing, and means nothing to the gates.  `drivers/` is
-five crates; `libs/` is twelve; `apps/` is three; `arch/` is four.  Moving a
-crate between shelves changes addresses and nothing else, which is how
-`devices/` appeared and `ipc` joined `libs/` without a gate noticing anything
+manifest, compiles nothing, and means nothing to the gates.  `drivers/` and
+`libs/` each hold thirteen crates; `apps/` holds three and `arch/` four.  The
+crate-tests census (`scripts/crate-tests-baseline.txt`) is the count of what
+is actually in the workspace.  Moving a crate between shelves changes
+addresses and nothing else, which is how `devices/` appeared and `ipc` joined
+`libs/` without a gate noticing anything
 but the file headers.
 
 The shelves answer *where would I look*; the crates answer *what may name
@@ -63,8 +65,8 @@ protofire/
 │                    block, net), net/e1000/ (reserved)
 │
 │   infrastructure: the shelf of pure tools
-├── libs/            allocator, audit, cell, crypto, fdt, ipc, irq,
-│                    paging, profiler, rights, sync, unicode
+├── libs/            allocator, audit, cell, crypto, fdt, inflate, ipc,
+│                    irq, paging, profiler, rights, sync, unicode
 │
 │   ring 3
 ├── apps/            shelf: init/, shell/, service_manager/

@@ -517,9 +517,8 @@ Btrfs volume the boot **builds** at `/btrfs` (and PyroFS at `/data` on the
 machine with an NVMe controller), the three synthetic filesystems `/proc`,
 `/service` and `/dev`, a scratch volume at `/dev/media` so a removable volume
 has a real parent, and the boot's programs under `/system/bin`, installs the
-syscall table, asks the MAC
-policy both ways, and starts three
-ring-3 programs: one that sleeps and maps memory, one blocked on a pipe, and one
+syscall table, asks the MAC policy both ways, and starts three ring-3
+programs: one that sleeps and maps memory, one blocked on a pipe, and one
 writing to it.  The sleeping one is `/system/bin/init`, which then does the rest
 of the boot's demonstration itself, it forks, spawns `/system/bin/shell` twice,
 exchanges signals with each child, and reads the clock and two ABI records, so
@@ -4293,14 +4292,16 @@ address form and its own number.
 
 ## The filesystems
 
-Ten filesystems are in `fs/src/` and **two of them are mounted by a boot**:
-the ISO 9660 disc at `/cdrom` and the Btrfs volume the boot builds at
-`/btrfs`.  The rest of the boot's namespace is this tree's own -- PyroFS at
-`/` and `/data`, tmpfs at `/tmp` -- so eight of the ten are reached from the
-host suite and from no boot.  The ten are proven by the host suites and by
-the ten judges in `scripts/check-<format>-image.sh`, each of which makes the
+Thirteen filesystem modules are in `fs/src/`; the exact list is the
+`pub mod` lines in `fs/src/lib.rs`, which the crate-tests census counts.
+A boot mounts several of them: the ISO 9660 disc at `/cdrom`, the Btrfs
+volume it builds at `/btrfs`, PyroFS at `/` and `/data`, and tmpfs at `/tmp`.
+Every mount a boot exercises appears as a required line below, so those
+lines, not a count here, are the record of which filesystems a boot reaches.
+The formats are proven by the host suites and by the foreign judges in
+`scripts/check-<format>-image.sh`, one per format, each of which makes the
 volume with the format's own tool and hands the result to that tool's
-checker, and the evidence is named here so a reader can re-run it rather than
+checker; the evidence is named here so a reader can re-run it rather than
 take the word "ported".
 
 **Three synthetic filesystems are mounted too, and they are not among the
@@ -4319,8 +4320,10 @@ block device registry -- and `fs` naming the kernel is the edge
 - **`kernel/src/servicefs.rs`** lists the installed services and answers
   `installed` or `frozen` for each.  The table is frozen before any program
   runs, so a ring-3 read always sees `frozen`; `installed` is the state a read
-  before the freeze would see, and no program runs then.  Verified by the
-  boot's `protofire: /service lists 2 service(s), installed and frozen` line.
+  before the freeze would see, and no program runs then.  The boot prints
+  `protofire: /service lists 2 service(s), installed and frozen`; the gate
+  matches the `protofire: /service lists ` prefix and a nonzero count, not
+  the exact number or the state words.
 - **`kernel/src/devfs.rs`** lists the block devices the boot recorded, with
   each one's size, block size, block count and mode, and one directory that is
   not a device.  Verified by `protofire: /dev lists 5 device(s)` on x86_64 and
@@ -4619,7 +4622,8 @@ system chunk, one mixed chunk, every tree one leaf -- and the boot builds one,
 mounts it at `/btrfs`, and reads a file back through the table.  The boot
 prints `protofire: btrfs volume built, 40960 byte(s) used, mounted at /btrfs`
 and `protofire: /btrfs/greeting.txt reads back what the boot wrote through the
-volume it built`, and both are required lines for all four machines.
+volume it built`. Only the greeting line is a required line on all four
+machines; the build line is printed but no matcher asserts its exact bytes.
 
 The volume it mounts is **writable**, which is RFC 0017's change.  The
 read-only shape RFC 0016 wrote answers `PermissionDenied` to a `write` for two
@@ -4850,14 +4854,6 @@ the group type as an argument so the chunk tree's leaf can ask for a system
 group.  `a_claim_over_two_groups_puts_each_block_in_its_own` states it, and
 putting every block back in the caller's group fails that test.
 
-What the planning half proves is the items are right by the format's arithmetic
-as this driver reads it.  It does **not** prove a volume carrying them is
-valid:
-nothing writes them yet, no leaf is moved, the superblock's `chunk_root` is not
-advanced, and `btrfs check` has never seen a grown volume.  That distinction is
-the one `check-btrfs-image.sh` exists for, and it holds here until the writing
-half hands that check a volume this driver grew.
-
 `xfs` writes into the extents a file already has, and nothing else.  Its own
 module header names what a **full** write path needs -- "allocation,
 transaction, journal commit, the format's hardest third" -- and an in-place
@@ -4866,9 +4862,13 @@ touches only data blocks, which XFS does not journal.  A write past the size
 is `PermissionDenied` and is a growth; an inline file is refused because its
 bytes live in a checksummed inode buffer; the eight metadata mutations are
 unchanged.  The cost is stated rather than hidden: an in-place write is not
-crash-atomic, and the remedy is the caller's -- one call, or a rename.  Three of the four that stayed readers are the old tree's answer
-carried over: `xfs` answered `PermissionDenied` to every write there too, and
-the two compressed formats have no write path in either tree.
+  crash-atomic, and the remedy is the caller's -- one call, or a rename.  Of
+  the formats that stayed readers, several are the old tree's answer carried
+  over.  The formats this tree gave a narrow write -- `xfs`, `erofs` and
+  `squashfs` ([RFC 0009](rfcs/0009-let-erofs-write-on-the-volumes-it-can-read.md)
+  and [RFC 0010](rfcs/0010-let-squashfs-write-in-place-on-one-block-files.md))
+  -- write only on the shape their own section below names, and refuse the
+  rest.
 
 `squashfs` writes one operation on one shape: a write that fits the single
 stored block a file already has, landing in place at the byte offset the
@@ -4983,7 +4983,7 @@ boot fail, because the mount then finds a protective MBR where a superblock
 should be.  The writer lives in `fs/src/partition.rs` beside the reader, so one
 opinion about the format writes the table the same crate's reader takes apart.
 
-**Five foreign judges, one per format a boot may meet.**  Each makes a volume
+**Eleven foreign judges, one per format or partition table a boot may meet.**  Each makes a volume
 with the format's own tool, puts bytes in it this tree never wrote, hands it to
 the driver, and lets a foreign implementation judge what comes back.  The shape
 has one argument in all four: every fixture in this tree's suites is written by

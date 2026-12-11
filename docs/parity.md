@@ -53,13 +53,16 @@ into prose was already wrong once.
 
 - **`abi`**, the whole wire format, the syscall numbering, and `ELF_MACHINE`,
   the `e_machine` an image for this build's machine must carry.
-- **`arch`**, boot, interrupts, serial, port I/O, page tables, the exception
+- **`arch`**, the router: a set of `cfg(target_arch)` re-exports that give the
+  kernel one name for each machine's implementation.  It holds no boot,
+  interrupt or paging code of its own; those live in the three ports below.
+- **`arch_x86_64`, `arch_aarch64`, `arch_riscv64`**, the three ports the router
+  above names: boot, interrupts, serial, port I/O, page tables, the exception
   path, the IDT, the GDT and TSS, the local APIC and its timer, the 8259, the
   PL011, the NS16550A, the device-tree handshake, the GIC, the OpenSBI handoff,
-  and ring 3 on all three bootable machines.
-- **`arch_x86_64`, `arch_aarch64`, `arch_riscv64`**, the three ports the router
-  above names.  They are crates rather than modules inside `arch` so a machine
-  can be built and tested without the other two, and `arch` is the only crate
+  and ring 3 on the machine each one is for.  They are crates rather than
+  modules inside `arch` so a machine can be built and tested without the other
+  two, and `arch` is the only crate
   that may name one.
 - **`bootloader`**, the image entry: one symbol, a panic handler, and
   `kernel_main`.
