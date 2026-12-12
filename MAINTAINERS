@@ -13,9 +13,9 @@
 #   T:  a summary, when the entry is about a subject rather than a path
 #
 # One entry ends at the next blank line.  A path may appear in more than one
-# entry; the most specific match is the reviewer for a change, which is the
-# rule `scripts/` will implement when there is a script — until then this file
-# is read by people, and a person resolves the same way.
+# entry; the most specific match is the reviewer for a change.  That is a rule
+# for people to apply; `scripts/check-maintainers.sh` checks that every entry
+# names a person in AUTHORS and a path the tree tracks.
 #
 # A change touching several subsystems is sent to each entry's maintainer.  A
 # maintainer who is also the author of a change is not its reviewer, which is

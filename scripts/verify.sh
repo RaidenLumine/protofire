@@ -196,6 +196,13 @@ run_p0() {
     sh scripts/check-docs-inventory.sh \
         || fail "a shelf count in docs/tree.md does not match its manifests"
 
+    # RFC 0028 closes the last Issue 5 gate. A MAINTAINERS entry that names
+    # nobody in AUTHORS or a path the tree does not track is worse than no
+    # entry: it reads as review coverage and answers nothing.
+    step "scripts/check-maintainers.sh"
+    sh scripts/check-maintainers.sh \
+        || fail "a MAINTAINERS entry does not name a person and a real path"
+
     # The design record's own invariants: one decimal number per RFC, a status
     # from the fixed set, supersede links that agree at both ends, and an index
     # generated from the documents rather than maintained beside them.  It runs
