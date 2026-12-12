@@ -122,18 +122,6 @@ pub fn run_aged_write_back() {
 pub fn run_aged_write_back() {}
 
 /// How many blocks the automatic path has written.
-///
-/// The boot line's number, and the thing a test asks when it needs to know
-/// the mechanism ran rather than that it was called.
-pub fn flushed() -> usize {
-    FLUSHED.load(Ordering::Relaxed)
-}
-
-/// Whether the call has written anything at all.
-pub fn has_flushed() -> bool {
-    flushed() > 0
-}
-
 #[cfg(test)]
 mod tests {
     //! What a host can check of a job whose device is a machine's: that the

@@ -484,12 +484,6 @@ pub fn programs_on_other_cpus() -> usize {
     PROGRAMS_ON_OTHER_CPUS.load(core::sync::atomic::Ordering::Acquire)
 }
 
-/// Record that the boot has ended, for every CPU to see.
-#[cfg(target_os = "none")]
-pub fn mark_finished() {
-    crate::FINISHED.store(true, core::sync::atomic::Ordering::Release);
-}
-
 /// When this CPU should stop waiting for the others to confirm they parked.
 ///
 /// How many times the reaping side asks before it stops waiting for the others.

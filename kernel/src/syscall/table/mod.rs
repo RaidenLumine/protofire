@@ -901,17 +901,6 @@ pub fn attach_signalfd(mask: u32, owner: u32) -> Option<usize> {
         .ok()
 }
 
-/// How ready a descriptor is, for the scan that asks under another lock.
-///
-/// `readiness_at`'s facade, and `POLL_ERR` when no registry is
-/// installed or the descriptor names nothing: the same honest answer the
-/// question itself gives, and the one an interest entry is dropped for.
-pub fn readiness_for(descriptor: usize, caller: Option<u32>) -> u16 {
-    REGISTRY.lock().as_ref().map_or(fs_abi::POLL_ERR, |table| {
-        table.readiness_at(descriptor, caller)
-    })
-}
-
 /// The epoll instance a descriptor names, if it names one.
 ///
 /// A clone of the `Arc`, for the reason [`timer_at`] clones a timer's: the

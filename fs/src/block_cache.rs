@@ -580,28 +580,6 @@ impl BlockCache {
         }
     }
 
-    /// Invalidate every cached block whose LBA falls in
-    /// `[start_lba, start_lba + count)`.
-    pub fn invalidate_range(&self, start_lba: u64, count: u64) {
-        let end_lba = start_lba.saturating_add(count);
-        let mut slots = self.slots.lock();
-        let mut evicted = 0_u64;
-        for slot in 0..CACHE_CAPACITY {
-            let lba = slots.entries[slot].lba;
-            if lba != EMPTY_LBA && lba >= start_lba && lba < end_lba {
-                slots.release(slot);
-                evicted += 1;
-            }
-        }
-        slots
-            .index
-            .retain(|lba, _| !(*lba >= start_lba && *lba < end_lba));
-        drop(slots);
-        if evicted > 0 {
-            self.add_evictions(evicted);
-        }
-    }
-
     /// Current number of populated cache slots (visible for tests).
     pub fn populated_slots(&self) -> usize {
         let slots = self.slots.lock();
@@ -786,10 +764,6 @@ impl BlockCache {
 
     fn inc_evictions(&self) {
         self.stats.lock().evictions += 1;
-    }
-
-    fn add_evictions(&self, count: u64) {
-        self.stats.lock().evictions += count;
     }
 
     fn inc_dirty_writebacks(&self) {

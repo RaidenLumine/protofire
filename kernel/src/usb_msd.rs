@@ -441,28 +441,14 @@ fn scsi_request_sense(slot_id: u8) -> Result<u8> {
     Ok(resp[2] & 0x0F)
 }
 
-// Boot-disk probe
-
-/// Return the USB mass storage block device as a boot disk candidate.
-///
-/// `bring_up` enumerates the device before the driver
-/// manager walks the boot-disk fallback chain, so this just checks whether
-/// a USB mass storage device was initialised.
-pub fn probe_boot_disk() -> Option<Arc<dyn BlockDevice>> {
-    // Kick the deferred SCSI geometry probe now that the xHCI controller is
-    // globally reachable.  Idempotent, so this is also the fallback trigger
-    // for when probe_xhci's own trigger races ahead of it.
-    probe_geometry();
-    // The lowest-numbered registered slot is the boot disk: an xHCI controller
-    // numbers its slots from one, so a machine with one stick answers slot one
-    // and a machine with two answers the first of them.
-    MSD_DEVICES
-        .lock()
-        .keys()
-        .next()
-        .copied()
-        .map(|slot_id| Arc::new(UsbMsdBlockDevice::of(slot_id)) as Arc<dyn BlockDevice>)
-}
+// Which device boots the volume
+//
+// There is no boot-disk fallback chain here.  `kernel/src/volume.rs`'s
+// `attach_device` chooses the volume's device: the virtio block device when
+// the bus has one, and the boot image's in-memory device otherwise.
+// `kernel/src/boot.rs` mounts it.  USB mass storage is a separate mount:
+// `mount_the_stick_the_boot_found` fills the namespace from a stick, and is
+// called from `kernel/src/boot.rs` and `kernel/src/deferred.rs`.
 
 // BOT protocol
 

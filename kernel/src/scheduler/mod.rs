@@ -1232,36 +1232,6 @@ pub fn block_on_object<T>(
     })
 }
 
-/// Park the calling task on a kernel object's key, unless the caller's
-/// question answers first.
-///
-/// The object counterpart of [`wait_on_futex_unless`], and it takes the same
-/// closure for the same reason: the question has to run inside the scheduler's
-/// lock, or a wake can fire between the answer and the park.  For a pipe the
-/// question is "are there bytes" and the answer is a `bool` rather than the
-/// word's value, which is why the closure returns one.
-pub fn wait_on_object_unless(
-    key: WaitKey,
-    deadline: Option<u64>,
-    frame: &arch::Context,
-    settled: impl FnOnce() -> bool,
-) -> Option<bool> {
-    let cpu = this_cpu();
-    with_scheduler(|scheduler| {
-        scheduler.as_mut().and_then(|s| {
-            // `wait_on_unless` parks when the answer **equals** the expected
-            // one, so the expected answer here is `0`: the task parks when the
-            // object has nothing, and declines when it has something.  Passing
-            // `1` was the first version and it inverted the wait, measured: a
-            // read that should have parked returned at once and the writer it
-            // was waiting for released nobody.
-            s.wait_on_unless(cpu, WaitKeyKind::Object(key), 0, deadline, frame, || {
-                u32::from(settled())
-            })
-        })
-    })
-}
-
 /// Release up to `count` tasks parked on an object's key.
 pub fn wake_object(key: WaitKey, count: usize) -> usize {
     with_scheduler(|scheduler| {
@@ -2111,21 +2081,6 @@ pub fn is_ancestor_of(ancestor: u32, descendant: u32) -> bool {
 pub fn current_pid() -> Option<u32> {
     let cpu = this_cpu();
     with_scheduler(|scheduler| scheduler.as_ref()?.current_pid(cpu))
-}
-
-/// The running **thread**'s id, which is the process's when it has one thread.
-///
-/// `GetPid` answers the process; this answers the unit of scheduling.  The two
-/// differ only for a process that spawned a thread, which is exactly the case
-/// RFC 0018 exists for.
-#[cfg(target_os = "none")]
-pub fn current_tid() -> Option<u32> {
-    let cpu = this_cpu();
-    with_scheduler(|scheduler| {
-        let scheduler = scheduler.as_ref()?;
-        let task = scheduler.running.get(cpu).copied().flatten()?;
-        scheduler.tasks.get(task).map(Task::tid)
-    })
 }
 
 /// Start a second thread in the calling task's process, answering its id.

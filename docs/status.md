@@ -871,10 +871,13 @@ than by reading:
   file write, which answered `2` for a descriptor it did not know.  The event
   branch is now first, and the line `event write added ..., key ..., woke N`
   is what says it ran;
-- **`wait_on_object_unless` inverted its condition.**  It passed `1` as the
-  expected answer where `wait_on_unless` parks when the answer **equals** it, so
-  a reader with an empty event declined to park instead of parking, and the
-  writer that followed released nobody: `woke 0 keyed task(s)`.
+- **An object wait inverted its condition, before object waits rewound.**
+  The old `wait_on_object_unless` passed `1` where `wait_on_unless` parks when
+  the answer **equals** it, so a reader with an empty event declined to park
+  and the writer released nobody: `woke 0 keyed task(s)`.  That helper was
+  removed when the event read moved to `block_on_object`; the live path is
+  `kernel/src/process/io/reads.rs`.  The record explains why the rewinding
+  path exists, and does not claim the old helper still runs.
 - **`is_ancestor_of` called a task its own ancestor**, because a task whose pid
   is zero and whose parent is zero satisfied the first comparison.  The
   equality is now refused before the walk.
