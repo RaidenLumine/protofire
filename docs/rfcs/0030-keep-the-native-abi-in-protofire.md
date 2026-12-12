@@ -51,9 +51,10 @@ port, so half the contest platforms are not in this tree at all.
   `/proc/uptime` is a single tick field, not Linux's two decimal seconds.
 - `arch/` has x86_64, aarch64 and riscv64. There is no LoongArch64 machine to
   boot, even before the user ABI question is asked.
-- Ciallo's `abi/src/linux.rs` and `kernel/src/process/linux_abi.rs` translate
-  numbers, arguments and errno for a task marked Linux. Its entry point is a
-  branch in the process dispatch, not a renumbering of the native table.
+- The Ciallo files abi/src/linux.rs and kernel/src/process/linux_abi.rs
+  translate numbers, arguments and errno for a task marked Linux. Their entry
+  point is a branch in the process dispatch, not a renumbering of the native
+  table.
 
 ## Design
 
