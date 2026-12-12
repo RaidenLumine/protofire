@@ -20,6 +20,12 @@ use abi::Result;
 ///    which is why normalisation is not hidden here.
 pub fn normalize_path(path: &str, cwd: &str) -> Result<String> {
     let raw = sanitize_normalizable_path(path)?;
+    // An absolute path that is already canonical needs neither the cwd nor a
+    // component vector. Returning the validated slice keeps the common case
+    // to one allocation: the owned path the caller asked for.
+    if let Some(normal) = already_normal_absolute(raw) {
+        return Ok(String::from(normal));
+    }
     // Force callers to provide an absolute cwd up front instead of silently
     // accepting relative working directories.
     let cwd = sanitize_absolute_cwd(cwd)?;
@@ -30,6 +36,28 @@ pub fn normalize_path(path: &str, cwd: &str) -> Result<String> {
         let absolute = join_paths(&cwd, raw);
         normalize_absolute_path(&absolute)
     }
+}
+
+/// The absolute path is already what [`normalize_absolute_path`] would build.
+///
+/// The check is deliberately narrow: one leading slash, no empty component,
+/// no `.` and no `..`. A path that fails any of those still takes the full
+/// path, so the fast path cannot become a second definition of normalisation.
+fn already_normal_absolute(path: &str) -> Option<&str> {
+    if !is_absolute(path) || path[1..].starts_with('/') {
+        return None;
+    }
+    let rest = &path[1..];
+    if rest.is_empty() {
+        return Some(path);
+    }
+    if rest
+        .split('/')
+        .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return None;
+    }
+    Some(path)
 }
 
 fn sanitize_normalizable_path(path: &str) -> Result<&str> {
@@ -147,4 +175,36 @@ fn reject_drive_prefixed_path(path: &str) -> Result<()> {
 pub(crate) fn has_drive_prefix(path: &str) -> bool {
     let bytes = path.as_bytes();
     bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_path;
+
+    #[test]
+    fn an_already_normal_absolute_path_is_unchanged() {
+        for path in ["/", "/system", "/system/apps/greeting.txt"] {
+            assert_eq!(normalize_path(path, "/elsewhere").unwrap(), path);
+        }
+    }
+
+    #[test]
+    fn the_fast_path_does_not_accept_an_unnormalised_path() {
+        for (input, expected) in [
+            ("//system//apps/", "/system/apps"),
+            ("/system/./apps", "/system/apps"),
+            ("/system/../apps", "/apps"),
+            ("/system/apps/", "/system/apps"),
+        ] {
+            assert_eq!(normalize_path(input, "/").unwrap(), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn a_relative_path_still_uses_the_cwd() {
+        assert_eq!(
+            normalize_path("apps/greeting.txt", "/system").unwrap(),
+            "/system/apps/greeting.txt"
+        );
+    }
 }
