@@ -39,9 +39,6 @@ pub struct CacheStats {
     pub sequential_hits: u64,
     /// Sequential read-ahead blocks prefetched.
     pub prefetches_issued: u64,
-    /// Flushes triggered because the dirty count passed the write-back
-    /// pressure threshold.
-    pub pressure_flushes: u64,
     /// Dirty blocks written back by the aged pass, which
     /// `kernel/src/maintenance.rs` drives rather than a caller.
     pub aged_writebacks: u64,

@@ -80,12 +80,6 @@ pub const WRITE_BACK_AGE_TICKS: u64 = 600;
 /// heap (512 × 512 bytes).  This is ~1.6% of the 16 MiB kernel heap.
 const CACHE_CAPACITY: usize = 512;
 
-/// When the number of dirty blocks reaches this fraction of `CACHE_CAPACITY`
-/// (50 % = 256 dirty blocks), `write_back` automatically triggers a full flush
-/// to avoid cascading eviction writes later.  The threshold is deliberately
-/// conservative so short bursts of writes don't hit the device on every call.
-const WRITE_BACK_PRESSURE_THRESHOLD: usize = CACHE_CAPACITY / 2;
-
 /// Most blocks one read-ahead request covers.  The scratch buffer that holds
 /// a run is this many blocks on the stack, so it is a bound on stack use as
 /// much as on request size.
@@ -366,28 +360,6 @@ impl BlockCache {
         // Not present, insert as dirty.
         self.insert(lba, data, true);
         Ok(())
-    }
-
-    /// Return `true` when the number of dirty blocks meets or exceeds the
-    /// write-back pressure threshold.  Callers that batch many write-back
-    /// operations (e.g., filesystem transaction commit) can use this to
-    /// decide when to insert an early `flush()` so that later evictions
-    /// don't synchronously write back under lock contention.
-    pub fn write_back_under_pressure(&self) -> bool {
-        self.dirty_slots() >= WRITE_BACK_PRESSURE_THRESHOLD
-    }
-
-    /// Trigger a full flush if the dirty-block count exceeds the write-back
-    /// pressure threshold.  Best-effort: errors are silently ignored because
-    /// dirty data remains safe in the cache and will be retried on eviction
-    /// or explicit `flush()`.
-    ///
-    /// Increments `pressure_flushes` each time it triggers.
-    pub fn flush_if_under_pressure(&self) {
-        if self.write_back_under_pressure() {
-            let _ = self.flush();
-            self.inc_pressure_flushes();
-        }
     }
 
     /// Write every dirty cached block to the underlying device.
@@ -830,10 +802,6 @@ impl BlockCache {
 
     fn add_aged_writebacks(&self, count: u64) {
         self.stats.lock().aged_writebacks += count;
-    }
-
-    fn inc_pressure_flushes(&self) {
-        self.stats.lock().pressure_flushes += 1;
     }
 
     fn inc_sequential_hits(&self) {
