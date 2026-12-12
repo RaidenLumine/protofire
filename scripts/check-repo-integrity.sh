@@ -81,17 +81,36 @@ if [ -n "$tracked_but_ignored" ]; then
     exit 1
 fi
 
-# Check two: a tracked product by extension, whatever the ignore set says.
+# A tracked source may carry a product suffix when the root ignore list says
+# so. Check one has already refused a tracked path that ends up ignored, and
+# check three refuses a nested negation, so only an explicit rule in the root
+# list can reach this exception.
+is_root_source() {
+    rule="$("$GIT" check-ignore -v --no-index -- "$1" 2>/dev/null || true)"
+    [ -n "$rule" ] || return 1
+    spec="$(printf '%s\n' "$rule" | cut -f1)"
+    [ "$(printf '%s\n' "$spec" | cut -d: -f1)" = ".gitignore" ] || return 1
+    case "$(printf '%s\n' "$spec" | cut -d: -f3-)" in
+        '!'*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# Check two: a tracked product by extension, unless a root negation names it.
 #
 # This is the check the `.gitignore` cannot make about itself: it names the
 # products this build writes, so a `git add -f` of one is caught here even if a
-# rule for it was never written.
+# rule for it was never written. The source-file escape hatch is the same one
+# the failure below tells a contributor to use.
 tracked_products=""
 for pattern in $PRODUCTS; do
     found="$("$GIT" ls-files -- ":(glob)**/$pattern" ":(glob)$pattern" 2>/dev/null | sort -u)"
     if [ -n "$found" ]; then
-        tracked_products="$tracked_products$found
+        for path in $found; do
+            is_root_source "$path" && continue
+            tracked_products="$tracked_products$path
 "
+        done
     fi
 done
 if [ -n "$tracked_products" ]; then
