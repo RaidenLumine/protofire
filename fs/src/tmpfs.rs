@@ -479,12 +479,16 @@ impl VfsFileSystem for TmpFsVolume {
             }
         }
 
-        // Decrement nlink and remove inode if nlink reaches 0.
-        let remove = if let Some(child) = inner.inodes.get_mut(&child_ino) {
+        // Decrement nlink and remove inode if nlink reaches 0.  Remember
+        // whether the child was a directory before its inode is taken: only a
+        // directory contributed a ".." link back to the parent, so only a
+        // directory's removal gives one back.
+        let (remove, child_was_dir) = if let Some(child) = inner.inodes.get_mut(&child_ino) {
+            let was_dir = matches!(&child.data, InodeData::Directory(_));
             child.nlink -= 1;
-            child.nlink == 0
+            (child.nlink == 0, was_dir)
         } else {
-            false
+            (false, false)
         };
 
         if remove {
@@ -495,9 +499,12 @@ impl VfsFileSystem for TmpFsVolume {
                 inner.used_size = inner.used_size.saturating_sub(data.len());
             }
 
-            // Decrement parent nlink if child was a directory.
-            if let Some(parent) = inner.inodes.get_mut(&parent_ino) {
-                parent.nlink -= 1;
+            // A file has no ".." to give back.  Decrementing for one used to
+            // underflow a parent after two removals: a directory starts at
+            // nlink 2, so the third file removal panicked the kernel.  The
+            // saturation matches rename's two decrements in this same file.
+            if child_was_dir && let Some(parent) = inner.inodes.get_mut(&parent_ino) {
+                parent.nlink = parent.nlink.saturating_sub(1);
             }
         }
 
@@ -1060,6 +1067,27 @@ mod tests {
         vol.create_file("/gone").expect("create file");
         vol.remove_path("/gone").expect("remove");
         assert!(matches!(vol.lookup("/gone"), Err(Error::NotFound)));
+    }
+
+    #[test]
+    fn removing_several_files_does_not_run_the_parent_nlink_below_zero() {
+        // A directory starts at nlink 2.  Charging a file removal against it
+        // reached zero on the second file and underflowed on the third, which
+        // a load boot that creates and removes 64 files found as a kernel
+        // panic.  Files have no ".." to give back, so none may be charged.
+        let vol = setup();
+        let before = vol.inner.lock().inodes.get(&1).expect("root").nlink;
+        for index in 0..8 {
+            let path = alloc::format!("/roundtrip-{index}");
+            vol.create_file(&path).expect("create file");
+            vol.remove_path(&path).expect("remove file");
+        }
+        // Files never contributed a ".." link, so the root's count is
+        // unchanged after eight cycles.  Charging a file removal would have
+        // driven this to zero even with saturating arithmetic.
+        assert_eq!(vol.inner.lock().inodes.get(&1).expect("root").nlink, before);
+        vol.create_file("/after").expect("create after the cycles");
+        assert!(vol.lookup("/after").is_ok());
     }
 
     #[test]
