@@ -1,6 +1,6 @@
 # RFC 0031: Run a bounded multicore load in the gate
 
-- **Status:** Draft
+- **Status:** Accepted
 - **Author(s):** Raiden Lumine <2557597107@qq.com>
 - **Date:** 2026-12-13
 - **Supersedes:** none
@@ -51,10 +51,10 @@ instead of a proxy's.
 - `user_abi/src/lib.rs` exposes the native calls a load needs: `SYS_FORK`,
   `SYS_SPAWN_PROCESS`, `SYS_WAIT_PROCESS_OF`, `SYS_MMAP`, the file calls, and
   `SYS_WRITE_DEBUG`. No Linux number or errno is involved.
-- `tools/xtask/src/gate.rs` matches a boot log with required, nonzero,
-  calibrated-range, repeated, paired and absent rows. `build::run` waits one
-  host deadline; `scripts/verify.sh` passes 180 seconds. The kernel halts
-  rather than exiting, so the deadline is not itself the verdict.
+- `tools/xtask/src/gate.rs` matches a boot log with required, controller,
+  nonzero, calibrated-range, repeated, paired and absent rows. `build::run`
+  waits one host deadline; `scripts/verify.sh` passes 180 seconds. The kernel
+  halts rather than exiting, so the deadline is not itself the verdict.
 - RFC 0030 fixes the native ABI and records that contest compatibility belongs
   to Ciallo. `docs/roadmap.md` records that all ten levels are done and that a
   new target needs a new RFC. This is that RFC.
@@ -63,8 +63,9 @@ instead of a proxy's.
 
 Add one program and one gate step, and keep them out of the short boot.
 
-1. **The program.** `apps/load/src/main.rs` becomes a fourth workspace member
-   and is built and placed by `build_program` beside the other three. It is a
+1. **The program.** A new native program, apps/load/src/main.rs, becomes a
+   fourth workspace member and is built and placed by `build_program` beside
+   the other three. It is a
    ring-3 native program: every call goes through `user_abi`, and it uses no
    Linux number, `PT_INTERP`, glibc header or contest fixture. It runs a fixed
    list of named cases, each with a bounded loop:
@@ -156,8 +157,9 @@ line from a run that skipped the load does not read like one that ran it.
 
 This RFC proposes a mechanism, so its evidence is the mechanism running.
 
-- `apps/load/src/main.rs` has host unit tests for each case's bounded loop and
-  for the cleanup path; those tests run in p0 through `cargo test --workspace`.
+- The new program at apps/load/src/main.rs has host unit tests for each case's
+  bounded loop and for the cleanup path; those tests run in p0 through
+  `cargo test --workspace`.
 - `cargo xtask check-load --machine <m>` is run once for each of x86_64,
   aarch64, riscv64 and riscv64-aia, and the RFC's record quotes the case
   verdict lines from one boot per machine, not a summary assembled across
