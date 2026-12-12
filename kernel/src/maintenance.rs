@@ -57,7 +57,7 @@
 
 #[cfg(target_os = "none")]
 use core::sync::atomic::AtomicU64;
-use core::sync::atomic::AtomicUsize;
+#[cfg(target_os = "none")]
 use core::sync::atomic::Ordering;
 
 #[cfg(target_os = "none")]
@@ -71,9 +71,6 @@ use fs::block_cache::WRITE_BACK_PERIOD_TICKS;
 /// tick past the period runs one.
 #[cfg(target_os = "none")]
 static LAST_SCAN_TICK: AtomicU64 = AtomicU64::new(0);
-
-/// How many blocks the automatic path has written, for the boot line.
-static FLUSHED: AtomicUsize = AtomicUsize::new(0);
 
 /// Whether the boot's evidence line has been printed.
 #[cfg(target_os = "none")]
@@ -106,8 +103,6 @@ pub fn run_aged_write_back() {
     if flushed == 0 {
         return;
     }
-    FLUSHED.fetch_add(flushed, Ordering::Relaxed);
-
     // Printed once.  A line per scan would bury a boot's log, and the fact a
     // reader needs is that the mechanism ran at all.
     if !ANNOUNCED.swap(true, Ordering::Relaxed) {
@@ -121,7 +116,6 @@ pub fn run_aged_write_back() {
 #[cfg(not(target_os = "none"))]
 pub fn run_aged_write_back() {}
 
-/// How many blocks the automatic path has written.
 #[cfg(test)]
 mod tests {
     //! What a host can check of a job whose device is a machine's: that the

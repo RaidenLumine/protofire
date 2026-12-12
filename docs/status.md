@@ -509,6 +509,33 @@ earlier.  Draining **before** the handler is 13 boots of 13 clean, and
 is defence in depth and not a hole: the idle loop covers a boot with nothing
 running, and the syscall covers a boot with something running.
 
+## Build configurations
+
+The release floor now compiles every declared feature. A flag no script enabled
+was a branch nobody built: it could rot behind a green gate while still reading
+like a capability. `scripts/verify.sh` passes `--all-features` to the workspace
+clippy and to each kernel target, so no recipe has to name a flag any more.
+Default builds are unchanged; the two xHCI flags are compiled and linted, never
+enabled in a boot, because booting them deliberately breaks the driver.
+
+| Feature | Decision | Why it earns a p3 pass |
+| --- | --- | --- |
+| `perf_baseline` | Kept | The device-command counters are the only measurement that can answer the eight-core queue-depth question. |
+| `fs_profiler` | Kept | Its operation counters are the measurement surface for the filesystem hot paths. |
+| `alloc_profiler` | Kept | The same heap counters are forwarded by `allocator` and `memory`; one flag names them in every crate. |
+| `heap_audit` | Kept | Canaries and the post-operation walk are the only check for heap damage under a concurrent load. |
+| `xhci_ring_room_leak`, `xhci_contention` | Kept | They reproduce the two xHCI defects this driver has already had; clippy keeps their branches compilable without booting a broken controller. |
+| `payload_assembly` | Deleted | Its test read a hand-written payload assembly that is not in this tree, so enabling the flag could only fail. It is reintroduced with the file when the payloads move here. |
+
+Compiling the branches one at a time before widening the gate found five
+latent defects, all fixed in the same change: `CountingDevice` held an
+`Arc<dyn BlockDevice>` where `counting_device` hands it a queued device; the
+`heap_audit` calls had no `SAFETY` comment for the workspace lint; a test import
+was not gated for the feature-on build; removing `invalidate_range` had left
+`add_evictions` with no caller; and removing the `flushed` accessor had left
+`maintenance.rs`'s `FLUSHED` counter with no reader. The widened p3 catches
+each of those returning.
+
 ## What every machine does
 
 The three machines are one kernel.  A boot installs the same frame pool and

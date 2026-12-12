@@ -14,6 +14,11 @@ license.workspace = true
 # explains.  Neither is enabled by any build this tree runs; they are here
 # because a hook that needs a flag is a flag, not a comment.
 [features]
+# Fault injection, not production modes: the first drops a ring's room
+# release, the second calls the MSI handler while the rings are held.  Kept:
+# they are the two reproductions of defects this driver has already had, and
+# p3 compiles them with --all-features so the branches cannot rot.  A boot
+# deliberately breaks the driver, so no tier enables them at run time.
 xhci_ring_room_leak = []
 xhci_contention = []
 

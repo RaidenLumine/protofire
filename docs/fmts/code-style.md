@@ -430,23 +430,28 @@ the pattern exists for things interrupt handlers must find, not for convenience.
 
 ## 9. Feature gating
 
-Features are declared in [`Cargo.toml`](../../Cargo.toml) and documented in
-[README.md](../../README.md). The set today is `demo-disk`, `runtime`,
-`fs_profiler`, `net_profiler`, `alloc_profiler`, `fault_profiler`, and
-`educational_networking`. The default set is empty; the bare-metal kernel builds
-with no features, and the demo shell and most tests are built with `demo-disk`.
+Features are declared in the owning crate's `Cargo.toml` and documented there.
+The set today is `perf_baseline`, `fs_profiler`, `alloc_profiler`,
+`heap_audit`, `xhci_ring_room_leak` and `xhci_contention`. The default set is
+empty: the kernel builds with no features, and `sh scripts/verify.sh p3`
+compiles and lints every declared feature with `--all-features`. The two xHCI
+features inject defects, so they are compiled but never enabled in a boot.
 
 There is **no central `cfg` convergence point**, gates are written at the
 definition and use site. The shapes in use:
 
 ```rust
-// The common demo-disk gate: the module is also available in host tests and on
-// a non-bare-metal host build.
-#[cfg(any(feature = "demo-disk", test, not(target_os = "none")))]
-pub mod demo;
+// A counter whose recording point disappears with the feature, while the
+// program's behaviour does not.
+#[cfg(feature = "fs_profiler")]
+pub struct FsProfiler { /* ... */ }
 
-// Tightest form: bare-metal only, and only with the demo disk or under test.
-#[cfg(all(target_os = "none", any(feature = "demo-disk", test)))]
+// A fault injection: the production path is the `not` arm, and the feature
+// arm deliberately omits the release so a gate can require the refusal.
+#[cfg(not(feature = "xhci_ring_room_leak"))]
+self.room.release(trbs);
+#[cfg(feature = "xhci_ring_room_leak")]
+let _ = trbs;
 ```
 
 Guidance:
@@ -459,9 +464,9 @@ Guidance:
   dependency tables (see `arch/Cargo.toml`), not with runtime branching.  New
   architecture-specific code goes in `arch/<machine>/`, and everything above
   names the route.
-- **Register a new feature in the place that turns it on:** `Cargo.toml`, plus
-  the `justfile` recipe or `xtask` command that passes it, if one does.  An
-  undocumented feature is invisible to everyone who did not write it.
+- **Register a new feature in its crate's `Cargo.toml`, and say why it deserves
+  the p3 `--all-features` pass.** That pass is the place that turns it on, so no
+  recipe needs to name it; a feature no gate compiles is dead code.
 - **A feature must not be required to build the kernel.** `cargo build
   --workspace` with no features has to keep working on all three targets; that
   is what `sh scripts/verify.sh p0` checks.

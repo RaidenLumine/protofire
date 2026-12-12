@@ -248,6 +248,7 @@ impl fmt::Debug for AllocProfiler {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(feature = "alloc_profiler"))]
     use super::AllocProfiler;
 
     /// With the feature off, the profiler is a zero-sized type.

@@ -9,6 +9,8 @@ license.workspace = true
 [features]
 # The same name the previous tree uses, because the counters are the same
 # counters and a build script that sets it should not have to learn a new word.
+# Kept: it is the shared counter crate behind the allocator's forwarding
+# feature, and p3 compiles it with --all-features.
 alloc_profiler = []
 
 [dependencies]

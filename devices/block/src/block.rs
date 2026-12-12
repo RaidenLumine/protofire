@@ -228,7 +228,7 @@ pub fn counting_device(device: Arc<dyn QueuedBlockDevice>) -> Arc<dyn QueuedBloc
 /// The wrapper [`counting_device`] installs.
 #[cfg(feature = "perf_baseline")]
 struct CountingDevice {
-    inner: Arc<dyn BlockDevice>,
+    inner: Arc<dyn QueuedBlockDevice>,
     /// The requests that are on the device right now, one guard each, held
     /// until their ticket is polled to completion.
     ///

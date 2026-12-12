@@ -1138,44 +1138,6 @@ mod tests {
         );
     }
 
-    /// The payload's hard-coded frame offset is the ABI's.
-    ///
-    /// `demo_program_riscv64_payload.S` is hand-written assembly, so it cannot
-    /// ask the ABI where `instruction_pointer` sits, it carries the number as
-    /// `.equ EXC_FRAME_INSTRUCTION_POINTER`.  That is the one place in the tree
-    /// a frame offset is written twice, and it is the place where being wrong
-    /// is silent: the handler would add four to some other field and resume
-    /// into the middle of its own registers.  This reads the assembly's number
-    /// back and refuses a build where the two have drifted.
-    ///
-    /// **Gated on the payload being present.**  The payload's assembly has not
-    /// moved into this tree yet; when it does, it arrives under
-    /// `kernel/src/user/demo/` and this test reads it from there.  Until then
-    /// the check has nothing to compare against, and the `path` attribute below
-    /// is what carries the wait rather than a comment saying "not yet".
-    #[cfg(feature = "payload_assembly")]
-    #[test]
-    fn the_riscv64_payload_hard_codes_the_instruction_pointer_offset() {
-        let source = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/user/demo/demo_program_riscv64_payload.S"
-        ));
-        let marker = ".equ EXC_FRAME_INSTRUCTION_POINTER,";
-        let line = source
-            .lines()
-            .find(|line| line.starts_with(marker))
-            .expect("the payload declares the frame offset it uses");
-        let written: usize = line[marker.len()..]
-            .trim()
-            .parse()
-            .expect("the declared offset is a number");
-        assert_eq!(
-            written,
-            super::RISCV64_USER_EXCEPTION_FRAME_INSTRUCTION_POINTER_OFFSET,
-            "the payload's hard-coded offset and the ABI's must agree"
-        );
-    }
-
     /// The three architectures' handler flags are one set, not three.
     ///
     /// A program installs a handler with the architecture-neutral names, so

@@ -19,7 +19,9 @@ spin.workspace = true
 [features]
 # The device-command counters, under the name the previous tree uses.  Off by
 # default: with it off every increment is compiled out, so a boot that does not
-# want the measurement does not pay for it.
+# want the measurement does not pay for it.  Kept: it is the only counter that
+# can answer the eight-core queue-depth question, and p3 compiles it with
+# --all-features so the counting wrapper cannot rot unseen.
 perf_baseline = []
 
 [lints]

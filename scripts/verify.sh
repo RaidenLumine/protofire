@@ -18,9 +18,10 @@
 # census, the per-crate test census, and the repository's own integrity.
 #
 # p3 is the release floor.  It is p2 plus clippy in every configuration the
-# tree builds, host and target alike, it boots all three machines, and it runs
-# the foreign judges: one per format, each mounting a volume the format's own
-# tool made and handing the result to that tool's checker.
+# tree builds, host and target alike, including each crate's declared
+# features, it boots all three machines, and it runs the foreign judges: one
+# per format, each mounting a volume the format's own tool made and handing the
+# result to that tool's checker.
 #
 # The previous tree learned this the expensive way: a gate nobody runs is a gate
 # that rots, and one that runs everything is a gate people learn to skip.  The
@@ -341,13 +342,18 @@ run_p2() {
 run_p3() {
     run_p2
 
-    step "cargo clippy --workspace"
-    cargo clippy --offline --workspace --all-targets -- -D warnings \
+    # A feature branch no build enables is dead code that still looks like a
+    # capability.  Compiling every declared feature here is what keeps the
+    # counters, the heap audit and the xHCI fault injections from rotting;
+    # booting the last two would deliberately break the driver, so they are
+    # compiled and linted, never run.
+    step "cargo clippy --workspace --all-features"
+    cargo clippy --offline --workspace --all-targets --all-features -- -D warnings \
         || fail "clippy"
 
     for machine in $MACHINES; do
-        step "cargo clippy -p kernel --target $machine"
-        cargo clippy --offline -p kernel --target "$machine" -- -D warnings \
+        step "cargo clippy -p kernel --target $machine --all-features"
+        cargo clippy --offline -p kernel --target "$machine" --all-features -- -D warnings \
             || fail "clippy for $machine"
     done
 

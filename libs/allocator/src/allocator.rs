@@ -485,6 +485,8 @@ impl KernelGlobalAllocator {
 
         profiler.add_heap_bytes_freed(size as u64);
         #[cfg(feature = "heap_audit")]
+        // SAFETY: the free has just linked `block` into the free lists and
+        // `state` still describes the live heap the audit walks read-only.
         unsafe {
             super::tlsf::audit_after_operation(state, "deallocate");
         }

@@ -9,7 +9,9 @@ license.workspace = true
 [features]
 # The filesystem's own operation counters, under the name the previous tree
 # uses.  Off by default: with it off every method is a no-op and the profiler
-# is a zero-sized type, so a volume that carries one costs nothing.
+# is a zero-sized type, so a volume that carries one costs nothing.  Kept: it
+# is the measurement surface for the filesystem hot paths, and p3 compiles it
+# with --all-features so a recording point cannot rot unseen.
 fs_profiler = []
 
 [dependencies]

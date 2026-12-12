@@ -7,6 +7,8 @@ authors.workspace = true
 license.workspace = true
 
 [features]
+# Kept: the memory side of the allocator's profile, so one flag names the same
+# counters in both crates.  p3 compiles it with --all-features.
 alloc_profiler = ["profiler/alloc_profiler"]
 
 [dependencies]

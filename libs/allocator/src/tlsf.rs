@@ -278,6 +278,9 @@ pub(crate) fn list_index(fl: usize, sl: usize) -> usize {
 /// earlier.  The route makes that decidable.
 #[cfg(feature = "heap_audit")]
 unsafe fn report_walk_route(state: &AllocatorState, defect_address: usize) {
+    // SAFETY: the caller is the damage audit walking the live heap that
+    // `state` describes.  Every block header is read through that heap's own
+    // base, and the walk stops at `state.end` or on an invalid size.
     unsafe {
         // Only the tail of the route is printed.  A heap has thousands of
         // blocks; what matters is the handful just before the walk's step went
@@ -390,6 +393,9 @@ static HEAP_AUDIT_REPORTING: core::sync::atomic::AtomicBool =
 /// feature: it is a diagnostic build, not something to ship.
 #[cfg(feature = "heap_audit")]
 pub(crate) unsafe fn audit_after_operation(state: &AllocatorState, operation: &str) {
+    // SAFETY: each caller passes the `AllocatorState` of the live heap whose
+    // operation just finished, so the checker and the window read only that
+    // heap's bounds.  The reporting flag keeps the walk from re-entering.
     unsafe {
         use core::sync::atomic::Ordering;
 
