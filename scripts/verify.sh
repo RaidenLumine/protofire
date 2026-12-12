@@ -4,24 +4,27 @@
 #
 # ## The tiers
 #
-# p0 is what a change cannot land without: formatting, the whole workspace
-# built for the host, each machine's kernel built for its own target, and every
-# crate's tests.  It is fast because it does not boot anything.
+# p0 is what a change cannot land without: formatting, the source and document
+# invariants (headers, punctuation, markers, citations, licences, inventory,
+# maintainers, RFCs and commits), every crate's tests and doc links, and builds
+# of the workspace and the kernel for every target.  It is fast because it does
+# not boot anything.
 #
-# p1 adds the boot: the image is built for x86_64, started under QEMU, and its
-# first console line is required.  A tree that compiles and never runs is a tree
-# whose boot path has not been exercised since the last change to it, and every
-# defect this project has found in its own boot path was found by a boot.
+# p1 adds the boot: every machine with an image is started under QEMU, each
+# image's own required lines are checked, and the x86_64 stick is unplugged and
+# comes back.  A tree that compiles and never runs is a tree whose boot path has
+# not been exercised since the last change to it, and every defect this project
+# has found in its own boot path was found by a boot.
 #
-# p2 is the ratchets: the architecture census (a `cfg(target_arch)` outside
-# `arch/` is a question the arch layer should be answering), the dependency
-# census, the per-crate test census, and the repository's own integrity.
+# p2 is the five checks: architecture fan-out, layering, per-crate test counts,
+# and the repository's own integrity in both directions (nothing ignored is
+# tracked, nothing written is hidden by an ignore rule).
 #
 # p3 is the release floor.  It is p2 plus clippy in every configuration the
 # tree builds, host and target alike, including each crate's declared
-# features, it boots all three machines, and it runs the foreign judges: one
-# per format, each mounting a volume the format's own tool made and handing the
-# result to that tool's checker.
+# features, it boots all four images (three architectures, with riscv64 twice),
+# and it runs the foreign judges: one per format, each mounting a volume the
+# format's own tool made and handing the result to that tool's checker.
 #
 # The previous tree learned this the expensive way: a gate nobody runs is a gate
 # that rots, and one that runs everything is a gate people learn to skip.  The

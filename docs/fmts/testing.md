@@ -203,10 +203,14 @@ Two habits, each of which cost a session before it was learned:
 
 ### What the gate runs
 
-The tiers accumulate.  **`p0`** runs every crate on the host and builds the
-three kernels.  **`p1`** adds the boot on each machine that has an image, all
-three.  **`p2`** adds the censuses: architecture, dependencies, per-crate tests,
-repository integrity.  **`p3`** adds clippy in every configuration.
+The tiers accumulate.  **`p0`** runs the source and document checks, every
+crate on the host, and builds the kernel for every target.  **`p1`** adds the
+boot on every machine with an image: x86_64, aarch64, riscv64 and riscv64-aia,
+three architectures and four images, each with its own required lines, plus the
+x86_64 hotplug run.  **`p2`** adds the five checks: architecture, layering,
+per-crate tests, and repository integrity in both directions.  **`p3`** adds
+clippy in every configuration, including every declared feature, and the
+foreign judges.
 
 ---
 

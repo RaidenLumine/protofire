@@ -69,12 +69,18 @@ format each kind of file is written in, and `MAINTAINERS` says who reviews what.
 sh scripts/verify.sh p3
 ```
 
-`p0` is formatting, every crate's tests, and the three kernels.  `p1` adds the
-boot, of every machine that has an image, not just the first one whose console
-printed, and each machine's own claims: x86_64's disk write-back, aarch64's
-interrupt delivered through its controller.  `p2` adds three censuses,
-the architecture gates, the dependency layering, and the per-crate test counts.
-`p3` adds clippy in every configuration.
+`p0` refuses what would make a change unreadable or unreviewable before any
+code runs: formatting, source headers, comment punctuation and markers,
+document citations and their own invariants, licences, the documentation
+inventory, the maintainer map, the commits in the range, every crate's tests,
+and builds of the workspace and the kernel for every target.  `p1` boots
+every machine with an image, x86_64, aarch64, riscv64 and riscv64-aia, checks
+each image's own required lines, and finishes with the x86_64 hotplug run.
+Three architectures, four images: the second riscv64 image names an APLIC and
+an IMSIC instead of a PLIC.  `p2` adds five checks: architecture fan-out,
+layering, per-crate test counts, and repository integrity in both directions.
+`p3` adds clippy in every configuration, including every declared feature, and
+the foreign judges that mount volumes made by the formats' own tools.
 
 A census is a ratchet: it records a number, refuses growth, and refuses a
 baseline row that no longer describes the tree.  Meeting one by recording a new

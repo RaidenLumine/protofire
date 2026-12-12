@@ -52,18 +52,26 @@ Rust file's header naming its own path (`check_source_headers` in
 [`scripts/verify.sh`](../../scripts/verify.sh)), the punctuation §4 and §6 of
 [`comments.md`](comments.md) refuse
 ([`scripts/check-comment-punctuation.sh`](../../scripts/check-comment-punctuation.sh)),
-every path a document cites ([`scripts/check-docs.sh`](../../scripts/check-docs.sh)),
-the RFC directory's own invariants
-([`scripts/check-rfcs.sh`](../../scripts/check-rfcs.sh)), every item a doc
-comment links to (`cargo doc` with `RUSTDOCFLAGS=-D warnings`), that the
-workspace builds and every crate's tests pass (`cargo build --workspace`, `cargo
-test --workspace`), that the kernel builds for all three machines (`cargo build
+named markers and file-level dead-code suppressions
+([`scripts/check-markers.sh`](../../scripts/check-markers.sh)), every path a
+document cites ([`scripts/check-docs.sh`](../../scripts/check-docs.sh)), the RFC
+directory's own invariants
+([`scripts/check-rfcs.sh`](../../scripts/check-rfcs.sh)), licence declarations
+([`scripts/check-licences.sh`](../../scripts/check-licences.sh)), the
+documentation inventory
+([`scripts/check-docs-inventory.sh`](../../scripts/check-docs-inventory.sh)),
+the maintainer map
+([`scripts/check-maintainers.sh`](../../scripts/check-maintainers.sh)), every
+item a doc comment links to (`cargo doc` with `RUSTDOCFLAGS=-D warnings`), that
+the workspace builds and every crate's tests pass (`cargo build --workspace`,
+`cargo test --workspace`), that the kernel builds for every target (`cargo build
 -p kernel --target <machine>`), and that every commit in the range obeys
 [`commits.md`](commits.md) with no merge among them
 ([`scripts/check-commits.sh`](../../scripts/check-commits.sh)).
 
-At `p1`: that the image boots and prints what it must (`cargo xtask check
---machine <each machine>`).
+At `p1`: that every machine with an image boots and prints its own required
+lines (`cargo xtask check --machine <each machine>`), and that x86_64 survives
+an unplug and a re-insertion (`cargo xtask hotplug --machine x86_64`).
 
 At `p2`: that a dependency points downward
 ([`scripts/check-layering.sh`](../../scripts/check-layering.sh)), that no
@@ -76,7 +84,9 @@ nothing ignored is tracked and no build product is
 that nothing a contributor wrote is hidden by an ignore rule
 ([`scripts/check-ignored-files.sh`](../../scripts/check-ignored-files.sh)).
 
-At `p3`: lints, and every undocumented `unsafe` (`cargo clippy -- -D warnings`).
+At `p3`: lints in every configuration, including every declared feature, and
+the foreign judges that mount volumes made by the formats' own tools
+(`cargo clippy --all-features -- -D warnings`, `scripts/check-*-image.sh`).
 
 **Everything else in this directory is review.**
 
@@ -91,8 +101,9 @@ right, not less: nothing will remind you.
 sh scripts/verify.sh p3
 ```
 
-`p0` is formatting, documentation and tests; `p1` adds the boot; `p2` adds the
-five checks; `p3` adds clippy in every configuration.  [`AGENTS.md`](../../AGENTS.md)
+`p0` is formatting, documentation and tests; `p1` adds every boot and the
+hotplug; `p2` adds the five checks; `p3` adds clippy in every configuration and
+the foreign judges.  [`AGENTS.md`](../../AGENTS.md)
 says what each tier is for and why the boot is in the gate rather than an extra.
 
 ## Changing a specification

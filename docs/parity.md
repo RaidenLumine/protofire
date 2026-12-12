@@ -295,7 +295,7 @@ every task is `Finished`, and no CPU can still be walking one of those tables.
 A finished task's pages are not needed for it to stay finished, so holding them
 costs nothing, and the race is removed rather than narrowed.  The pool goes
 from 131072 frames free at boot to 131068 after four programs' spaces come back,
-and the line is required on all three machines.
+and the line is required on all four boot images.
 
 The wait for that quiescence is bounded, and a boot that gives up says so on
 the line after the report rather than ending silently.  What a machine has to
