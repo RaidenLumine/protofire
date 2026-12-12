@@ -1,0 +1,843 @@
+
+OpenSBI v1.8
+   ____                    _____ ____ _____
+  / __ \                  / ____|  _ \_   _|
+ | |  | |_ __   ___ _ __ | (___ | |_) || |
+ | |  | | '_ \ / _ \ '_ \ \___ \|  _ < | |
+ | |__| | |_) |  __/ | | |____) | |_) || |_
+  \____/| .__/ \___|_| |_|_____/|____/_____|
+        | |
+        |_|
+
+Platform Name               : riscv-virtio,qemu
+Platform Features           : medeleg
+Platform HART Count         : 2
+Platform HART Protection    : pmp
+Platform IPI Device         : aclint-mswi
+Platform Timer Device       : aclint-mtimer @ 10000000Hz
+Platform Console Device     : uart8250
+Platform HSM Device         : ---
+Platform PMU Device         : ---
+Platform Reboot Device      : syscon-reboot
+Platform Shutdown Device    : syscon-poweroff
+Platform Suspend Device     : ---
+Platform CPPC Device        : ---
+Firmware Base               : 0x80000000
+Firmware Size               : 333 KB
+Firmware RW Offset          : 0x40000
+Firmware RW Size            : 77 KB
+Firmware Heap Offset        : 0x49000
+Firmware Heap Size          : 41 KB (total), 0 KB (reserved), 12 KB (used), 27 KB (free)
+Firmware Scratch Size       : 4096 B (total), 1464 B (used), 2632 B (free)
+Runtime SBI Version         : 3.0
+Standard SBI Extensions     : ipi,pmu,srst,sse,hsm,rfnc,fwft,time,base,legacy,dbcn,dbtr
+Experimental SBI Extensions : none
+
+Domain0 Name                : root
+Domain0 Boot HART           : 0
+Domain0 HARTs               : 0*,1*
+Domain0 Region00            : 0x0000000080040000-0x000000008005ffff M: (F,R,W) S/U: ()
+Domain0 Region01            : 0x0000000080000000-0x000000008003ffff M: (F,R,X) S/U: ()
+Domain0 Region02            : 0x0000000000100000-0x0000000000100fff M: (I,R,W) S/U: (R,W)
+Domain0 Region03            : 0x0000000010000000-0x0000000010000fff M: (I,R,W) S/U: (R,W)
+Domain0 Region04            : 0x0000000002000000-0x000000000200ffff M: (I,R,W) S/U: ()
+Domain0 Region05            : 0x000000000c400000-0x000000000c5fffff M: (I,R,W) S/U: (R,W)
+Domain0 Region06            : 0x000000000c000000-0x000000000c3fffff M: (I,R,W) S/U: (R,W)
+Domain0 Region07            : 0x0000000000000000-0xffffffffffffffff M: () S/U: (R,W,X)
+Domain0 Next Address        : 0x0000000080200000
+Domain0 Next Arg1           : 0x000000009fe00000
+Domain0 Next Mode           : S-mode
+Domain0 SysReset            : yes
+Domain0 SysSuspend          : yes
+
+Boot HART ID                : 0
+Boot HART Domain            : root
+Boot HART Priv Version      : v1.12
+Boot HART Base ISA          : rv64imafdch
+Boot HART ISA Extensions    : sstc,zicntr,zihpm,zicboz,zicbom,sdtrig,svadu
+Boot HART PMP Count         : 16
+Boot HART PMP Granularity   : 2 bits
+Boot HART PMP Address Bits  : 54
+Boot HART MHPM Info         : 16 (0x0007fff8)
+Boot HART Debug Triggers    : 2 triggers
+Boot HART MIDELEG           : 0x0000000000001666
+Boot HART MEDELEG           : 0x0000000000f4b509
+protofire 0.9.1: entered via dtb, console up, stage 1
+protofire: device tree v17, 1 memory region(s), uart at 0x10000000
+protofire: page table built and installed, 4 KiB granule
+protofire: frame pool 16384 frame(s), 16384 free, 0 in page tables, pool check ok
+protofire: interrupt table installed, interrupts on
+protofire: interrupt delivered to its handler
+protofire: hart 1 online
+protofire: ipi to 1 other cpu(s), taken
+protofire: heap at 0x80c14670..0x84c14670
+protofire: pcspkr played 1000 Hz, then silenced
+protofire: pcie ecam at 0x30000000, window 262144 KiB, already mapped
+protofire: nvme scan found 4 device(s), none of them a controller
+protofire: pcie ecam at 0x30000000, window 262144 KiB, already mapped
+protofire: ahci scan found 4 device(s), none of them a controller
+protofire: pcie ecam at 0x30000000, window 262144 KiB, already mapped
+protofire: xhci scan found 4 device(s), none of them a controller
+protofire: pcie ecam at 0x30000000, window 262144 KiB, already mapped
+protofire: pci scan found 4 device(s) on 1 bus, looking for virtio-input
+protofire: pcie ecam at 0x30000000, window 262144 KiB, already mapped
+protofire: pci scan found 4 device(s) on 1 bus, looking for virtio-gpu
+protofire: pcie ecam at 0x30000000, window 262144 KiB, already mapped
+protofire: hda at 0x40010000, 16384 byte(s), vendor 0x8086 device 0x2668
+protofire: hda codec 0 present
+protofire: hda codec 0 vendor 0x1af4 device 0x12
+protofire: hda playback: output converter nid=2 stream_tag=1
+protofire: hda controller ready, 16384 byte(s) of registers
+protofire: pcie ecam at 0x30000000, window 262144 KiB, already mapped
+protofire: pci scan found 2 device(s) on 1 bus, looking for virtio-blk
+protofire: pci bars assigned 0, kept 5, no room 0, refused 0
+protofire: virtio-blk negotiated flush=yes
+protofire: block device from virtio-blk on pci
+protofire: virtio-blk wrote and read back sector 2040
+protofire: block devices listed 1
+protofire: /apps made in the boot volume
+protofire: btrfs volume built, 40960 byte(s) used, mounted at /btrfs
+protofire: namespace: pyrofs on / (protofire), tmpfs on /tmp (memory), iso9660 on /cdrom (bootdisc), btrfs on /btrfs (protofire-btrfs), procfs on /proc (/dev/protofire-procfs), servicefs on /service (/dev/protofire-servicefs), devfs on /dev (/dev/protofire-devfs), tmpfs on /dev/media (memory)
+protofire: /cdrom/README.TXT reads back from the disc
+protofire: /btrfs/greeting.txt reads back what the boot wrote through the volume it built
+protofire: /proc/version reads back from the kernel
+protofire: /proc/uptime reads a tick count
+protofire: /proc/processes reads the task count
+protofire: /dev mode reads a known value
+protofire: /dev lists 2 device(s)
+protofire: heap checked after mount, carved 0x1d58b0 byte(s), and the free lists agree
+protofire: pcie ecam at 0x30000000, window 262144 KiB, already mapped
+protofire: display scan found 4 device(s), none of them a display
+protofire: hda played 38400 byte(s) of 440 Hz through the codec
+protofire: syscall table installed, 99 number(s) served
+protofire: mac policy enabled, 3 rule(s), 0 label(s)
+protofire: mac allowed system read of /greeting.txt
+protofire: mac denied untrusted read of /greeting.txt
+protofire: filesystem mounted and read /greeting.txt through syscall open/read/close, label protofire
+protofire: external controller at 0xc000000, context 1, 95 source(s), hart line on
+protofire: console source 10 enabled at the controller
+protofire: timer line enabled = 1
+protofire: timer counter 32 ticks apart
+protofire: timer clock claims 10 MHz, moved 3200 ticks per claimed MHz of spin
+protofire: timer control 546
+protofire: timer armed at 10000 ticks/ms
+protofire: time origin 0x50a404 at 10 MHz
+protofire: random seeded, two reads differ
+protofire: cpus online = 2
+protofire: cpu 0 id 0, scheduler owner, 3 tick(s)
+protofire: cpu 1 id 1, ticking, 1 ipi(s), 2142 tick(s)
+protofire: tlb shootdown 0 sent, 0 acknowledged, 0 timed out
+protofire: tlb shootdown every cpu answered
+protofire: console interrupt(s) taken = 1
+protofire: services installed = 2, frozen
+protofire: /service lists 2 service(s), installed and frozen
+protofire: /service/clock/state reads frozen
+protofire: clock service answered 0x514413 through the table
+protofire: pcie ecam at 0x30000000, window 262144 KiB, already mapped
+protofire: pci scan found 3 device(s) on 1 bus, looking for virtio-net
+protofire: pci bars assigned 0, kept 5, no room 0, refused 0
+protofire: virtio-net up, address 52:54:00:12:34:56, receive queue 256, transmit queue 256
+protofire: dhcp leased 10.0.2.15 from 10.0.2.2, router 10.0.2.2
+protofire: virtio-net waited 1 time(s) for the reply
+protofire: virtio-net arp reply 52:55:0a:00:02:02 holds 10.0.2.2, asked by 52:54:00:12:34:56 for 10.0.2.15
+protofire: arp cache holds 10.0.2.2 at 52:55:0a:00:02:02, the wire asked 1 time(s)
+protofire: arp cache answered 10.0.2.2 again without the wire
+protofire: icmp echo reply from 10.0.2.2, 17 byte(s), waited 0 time(s)
+protofire: ipv6 neighbour answered for fe80:0000:0000:0000:5054:00ff:fe12:3456, peer fe80:0000:0000:0000:5055:0aff:fe00:0202 is 52:55:0a:00:02:02
+protofire: ipv6 echo reply to fe80:0000:0000:0000:5055:0aff:fe00:0202, identifier 7, sequence 1, 8 byte(s)
+protofire: a datagram for port 9200 woke 0 blocked task(s)
+protofire: fragments reassembled 20 byte(s), intact
+protofire: a datagram for port 53000 woke 0 blocked task(s)
+protofire: dns resolved example.com to 172.66.147.243
+protofire: slaac configured 2001:0db8:0000:0000:5054:00ff:fe12:3456 from its router's prefix
+protofire: ipv6 route via fe80:0000:0000:0000:5055:0aff:fe00:0202, and an off-link address is asked for through it
+protofire: a datagram for port 9100 woke 0 blocked task(s)
+protofire: ipv6 udp received 10 byte(s) from this machine
+protofire: ipv6 tcp echoed 2 byte(s) of 2, round trip
+protofire: udp sent from port 40000, refused by 127.0.0.1: port unreachable, waited 0 time(s)
+protofire: tcp connected, listener 4, stream 5
+protofire: tcp echoed 9 byte(s) of 9, round trip
+protofire: tcp closed, both ends held in time wait
+protofire: tcp recovered 1 attempt(s), 12 byte(s), intact
+protofire: tcp reordered 1 held, 19 byte(s), in order
+protofire: path mtu 1460 -> 536, the report reached the stream
+protofire: path mtu6 1460 -> 1220, the report reached the stream
+protofire: window 8192 -> 0, and a byte past it was refused
+protofire: peer window 8192 -> 0 -> 9, the peer's window bounded the write
+protofire: routes 1 -> 2, and the longer prefix chose 2
+protofire: round trip 9350 then 12693 microseconds
+protofire: the estimate moved with the measurement
+protofire: frame data 8 byte(s) sent, 8 held, the headers stayed out of the stream
+protofire: a datagram for port 9106 woke 0 blocked task(s)
+protofire: filter dropped the datagram under a rule: yes, delivered it once removed: yes, and an outbound rule kept a frame off the card: yes
+protofire: forwarded multicast from 167772674 to 4009820675 with ttl 4, 1 interface(s)
+protofire: multicast forwarded 1 frame(s), ttl 5 -> 4, payload intact
+protofire: tls handshake finished verified yes, and carried 5 byte(s) under the application keys
+protofire: dccp client open, carried 4 byte(s)
+protofire: a datagram for port 9108 woke 0 blocked task(s)
+protofire: esp sealed 1, opened 1, the wire carried ciphertext, and the replay 0 byte(s)
+protofire: raw socket sent 10 byte(s) as protocol 253, and received 10 from this machine
+protofire: options window 8192 -> 1000, congestion 14600 -> 4380, both options moved what they govern
+protofire: congestion 14600 -> 15240 -> 1460, grew and then collapsed
+protofire: dhcp rebound 10.0.2.15 for 86400 second(s) more
+protofire: rebind sent, the wire answered
+protofire: local socket 5 byte(s) forward, 6 back, both ways through one name
+protofire: program 1 mapped at 0x8040000000
+protofire: program 2 mapped at 0x8080000000
+protofire: program 3 mapped at 0x80c0000000
+protofire: work available, started cpus woken
+protofire: entering ring 3
+protofire: cpu 1 runs process 2
+program 2 says hello
+program 1 says hello
+program 3 says hello
+protofire: a program sleeps until counter 7129780
+protofire: a program sleeps until counter 7132987
+protofire: nothing runnable for this cpu, waiting
+protofire: a program blocks on a pipe
+protofire: a program woke, 1 of them
+program 1 says hello
+protofire: a program woke, 1 of them
+program 2 says hello
+protofire: pipe made, read 0, write 1
+protofire: a write woke 1 blocked and 0 keyed task(s)
+protofire: the parent has 0 writable-executable page(s)
+program 0 says hello
+protofire: forked process 4 inherited 2 descriptor(s)
+protofire: forked a process, child pid 4
+program 4 says hello
+protofire: the pipe reader read back abcd
+protofire: copy-on-write copy at 0x8040001fd0 from frame 0x84c6a000 to frame 0x84c7e000
+protofire: copy-on-write promote at 0x8040001fd0 on frame 0x84c6a000
+protofire: program ended on cpu 1
+protofire: process 2 released 1 descriptor(s)
+protofire: loaded /system/bin/init, 2 segment(s), entry 0x80400017ca
+protofire: fault at 0x804000007c, write, mapped read-execute, user, not writable
+protofire: process 1 exec'd /system/bin/init
+protofire: process 4 died from a fault at 0x804000007c (vector 15), status 139, rip 0x8040000080, rsp 0x8040001fd0
+protofire: process 4 released 2 descriptor(s)
+program 3 says hello
+protofire: process 1 opened /greeting.txt
+protofire: process 3 installed a fault handler at 0x80c0000090
+protofire: fault at 0x80c0000074, write, mapped read-execute, user, not writable
+protofire: process 3 handled its own fault at 0x80c0000074 (vector 15), a write
+protofire: refused a pointer outside the user window at 0x40
+protofire: a wait answered status 0 for process 2
+protofire: program ended on cpu 1
+protofire: process 3 released 1 descriptor(s)
+protofire: process 1 opened /proc/mounts
+protofire: /proc/mounts read from ring 3
+protofire: program memory call 67 answered 0x807ffff000
+protofire: program memory call 92 answered 0x8040009000
+protofire: process 1 opened /tmp via descriptor 4294967196
+protofire: process 1 opened note.txt via descriptor 2
+protofire: process 1 wrote 19 byte(s) to a file
+protofire: process 1 opened note.txt via descriptor 2
+protofire: process 1 stat'd note.txt via descriptor 2, kind file, size 19
+protofire: process 1 created directory notes via descriptor 2
+protofire: process 1 opened notes via descriptor 2
+protofire: process 1 opened at.txt via descriptor 3
+protofire: process 1 wrote 4 byte(s) to a file
+protofire: process 1 stat'd at.txt via descriptor 3, kind file, size 4
+protofire: process 1 opened at.txt via descriptor 3
+protofire: process 1 set descriptor 4 to 2 byte(s)
+protofire: process 1 stat'd at.txt via descriptor 3, kind file, size 2
+protofire: init says this through write_debug
+protofire: process 1 opened /greeting.txt
+protofire: process 1 duplicated descriptor 4 as 5
+protofire: process 1 placed descriptor 4 on 12
+protofire: process 1 opened /greeting.txt
+protofire: process 1 fcntl command 3 on descriptor 4 answered 1
+protofire: process 1 fcntl command 0 on descriptor 4 answered 7
+protofire: process 1 listed block device 0
+protofire: process 1 flushed every mounted filesystem
+protofire: process 1 read / entry 0
+protofire: process 1 read / entry 1
+protofire: process 1 read / entry 2
+protofire: process 1 read / entry 3
+protofire: process 1 read / entry 4
+protofire: process 1 read / entry 5
+protofire: process 1 read / entry 6
+protofire: process 1 read / entry 7
+protofire: process 1 read / entry 8
+protofire: process 1 read / entry 0
+protofire: process 1 read / entry 1
+protofire: process 1 read / entry 2
+protofire: process 1 read / entry 3
+protofire: process 1 read / entry 4
+protofire: process 1 read / entry 5
+protofire: process 1 read / entry 6
+protofire: process 1 read / entry 0
+protofire: process 1 read / entry 1
+protofire: process 1 read / entry 2
+protofire: process 1 read / entry 3
+protofire: process 1 read / entry 4
+protofire: process 1 read / entry 5
+protofire: process 1 read / entry 6
+protofire: process 1 read / entry 7
+protofire: process 1 read / entry 0
+protofire: process 1 read / entry 1
+protofire: process 1 read / entry 2
+protofire: process 1 read / entry 3
+protofire: process 1 read / entry 0
+protofire: process 1 read / entry 1
+protofire: process 1 read / entry 0
+protofire: process 1 read / entry 1
+protofire: process 1 read / entry 2
+protofire: the root's listing carries its mounts
+protofire: process 1 opened /system/bin/init
+protofire: /system refuses a create and answers a read
+protofire: process 1 read /tmp/notes entry 0
+protofire: process 1 stat'd descriptor 3
+protofire: process 1 listed descriptor 3
+protofire: process 1 opened at.txt via descriptor 3
+protofire: process 1 seeked descriptor 4 to 1
+protofire: process 1 seeked descriptor 4 to 0
+protofire: process 1 opened at.txt via descriptor 3
+protofire: process 1 flushed descriptor 4
+protofire: process 1 flushed the data of descriptor 4
+protofire: process 1 opened /flagged.txt
+protofire: process 1 wrote 4 byte(s) to a file
+protofire: process 1 flushed descriptor 4
+protofire: process 1 asked for the flags of descriptor 4, answered 0
+protofire: process 1 was refused a call on descriptor 4
+protofire: process 1 asked for the flags of descriptor 4, answered 0
+protofire: process 1 was refused a call on descriptor 4
+protofire: process 1 renamed note.txt via descriptor 2 to kept.txt via descriptor 2
+protofire: process 1 opened kept.txt via descriptor 2
+protofire: process 1 stat'd /tmp/kept.txt, kind file, size 19
+protofire: process 1 set an attribute, 9 byte name, 5 byte value
+protofire: process 1 read attribute, 5 byte value
+protofire: process 1 listed attributes, 46 packed byte(s)
+protofire: process 1 permission metadata, mode 438
+protofire: process 1 access query, granted 6 of a possible 7, allowed=1
+protofire: process 1 opened /tmp/kept.txt
+protofire: process 1 set descriptor 4 flags to 1
+protofire: process 1 fcntl command 1 on descriptor 4 answered 1
+protofire: process 1 set descriptor 4 flags to 0
+protofire: process 1 fcntl command 1 on descriptor 4 answered 0
+protofire: process 1 polled 1 descriptor(s), 1 ready
+protofire: process 1 opened scratch.txt via descriptor 2
+protofire: process 1 removed scratch.txt via descriptor 2
+protofire: loaded /system/bin/shell, 3 segment(s), entry 0x80400013ce
+protofire: process 1 spawned /system/bin/shell as pid 5
+protofire: process 5 opened /greeting.txt
+protofire: process 5 sent signal 10 to process 1
+protofire: a signal wait answered signal 10 from process 5
+protofire: process 1 sent signal 10 to process 5
+protofire: a program waits for process 5
+protofire: shell read console answered nothing
+$ 
+protofire: a wait answered status 23 for process 5
+protofire: loaded /system/bin/shell, 3 segment(s), entry 0x80400013ce
+protofire: process 1 spawned /system/bin/shell as pid 6
+protofire: process 6 opened /greeting.txt
+protofire: process 6 sent signal 10 to process 1
+protofire: a suspend answered signal 10 from process 6, mask put back
+protofire: process 1 sent signal 10 to process 6
+protofire: shell read console answered nothing
+protofire: a program waits for process 6
+protofire: answered the arguments
+protofire: shell was started with 'second-child'
+$ 
+protofire: a wait answered status 23 for process 6
+protofire: process 1 read the clock, 16 byte(s)
+protofire: process 1 read the clock, 16 byte(s)
+protofire: process 1 drew random bytes, 16 byte(s)
+protofire: process 1 drew random bytes, 16 byte(s)
+protofire: process 1 asked the ABI, 16 byte(s)
+protofire: process 1 asked the system, 64 byte(s)
+protofire: process 1 asked the network, 24 byte(s)
+protofire: process 1 asked the ABI, 64 byte(s)
+protofire: process 1 set the machine's name, 0
+protofire: process 1 asked the ABI, 64 byte(s)
+protofire: process 1 asked the ipv6 side, 56 byte(s)
+protofire: process 1 bound port 8612 as descriptor 4
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 7 inherited 5 descriptor(s)
+protofire: forked a process, child pid 7
+protofire: process 7 bound port 8613 as descriptor 5
+protofire: copy-on-write copy at 0x80400084f0 from frame 0x84c71000 to frame 0x84c73000
+protofire: a datagram for port 8612 woke 0 blocked task(s)
+protofire: process 7 sent 9 byte(s) to 10.0.2.15 port 8612
+protofire: process 7 released 6 descriptor(s)
+protofire: process 1 received 9 byte(s) from 10.0.2.15 port 8613
+protofire: a wait answered status 9 for process 7
+protofire: process 1 listening on port 9003 as descriptor 4
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 8 inherited 5 descriptor(s)
+protofire: forked a process, child pid 8
+protofire: process 8 connected to 10.0.2.15 port 9003 as stream 5
+protofire: process 1 accepted a stream as descriptor 5
+protofire: copy-on-write copy at 0x8040008510 from frame 0x84c73000 to frame 0x84c72000
+protofire: process 8 wrote 9 byte(s) to a stream
+protofire: copy-on-write promote at 0x8040008a10 on frame 0x84c73000
+protofire: process 1 socket is 10.0.2.15:9003
+protofire: process 1 asked the ABI, 16 byte(s)
+protofire: process 1 peer is 10.0.2.15:49164
+protofire: process 1 asked the ABI, 16 byte(s)
+protofire: a program blocks on a stream
+protofire: process 1 set socket option 5 answered 0
+protofire: process 1 read socket option 5 answered 8
+protofire: process 1 set socket option 1 refused
+protofire: process 1 read 9 byte(s) from a stream
+protofire: a stream event woke 1 blocked task(s)
+protofire: process 1 wrote 9 byte(s) to a stream
+protofire: process 8 read 9 byte(s) from a stream
+protofire: a program waits for process 8
+protofire: process 8 released 6 descriptor(s)
+protofire: a wait answered status 112 for process 8
+protofire: process 1 bound the local name, descriptor 4
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 9 inherited 5 descriptor(s)
+protofire: forked a process, child pid 9
+protofire: a local connect woke 0 blocked task(s), descriptor 5
+protofire: process 9 connected to the local name, descriptor 5
+protofire: process 1 accepted a local connection as descriptor 5
+protofire: a local write woke 0 blocked and 0 keyed task(s)
+protofire: copy-on-write copy at 0x8040008538 from frame 0x84c72000 to frame 0x84c73000
+protofire: copy-on-write promote at 0x8040008a10 on frame 0x84c72000
+protofire: a local write woke 0 blocked and 0 keyed task(s)
+protofire: a program waits for process 9
+protofire: process 9 released 6 descriptor(s)
+protofire: a wait answered status 114 for process 9
+protofire: process 1 made a raw socket for protocol 253 as descriptor 4
+protofire: process 1 sent a raw packet of 3 byte(s)
+
+protofire: process 1 received a raw packet, 3 byte(s)
+protofire: a datagram for port 53001 woke 0 blocked task(s)
+protofire: process 1 resolved a name to 1746147226
+protofire: refused a pointer to an unmapped page at 0x8080000000, for a read
+protofire: program shared memory call 100 answered 0x4649
+protofire: program shared memory call 101 answered 0x807fffe000
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 10 inherited 2 descriptor(s)
+protofire: forked a process, child pid 10
+protofire: process 10 released 2 descriptor(s)
+protofire: a wait answered status 90 for process 10
+protofire: program shared memory call 102 answered 0x0
+protofire: shared region crossed
+protofire: program shared memory call 100 answered 0x4655
+protofire: program shared memory call 101 answered 0x807fffe000
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 11 inherited 2 descriptor(s)
+protofire: forked a process, child pid 11
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 12 inherited 2 descriptor(s)
+protofire: forked a process, child pid 12
+protofire: futex parked one task on one key
+protofire: futex parked one task on one key
+protofire: nothing runnable for this cpu, waiting
+protofire: a program sleeps until counter 8515947
+protofire: nothing runnable for this cpu, waiting
+protofire: a program woke, 1 of them
+protofire: futex woke 1 waiter(s) on one key
+protofire: futex woke 1 waiter(s) on one key
+protofire: a program waits for process 11
+protofire: program ended on cpu 1
+protofire: process 11 released 2 descriptor(s)
+protofire: program ended on cpu 1
+protofire: process 12 released 2 descriptor(s)
+protofire: a wait answered status 87 for process 11
+protofire: a wait answered status 87 for process 12
+protofire: program shared memory call 102 answered 0x0
+protofire: futex woke 1 waiter on one key
+protofire: event made, descriptor 2, key 0xf
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 13 inherited 3 descriptor(s)
+protofire: forked a process, child pid 13
+protofire: copy-on-write copy at 0x8040008a10 from frame 0x84c73000 to frame 0x84c72000
+protofire: a program sleeps until counter 8761614
+protofire: nothing runnable for this cpu, waiting
+protofire: event parked one reader on its key
+protofire: a program woke, 1 of them
+protofire: copy-on-write promote at 0x8040008560 on frame 0x84c73000
+protofire: event write added 1095061076, key 0xf, woke 1 keyed task(s)
+protofire: a program waits for process 13
+protofire: event read took 1095061076, key 0xf
+protofire: process 13 released 3 descriptor(s)
+protofire: a wait answered status 87 for process 13
+protofire: event woke one reader on its key
+protofire: timer made, descriptor 2, key 0x10
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 14 inherited 3 descriptor(s)
+protofire: forked a process, child pid 14
+protofire: a program sleeps until counter 9053998
+protofire: nothing runnable for this cpu, waiting
+protofire: copy-on-write copy at 0x8040008a10 from frame 0x84c73000 to frame 0x84c72000
+protofire: timer parked one reader until counter 0
+protofire: a program woke, 1 of them
+protofire: timer armed to counter 9110613, woke 1 reader(s)
+protofire: a program waits for process 14
+protofire: timer parked one reader until counter 9110613
+protofire: a program woke, 1 of them
+protofire: timer fired, its reader took one expiry
+protofire: process 14 released 3 descriptor(s)
+protofire: a wait answered status 89 for process 14
+protofire: timer made, descriptor 2, disarmed
+protofire: timer armed to counter 14139841, woke 0 reader(s)
+protofire: timer gettime answered a remaining time
+protofire: timer deleted, descriptor 2
+protofire: timer gettime answered a remaining time
+protofire: signalfd made, descriptor 2, mask 0x400
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 15 inherited 3 descriptor(s)
+protofire: forked a process, child pid 15
+protofire: a program sleeps until counter 9373175
+protofire: nothing runnable for this cpu, waiting
+protofire: copy-on-write copy at 0x8040008808 from frame 0x84c73000 to frame 0x84c72000
+protofire: a program woke, 1 of them
+protofire: process 1 sent signal 10 to process 15
+protofire: a program waits for process 15
+protofire: signalfd answered signal 10 from process 1
+protofire: process 15 released 3 descriptor(s)
+protofire: a wait answered status 91 for process 15
+protofire: signalfd answered one signal by descriptor
+protofire: pipe made, read 2, write 3
+protofire: event made, descriptor 4, key 0x14
+protofire: epoll made, descriptor 5, key 0x15
+protofire: copy-on-write promote at 0x8040008a10 on frame 0x84c73000
+protofire: epoll added descriptor 2
+protofire: epoll added descriptor 4
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 16 inherited 6 descriptor(s)
+protofire: forked a process, child pid 16
+protofire: a program sleeps until counter 9640554
+protofire: copy-on-write copy at 0x8040008a10 from frame 0x84c73000 to frame 0x84c72000
+protofire: nothing runnable for this cpu, waiting
+protofire: epoll parked one waiter on its key
+protofire: a program woke, 1 of them
+protofire: copy-on-write promote at 0x8040008568 on frame 0x84c73000
+protofire: a write woke 0 blocked and 1 keyed task(s)
+protofire: a program waits for process 16
+protofire: epoll wait answered 1 descriptor(s)
+protofire: epoll removed descriptor 2
+protofire: epoll parked one waiter on its key
+protofire: a program woke, 1 of them
+protofire: epoll wait answered nothing on its deadline
+protofire: program ended on cpu 1
+protofire: process 16 released 6 descriptor(s)
+protofire: a wait answered status 92 for process 16
+protofire: a close woke 0 blocked and 0 keyed task(s)
+protofire: epoll woke one reader through its registration
+protofire: mq made, descriptor 2, named
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 17 inherited 3 descriptor(s)
+protofire: forked a process, child pid 17
+protofire: copy-on-write copy at 0x8040008a10 from frame 0x84c73000 to frame 0x84c72000
+protofire: a program sleeps until counter 19903661
+protofire: nothing runnable for this cpu, waiting
+protofire: mq parked one reader on its key
+protofire: a program woke, 1 of them
+protofire: mq send delivered 3 byte(s), woke 1
+protofire: mq receive took 3 byte(s)
+protofire: a program waits for process 17
+protofire: program ended on cpu 1
+protofire: process 17 released 3 descriptor(s)
+protofire: a wait answered status 93 for process 17
+protofire: mq closed, descriptor 2
+protofire: mq unlinked, key 0x4d51
+protofire: mq carried one message to its reader
+protofire: mq made, descriptor 2, private
+protofire: mq notify registered for signal 10
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 18 inherited 3 descriptor(s)
+protofire: forked a process, child pid 18
+protofire: copy-on-write copy at 0x8040008570 from frame 0x84c73000 to frame 0x84c72000
+protofire: mq notified its owner
+protofire: a signal wait answered signal 10 from process 18
+protofire: mq send delivered 3 byte(s), woke 0
+protofire: a program waits for process 18
+protofire: process 18 released 3 descriptor(s)
+protofire: a wait answered status 94 for process 18
+protofire: mq closed, descriptor 2
+protofire: mq told its owner by signal
+protofire: user added, uid 4242
+protofire: password stored for one user
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 19 inherited 2 descriptor(s)
+protofire: forked a process, child pid 19
+protofire: process 19 released 2 descriptor(s)
+protofire: a program waits for process 19
+protofire: a wait answered status 95 for process 19
+protofire: user removed, uid 4242
+protofire: identity answered and its table walked
+protofire: process 1 opened /tmp/identity-file
+protofire: descriptor set on one path
+protofire: descriptor set on one path
+protofire: copy-on-write promote at 0x8040008588 on frame 0x84c72000
+protofire: listed 4 process(es)
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 20 inherited 2 descriptor(s)
+protofire: forked a process, child pid 20
+protofire: a program sleeps until counter 29588471
+protofire: nothing runnable for this cpu, waiting
+protofire: copy-on-write copy at 0x80400086c8 from frame 0x84c72000 to frame 0x84c73000
+protofire: listed 4 process(es)
+protofire: a program waits for process 20
+protofire: a program woke, 1 of them
+protofire: program ended on cpu 1
+protofire: process 20 released 2 descriptor(s)
+protofire: a wait answered status 0 for process 20
+protofire: listed 4 thread(s)
+protofire: listed 2 fault(s)
+protofire: the kernel log answered
+protofire: the log read answered
+protofire: listed the machine's own processes
+protofire: process 1 pinned to mask 0x1
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 21 inherited 2 descriptor(s)
+protofire: forked a process, child pid 21
+protofire: a program waits for process 21
+protofire: process 21 released 2 descriptor(s)
+protofire: a wait answered status 96 for process 21
+protofire: process 1 pinned to mask 0xffffffffffff
+protofire: pinned a process and read its mask back
+protofire: process named itself
+protofire: copy-on-write promote at 0x8040008a00 on frame 0x84c73000
+protofire: named itself and read the name back
+protofire: listed 1 mount(s)
+protofire: mounted tmpfs at /tmp/syscall-mnt
+protofire: process 1 opened /tmp/syscall-mnt/probe
+protofire: unmounted /tmp/syscall-mnt
+protofire: listed, mounted and unmounted
+protofire: answered the environment
+protofire: answered the image path
+protofire: process changed its directory
+protofire: process 1 opened /tmp/app-exercise-file
+protofire: process 1 opened /tmp/app-exercise-file
+protofire: process changed its directory
+protofire: a process yielded its cpu
+protofire: answered its path and moved its directory
+protofire: answered the clock range
+protofire: audit mask set
+protofire: drained 0 audit record(s)
+protofire: labelled a path
+protofire: answered the clock, drained the audit ring and labelled a path
+protofire: asked the display and refused a 3d context
+protofire: service handle opened for "clock"
+protofire: service handle opened for "clock"
+protofire: service submit answered the counter
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 22 inherited 3 descriptor(s)
+protofire: forked a process, child pid 22
+protofire: a handle moved to process 22 with rights 1
+protofire: a program waits for process 22
+protofire: a handle received from process 1
+protofire: program ended on cpu 1
+protofire: process 22 released 4 descriptor(s)
+protofire: a wait answered status 0 for process 22
+protofire: a handle gave its service away
+protofire: service handle opened for "block"
+protofire: service handle opened for "block"
+protofire: copy-on-write promote at 0x807ffff000 on frame 0x84c68000
+protofire: copy-on-write promote at 0x8040008d68 on frame 0x84c73000
+protofire: a block read answered 512
+protofire: the two block reads agree
+protofire: service handle opened for "block"
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 23 inherited 5 descriptor(s)
+protofire: forked a process, child pid 23
+protofire: a handle moved to process 23 with rights 1
+protofire: service handle opened for "block"
+protofire: a handle received from process 1
+protofire: a send refused a grant outside the donor's rights
+protofire: copy-on-write copy at 0x807ffff000 from frame 0x84c68000 to frame 0x84c72000
+protofire: a program waits for process 23
+protofire: program ended on cpu 1
+protofire: process 23 released 6 descriptor(s)
+protofire: a wait answered status 0 for process 23
+protofire: copy-on-write promote at 0x807ffff000 on frame 0x84c68000
+protofire: a narrowed handle refused a write
+protofire: loaded /system/bin/service_manager, 2 segment(s), entry 0x8040000082
+protofire: process 1 spawned /system/bin/service_manager as pid 24
+protofire: a program waits for process 24
+protofire: answered the arguments
+protofire: loaded /system/bin/shell, 3 segment(s), entry 0x80400013ce
+protofire: process 24 spawned /system/bin/shell as pid 25
+protofire: process 25 opened /greeting.txt
+service_manager: started /system/bin/shell as pid 25
+protofire: process 25 sent signal 10 to process 24
+protofire: a signal wait answered signal 10 from process 25
+protofire: a program waits for process 24
+protofire: process 24 sent signal 10 to process 25
+protofire: a program waits for process 24
+protofire: a program waits for process 25
+protofire: shell read console answered nothing
+$ 
+protofire: a wait answered status 23 for process 25
+protofire: a program waits for process 24
+service_manager: the service exited with status 23, 1 run(s) done
+service_manager: the policy owes it another run, 2 of 2
+protofire: loaded /system/bin/shell, 3 segment(s), entry 0x80400013ce
+protofire: process 24 spawned /system/bin/shell as pid 26
+protofire: process 26 opened /greeting.txt
+service_manager: started /system/bin/shell as pid 26
+protofire: process 26 sent signal 10 to process 24
+protofire: a program waits for process 24
+protofire: a signal wait answered signal 10 from process 26
+protofire: process 24 sent signal 10 to process 26
+protofire: shell read console answered nothing
+protofire: a program waits for process 24
+$ 
+protofire: program ended on cpu 1
+protofire: a program waits for process 24
+protofire: a wait answered status 23 for process 26
+service_manager: the service exited with status 23, 2 run(s) done
+service_manager: the policy's bound is reached, giving up
+protofire: program ended on cpu 1
+protofire: a wait answered status 0 for process 24
+protofire: declared a service and its supervisor held it
+protofire: copy-on-write promote at 0x8040008138 on frame 0x84c73000
+protofire: program memory call 67 answered 0x807fffe000
+protofire: process 1 opened /tmp/hostile-truncated
+protofire: process 1 wrote 4 byte(s) to a file
+protofire: refused /tmp/hostile-truncated, truncated
+protofire: process 1 opened /tmp/hostile-magic
+protofire: process 1 wrote 4096 byte(s) to a file
+protofire: refused /tmp/hostile-magic, not an elf image
+protofire: process 1 opened /tmp/hostile-wx
+protofire: process 1 wrote 4096 byte(s) to a file
+protofire: refused /tmp/hostile-wx, a segment the loader will not map
+protofire: process 1 opened /tmp/hostile-beyond
+protofire: process 1 wrote 4096 byte(s) to a file
+protofire: refused /tmp/hostile-beyond, a segment the loader will not map
+protofire: process 1 opened /tmp/hostile-empty
+protofire: process 1 wrote 4096 byte(s) to a file
+protofire: refused /tmp/hostile-empty, no readable program-header table
+protofire: refused six hostile programs, each for the reason it was malformed
+protofire: program memory call 67 answered 0x807fffd000
+protofire: program memory call 68 answered 0x1
+protofire: refused a pointer to an unmapped page at 0x807fffd000, for a write
+protofire: program memory call 67 answered 0x807fffd000
+protofire: program memory call 68 answered 0x1
+protofire: program shared memory call 100 answered 0xffffffff
+protofire: program shared memory call 101 answered 0x807fffd000
+protofire: program shared memory call 102 answered 0x0
+protofire: refused a pointer to an unmapped page at 0x807fffd000, for a write
+protofire: program memory call 92 answered 0x8040009000
+protofire: program memory call 92 answered 0x804000a000
+protofire: program memory call 67 answered 0x807fffd000
+protofire: program memory call 68 answered 0x1
+protofire: program memory call 67 answered 0xfffffffffffffffb (error)
+protofire: program memory call 67 answered 0x807fffd000
+protofire: pipe made, read 5, write 6
+protofire: pipe made, read 7, write 8
+protofire: process changed its directory
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 27 inherited 9 descriptor(s)
+protofire: forked a process, child pid 27
+protofire: process changed its directory
+protofire: copy-on-write copy at 0x80400080a0 from frame 0x84c73000 to frame 0x84c77000
+protofire: copy-on-write promote at 0x80400080c0 on frame 0x84c73000
+protofire: a program blocks on a pipe
+protofire: event made, descriptor 9, key 0x1c
+protofire: timer made, descriptor 10, key 0x1d
+protofire: mq made, descriptor 11, private
+protofire: epoll made, descriptor 12, key 0x1f
+protofire: signalfd made, descriptor 13, mask 0x2
+protofire: mq send delivered 1 byte(s), woke 0
+protofire: a write woke 1 blocked and 0 keyed task(s)
+protofire: a program blocks on a pipe
+protofire: process 1 placed descriptor 5 on 9
+protofire: a write woke 1 blocked and 0 keyed task(s)
+protofire: a program waits for process 27
+protofire: copy-on-write copy at 0x807fffd000 from frame 0x84c6c000 to frame 0x84c78000
+protofire: event read took 7, key 0x1c
+protofire: process 27 released 14 descriptor(s)
+protofire: a wait answered status 0 for process 27
+protofire: a close woke 0 blocked and 0 keyed task(s)
+protofire: a close woke 0 blocked and 0 keyed task(s)
+protofire: program memory call 68 answered 0x1
+protofire: event made, descriptor 5, key 0x20
+protofire: signalfd made, descriptor 6, mask 0x2
+protofire: epoll made, descriptor 7, key 0x21
+protofire: event made, descriptor 8, key 0x22
+protofire: epoll added descriptor 8
+protofire: epoll wait answered 1 descriptor(s)
+protofire: process 1 placed descriptor 5 on 8
+protofire: epoll dropped a dead interest, descriptor 8
+protofire: epoll wait answered nothing on its deadline
+protofire: epoll made, descriptor 5, key 0x23
+protofire: event made, descriptor 7, key 0x24
+protofire: epoll added descriptor 7
+protofire: epoll wait answered 1 descriptor(s)
+protofire: process 1 placed descriptor 6 on 7
+protofire: epoll dropped a dead interest, descriptor 7
+protofire: epoll wait answered nothing on its deadline
+protofire: epoll made, descriptor 5, key 0x25
+protofire: event made, descriptor 6, key 0x26
+protofire: epoll added descriptor 6
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 28 inherited 7 descriptor(s)
+protofire: forked a process, child pid 28
+protofire: copy-on-write copy at 0x8040008108 from frame 0x84c77000 to frame 0x84c75000
+protofire: copy-on-write promote at 0x8040008108 on frame 0x84c77000
+protofire: a program waits for process 28
+protofire: event made, descriptor 6, key 0x27
+protofire: epoll wait answered 1 descriptor(s)
+protofire: process 28 released 6 descriptor(s)
+protofire: a wait answered status 0 for process 28
+protofire: epoll wait answered 1 descriptor(s)
+protofire: a forked epoll instance read the adder's number
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 29 inherited 5 descriptor(s)
+protofire: forked a process, child pid 29
+protofire: program memory call 67 answered 0x807fffd000
+protofire: a program waits for process 29
+protofire: program memory call 67 answered 0x807fffc000
+protofire: program memory call 67 answered 0x807fffb000
+protofire: event made, descriptor 5, key 0x28
+protofire: thread 30 started in process 29 at 0x8040000456
+protofire: program ended on cpu 1
+protofire: a program sleeps until counter 32194559
+protofire: nothing runnable for this cpu, waiting
+protofire: a program waits for process 29
+protofire: a program woke, 1 of them
+protofire: copy-on-write copy at 0x8040008108 from frame 0x84c75000 to frame 0x84c79000
+protofire: event read took 5, key 0x28
+protofire: thread 31 started in process 29 at 0x8040000756
+protofire: a program sleeps until counter 32244680
+protofire: nothing runnable for this cpu, waiting
+protofire: a program woke, 1 of them
+protofire: refused a pointer to an unmapped page at 0x807fffb000, for a write
+protofire: program memory call 68 answered 0x1
+protofire: a program waits for process 29
+protofire: program ended on cpu 1
+protofire: process 29 released 6 descriptor(s)
+protofire: a wait answered status 0 for process 29
+protofire: copy-on-write promote at 0x8040008128 on frame 0x84c75000
+protofire: pipe made, read 5, write 6
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 32 inherited 7 descriptor(s)
+protofire: forked a process, child pid 32
+protofire: a close woke 0 blocked and 0 keyed task(s)
+protofire: a program waits for process 32
+protofire: program ended on cpu 1
+protofire: process 32 released 6 descriptor(s)
+protofire: a wait answered status 0 for process 32
+protofire: a write woke 0 blocked and 0 keyed task(s)
+protofire: a close woke 0 blocked and 0 keyed task(s)
+protofire: copy-on-write promote at 0x8040008127 on frame 0x84c75000
+protofire: a child closed its own number, not its parent's
+protofire: the calls an audit found answer as documented
+protofire: program memory call 67 answered 0x807fffd000
+protofire: copy-on-write promote at 0x807ffff000 on frame 0x84c68000
+protofire: thread 33 started in process 1 at 0x8040000ef4
+protofire: a program waits for process 1
+protofire: program ended on cpu 1
+protofire: a wait answered status 116 for process 1
+protofire: a thread outlived its process's main thread
+protofire: program ended on cpu 1
+protofire: process 1 released 5 descriptor(s)
+protofire: every program exited, 30 exit(s), 23524 tick(s), 137 switch(es), 4 signal delivery(ies)
+protofire: exit statuses 1 -> 116, 2 -> 0, 3 -> 0, 4 -> 139, 5 -> 23, 6 -> 23, 7 -> 9, 8 -> 112, 9 -> 114, 10 -> 90, 11 -> 87, 12 -> 87, 13 -> 87, 14 -> 89, 15 -> 91, 16 -> 92, 17 -> 93, 18 -> 94, 19 -> 95, 20 -> 0, 21 -> 96, 22 -> 0, 23 -> 0, 24 -> 0, 25 -> 23, 26 -> 23, 27 -> 0, 28 -> 0, 29 -> 0, 32 -> 0
+protofire: the timer preempted, 136 switch(es) from ticks
+protofire: parallel, programs ended on 16 non-boot cpu(s)
+protofire: task migrations 16, last process 1 from cpu 1 to cpu 0
+protofire: task placings home 88, last process 1 on cpu 1
+protofire: address spaces reaped 30, 16384 frame(s) free
+protofire: address spaces reaped at switch = 30
+protofire: unmaps beside a thread, 1 answer(s) to the hold, 1 to the release, 0 refused
+protofire: block completion message(s) taken = 0
+protofire: network message(s) taken = 0

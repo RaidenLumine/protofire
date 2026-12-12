@@ -1,0 +1,1474 @@
+protofire 0.9.1: entered via pvh, console up, stage 1
+protofire: device tree not handed over (using this machine's constants)
+protofire: page table built and installed, 4 KiB granule
+protofire: frame pool 131072 frame(s), 131072 free, 0 in page tables, pool check ok
+protofire: descriptor tables installed, TSS loaded
+protofire: interrupt table installed, interrupts on
+protofire: interrupt delivered to its handler
+protofire: hart 1 online
+protofire: ipi to 1 other cpu(s), taken
+protofire: heap at 0xb76790..0x4b76790
+protofire: pcspkr played 1000 Hz, then silenced
+protofire: nvme at 0xfeb90000
+protofire: nvme capability 0x4008200f0107ff, version 1024, queues up to 2048 entr(ies), stride 0
+protofire: nvme namespace 1, 32768 block(s) of 512 byte(s)
+protofire: nvme I/O queue pair up, 64 entr(ies)
+protofire: nvme0n1 far block answers PFNVME01
+protofire: nvme0n1 wrote and read back sector 32766
+protofire: nvme0n1 recorded as block device 0
+protofire: ahci at 0xfeba1000, 4096 byte(s)
+protofire: ahci ports implemented 0x3f
+protofire: ahci disk on port 0
+protofire: ahci port 0, 65536 block(s) of 512 byte(s), model QEMU HARDDISK
+protofire: ahci0 far block answers PFATAH01
+protofire: ahci0 wrote and read back sector 65534
+protofire: ahci0 recorded as block device 1
+protofire: xhci at 0xfeb94000, 16384 byte(s)
+[xhci  ] controller at 00:03.0, vendor=1b36 device=000d
+[xhci  ] hcsparams1=0x08001040 max_slots=64 max_ports=8 ctx_size=32 page_size=0x1
+[xhci  ] controller initialised and running
+[xhci  ] enabled slot 1 (root port 2, route 0x0)
+[xhci  ] device addressed at slot 1
+[xhci  ] device descriptor: class=0x00 sub=0x00 proto=0x00 vid=46f4 pid=0001
+[xhci  ] slot 1 config len=44 got=44 bytes=[09, 02, 2c, 00, 01, 01, 06, c0, 00, 09, 04, 00, 00, 02, 08, 06, 50, 00, 07, 05, 81, 02, 00, 04, 00, 06, 30, 0f, 00, 00, 00, 07, 05, 02, 02, 00, 04, 00, 06, 30, 0f, 00, 00, 00]
+[xhci  ] mass storage device detected at slot 1
+[xhci  ] slot 1 config len=44 got=44 bytes=[09, 02, 2c, 00, 01, 01, 06, c0, 00, 09, 04, 00, 00, 02, 08, 06, 50, 00, 07, 05, 81, 02, 00, 04, 00, 06, 30, 0f, 00, 00, 00, 07, 05, 02, 02, 00, 04, 00, 06, 30, 0f, 00, 00, 00]
+[xhci  ] bulk OUT endpoint configured: slot=1 ep=0x02 mps=1024
+[xhci  ] bulk IN endpoint configured: slot=1 ep=0x81 mps=1024
+[xhci  ] mass storage initialised at slot 1
+[xhci  ] enumerated port 2
+[xhci  ] enabled slot 2 (root port 5, route 0x0)
+[xhci  ] device addressed at slot 2
+[xhci  ] device descriptor: class=0x00 sub=0x00 proto=0x00 vid=0627 pid=0001
+[xhci  ] slot 2 config len=34 got=34 bytes=[09, 02, 22, 00, 01, 01, 08, a0, 32, 09, 04, 00, 00, 01, 03, 01, 01, 00, 09, 21, 11, 01, 00, 01, 22, 3f, 00, 07, 05, 81, 03, 08, 00, 07]
+[xhci  ] HID interrupt endpoint configured: slot=2 ep_addr=0x81 mps=8 dci=3
+[xhci  ] HID keyboard ready at slot 2
+[xhci  ] enumerated port 5
+[usbmsd] INQUIRY: vendor='QEMU' product='QEMU HARDDISK'
+[usbmsd] USB mass storage: 67584 blocks x 512 bytes = 33 MiB
+[usbmsd] sector 0: [eb, 58, 90, 6d, 6b, 66, 73, 2e, 66, 61, 74, 00, 02, 01, 20, 00]
+[usbmsd] recorded as block device 2
+[usbmsd] no block-device sink installed; usb-msd was not published
+protofire: pci scan found 7 device(s) on 1 bus, looking for virtio-input
+protofire: virtio-input up, event queue posted
+protofire: pci scan found 5 device(s) on 1 bus, looking for virtio-gpu
+protofire: hda at 0xfeb98000, 16384 byte(s), vendor 0x8086 device 0x2668
+protofire: hda codec 0 present
+protofire: hda codec 0 vendor 0x1af4 device 0x12
+protofire: hda playback: output converter nid=2 stream_tag=1
+protofire: hda controller ready, 16384 byte(s) of registers
+protofire: pci scan found 2 device(s) on 1 bus, looking for virtio-blk
+protofire: virtio-blk negotiated flush=yes
+protofire: block device from virtio-blk on pci
+protofire: virtio-blk wrote and read back sector 2040
+protofire: block devices listed 4
+protofire: /apps made in the boot volume
+protofire: nvme partition table: 1 partition(s), the first at 0x800
+protofire: nvme namespace from the partition
+protofire: nvme namespace mounted at /data
+protofire: btrfs volume built, 40960 byte(s) used, mounted at /btrfs
+protofire: namespace: pyrofs on / (protofire), tmpfs on /tmp (memory), iso9660 on /cdrom (bootdisc), pyrofs on /data (nvme0n1), btrfs on /btrfs (protofire-btrfs), procfs on /proc (/dev/protofire-procfs), servicefs on /service (/dev/protofire-servicefs), devfs on /dev (/dev/protofire-devfs), tmpfs on /dev/media (memory)
+protofire: /cdrom/README.TXT reads back from the disc
+protofire: /data/note.txt reads back over nvme
+protofire: /btrfs/greeting.txt reads back what the boot wrote through the volume it built
+protofire: /proc/version reads back from the kernel
+protofire: /proc/uptime reads a tick count
+protofire: /proc/processes reads the task count
+protofire: /dev mode reads a known value
+protofire: /dev lists 5 device(s)
+protofire: heap checked after mount, carved 0x618e00 byte(s), and the free lists agree
+protofire: display at 0xfd000000, registers at 0xfeb9e000
+protofire: display answered VBE 0xb0c5
+protofire: display mode 1024x768 at 32 bpp, 4096 byte(s) per line
+protofire: screen installed, 128 by 48 cell(s)
+protofire: virtio-gpu display 1280x800 at 0,0, resource 1 on scanout 0
+protofire: virtio-gpu scanout 1280x800, 16 row(s) of 0x2080e0 presented
+protofire: hda played 38400 byte(s) of 440 Hz through the codec
+protofire: syscall table installed, 99 number(s) served
+protofire: mac policy enabled, 3 rule(s), 0 label(s)
+protofire: mac allowed system read of /greeting.txt
+protofire: mac denied untrusted read of /greeting.txt
+[usbmsd] fat32 volume mounted at /dev/media/0
+[usbmsd] /dev/media/0/STICK.TXT reads back from the stick
+protofire: filesystem mounted and read /greeting.txt through syscall open/read/close, label protofire
+protofire: no external interrupt controller
+protofire: console source not claimed
+protofire: timer line enabled = 1
+protofire: timer counter 37026 ticks apart
+protofire: timer clock claims 999 MHz, moved 37063 ticks per claimed MHz of spin
+protofire: timer control 131104
+protofire: timer armed at 999995 ticks/ms
+protofire: time origin 0x7a3507ee at 2611 MHz
+protofire: random seeded, two reads differ
+protofire: cpus online = 2
+protofire: cpu 0 id 0, scheduler owner, 0 tick(s)
+protofire: cpu 1 id 1, ticking, 16 ipi(s), 305 tick(s)
+protofire: tlb shootdown 15 sent, 15 acknowledged, 0 timed out
+protofire: tlb shootdown every cpu answered
+protofire: console interrupt(s) taken = 0
+protofire: services installed = 2, frozen
+protofire: /service lists 2 service(s), installed and frozen
+protofire: /service/clock/state reads frozen
+protofire: clock service answered 0x8c0a30c0 through the table
+protofire: pci scan found 8 device(s) on 1 bus, looking for virtio-net
+protofire: virtio-net up, address 52:54:00:12:34:56, receive queue 256, transmit queue 256
+protofire: dhcp leased 10.0.2.15 from 10.0.2.2, router 10.0.2.2
+protofire: virtio-net waited 1 time(s) for the reply
+protofire: virtio-net arp reply 52:55:0a:00:02:02 holds 10.0.2.2, asked by 52:54:00:12:34:56 for 10.0.2.15
+protofire: arp cache holds 10.0.2.2 at 52:55:0a:00:02:02, the wire asked 1 time(s)
+protofire: arp cache answered 10.0.2.2 again without the wire
+protofire: icmp echo reply from 10.0.2.2, 17 byte(s), waited 1 time(s)
+protofire: ipv6 neighbour answered for fe80:0000:0000:0000:5054:00ff:fe12:3456, peer fe80:0000:0000:0000:5055:0aff:fe00:0202 is 52:55:0a:00:02:02
+protofire: ipv6 echo reply to fe80:0000:0000:0000:5055:0aff:fe00:0202, identifier 7, sequence 1, 8 byte(s)
+protofire: a datagram for port 9200 woke 0 blocked task(s)
+protofire: fragments reassembled 20 byte(s), intact
+protofire: a datagram for port 53000 woke 0 blocked task(s)
+protofire: dns resolved example.com to 172.66.147.243
+protofire: slaac configured 2001:0db8:0000:0000:5054:00ff:fe12:3456 from its router's prefix
+protofire: ipv6 route via fe80:0000:0000:0000:5055:0aff:fe00:0202, and an off-link address is asked for through it
+protofire: a datagram for port 9100 woke 0 blocked task(s)
+protofire: ipv6 udp received 10 byte(s) from this machine
+protofire: ipv6 tcp echoed 2 byte(s) of 2, round trip
+protofire: udp sent from port 40000, refused by 127.0.0.1: port unreachable, waited 1 time(s)
+protofire: tcp connected, listener 4, stream 5
+protofire: tcp echoed 9 byte(s) of 9, round trip
+protofire: tcp closed, both ends held in time wait
+protofire: tcp recovered 1 attempt(s), 12 byte(s), intact
+protofire: tcp reordered 1 held, 19 byte(s), in order
+protofire: path mtu 1460 -> 536, the report reached the stream
+protofire: path mtu6 1460 -> 1220, the report reached the stream
+protofire: window 8192 -> 0, and a byte past it was refused
+protofire: peer window 8192 -> 0 -> 9, the peer's window bounded the write
+protofire: routes 1 -> 2, and the longer prefix chose 2
+protofire: round trip 23625 then 25184 microseconds
+protofire: the estimate moved with the measurement
+protofire: frame data 8 byte(s) sent, 8 held, the headers stayed out of the stream
+protofire: a datagram for port 9106 woke 0 blocked task(s)
+protofire: filter dropped the datagram under a rule: yes, delivered it once removed: yes, and an outbound rule kept a frame off the card: yes
+protofire: forwarded multicast from 167772674 to 4009820675 with ttl 4, 1 interface(s)
+protofire: multicast forwarded 1 frame(s), ttl 5 -> 4, payload intact
+protofire: tls handshake finished verified yes, and carried 5 byte(s) under the application keys
+protofire: dccp client open, carried 4 byte(s)
+protofire: a datagram for port 9108 woke 0 blocked task(s)
+protofire: esp sealed 1, opened 1, the wire carried ciphertext, and the replay 0 byte(s)
+protofire: raw socket sent 10 byte(s) as protocol 253, and received 10 from this machine
+protofire: options window 8192 -> 1000, congestion 14600 -> 4380, both options moved what they govern
+protofire: congestion 14600 -> 15240 -> 1460, grew and then collapsed
+protofire: dhcp rebound 10.0.2.15 for 86400 second(s) more
+protofire: rebind sent, the wire answered
+protofire: local socket 5 byte(s) forward, 6 back, both ways through one name
+protofire: program 1 mapped at 0x8040000000
+protofire: program 2 mapped at 0x8080000000
+protofire: program 3 mapped at 0x80c0000000
+protofire: work available, started cpus woken
+protofire: cpu 1 runs process 2
+protofire: entering ring 3
+program 2 says hello
+program 1 says hello
+program 3 says hello
+protofire: a program sleeps until counter 1873735447
+protofire: a program sleeps until counter 1903959421
+protofire: a program woke, 1 of them
+program 1 says hello
+protofire: a program woke, 1 of them
+protofire: pipe made, read 0, write 1
+protofire: a program blocks on a pipe
+protofire: the parent has 0 writable-executable page(s)
+program 0 says hello
+protofire: forked process 4 inherited 2 descriptor(s)
+protofire: copy-on-write copy at 0x8040001fd8 from frame 0x4be4000 to frame 0x4bf8000
+protofire: forked a process, child pid 4
+protofire: fault at 0x8040000073, write, mapped read-execute, user, not writable
+program 2 says hello
+protofire: process 4 died from a fault at 0x8040000073 (vector 14), status 139, rip 0x8040000069, rsp 0x8040001fd8
+program 4 says hello
+protofire: process 4 released 2 descriptor(s)
+protofire: a write woke 1 blocked and 0 keyed task(s)
+protofire: the pipe reader read back abcd
+protofire: program ended on cpu 1
+program 3 says hello
+protofire: process 2 released 1 descriptor(s)
+protofire: process 3 installed a fault handler at 0x80c00000a2
+protofire: copy-on-write promote at 0x8040001fd8 on frame 0x4be4000
+protofire: fault at 0x80c0000000, write, mapped read-execute, user, not writable
+protofire: loaded /system/bin/init, 3 segment(s), entry 0x8040001c4c
+protofire: process 3 handled its own fault at 0x80c0000000 (vector 14), a write
+protofire: process 1 exec'd /system/bin/init
+protofire: refused a pointer outside the user window at 0x40
+protofire: process 1 opened /greeting.txt
+protofire: a wait answered status 0 for process 2
+protofire: process 1 opened /proc/mounts
+protofire: program ended on cpu 1
+protofire: /proc/mounts read from ring 3
+protofire: process 3 released 1 descriptor(s)
+protofire: program memory call 67 answered 0x807ffff000
+protofire: program memory call 92 answered 0x804000a000
+protofire: process 1 opened /tmp via descriptor 4294967196
+protofire: process 1 opened note.txt via descriptor 2
+protofire: process 1 wrote 19 byte(s) to a file
+protofire: process 1 opened note.txt via descriptor 2
+protofire: process 1 stat'd note.txt via descriptor 2, kind file, size 19
+protofire: process 1 created directory notes via descriptor 2
+protofire: process 1 opened notes via descriptor 2
+protofire: process 1 opened at.txt via descriptor 3
+protofire: process 1 wrote 4 byte(s) to a file
+protofire: process 1 stat'd at.txt via descriptor 3, kind file, size 4
+protofire: process 1 opened at.txt via descriptor 3
+protofire: process 1 set descriptor 4 to 2 byte(s)
+protofire: process 1 stat'd at.txt via descriptor 3, kind file, size 2
+protofire: init says this through write_debug
+protofire: process 1 opened /greeting.txt
+protofire: process 1 duplicated descriptor 4 as 5
+protofire: process 1 placed descriptor 4 on 12
+protofire: process 1 opened /greeting.txt
+protofire: process 1 fcntl command 3 on descriptor 4 answered 1
+protofire: process 1 fcntl command 0 on descriptor 4 answered 7
+protofire: process 1 listed block device 0
+protofire: process 1 listed block device 1
+protofire: process 1 listed block device 2
+protofire: process 1 listed block device 3
+protofire: process 1 flushed every mounted filesystem
+protofire: process 1 read / entry 0
+protofire: process 1 read / entry 1
+protofire: process 1 read / entry 2
+[hid  ] keyboard report: modifiers=0x00 keys=[04,00,00,00,00,00]
+protofire: process 1 read / entry 3
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: process 1 read / entry 4
+protofire: process 1 read / entry 5
+protofire: process 1 read / entry 6
+protofire: process 1 read / entry 7
+protofire: process 1 read / entry 8
+protofire: process 1 read / entry 9
+protofire: process 1 read / entry 0
+protofire: process 1 read / entry 1
+protofire: process 1 read / entry 2
+protofire: process 1 read / entry 3
+protofire: process 1 read / entry 4
+protofire: process 1 read / entry 5
+protofire: process 1 read / entry 6
+protofire: process 1 read / entry 7
+[vioin] device event: kind=1, code=48, value=1
+[vioin] device event: kind=0, code=0, value=0
+protofire: process 1 read / entry 0
+protofire: process 1 read / entry 1
+protofire: process 1 read / entry 2
+protofire: process 1 read / entry 3
+protofire: process 1 read / entry 4
+protofire: process 1 read / entry 5
+protofire: process 1 read / entry 6
+[vioin] device event: kind=1, code=48, value=0
+[vioin] device event: kind=0, code=0, value=0
+protofire: process 1 read / entry 7
+protofire: process 1 read / entry 8
+protofire: process 1 read / entry 0
+protofire: process 1 read / entry 1
+protofire: process 1 read / entry 2
+protofire: process 1 read / entry 3
+[hid  ] keyboard report: modifiers=0x00 keys=[28,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: process 1 read / entry 0
+protofire: process 1 read / entry 1
+protofire: process 1 read / entry 0
+protofire: process 1 read / entry 1
+protofire: process 1 read / entry 2
+protofire: the root's listing carries its mounts
+protofire: process 1 opened /system/bin/init
+protofire: /system refuses a create and answers a read
+protofire: process 1 read /tmp/notes entry 0
+protofire: process 1 stat'd descriptor 3
+protofire: process 1 listed descriptor 3
+protofire: process 1 opened at.txt via descriptor 3
+protofire: process 1 seeked descriptor 4 to 1
+[hid  ] keyboard report: modifiers=0x00 keys=[0b,00,00,00,00,00]
+protofire: process 1 seeked descriptor 4 to 0
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: process 1 opened at.txt via descriptor 3
+protofire: process 1 flushed descriptor 4
+protofire: process 1 flushed the data of descriptor 4
+protofire: process 1 opened /flagged.txt
+protofire: process 1 wrote 4 byte(s) to a file
+protofire: process 1 flushed descriptor 4
+protofire: process 1 asked for the flags of descriptor 4, answered 0
+protofire: process 1 was refused a call on descriptor 4
+protofire: process 1 asked for the flags of descriptor 4, answered 0
+protofire: process 1 was refused a call on descriptor 4
+protofire: process 1 renamed note.txt via descriptor 2 to kept.txt via descriptor 2
+protofire: process 1 opened kept.txt via descriptor 2
+[hid  ] keyboard report: modifiers=0x00 keys=[08,00,00,00,00,00]
+protofire: process 1 stat'd /tmp/kept.txt, kind file, size 19
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: process 1 set an attribute, 9 byte name, 5 byte value
+protofire: process 1 read attribute, 5 byte value
+protofire: process 1 listed attributes, 46 packed byte(s)
+protofire: process 1 permission metadata, mode 438
+protofire: process 1 access query, granted 6 of a possible 7, allowed=1
+protofire: process 1 opened /tmp/kept.txt
+protofire: process 1 set descriptor 4 flags to 1
+protofire: process 1 fcntl command 1 on descriptor 4 answered 1
+protofire: process 1 set descriptor 4 flags to 0
+protofire: process 1 fcntl command 1 on descriptor 4 answered 0
+protofire: process 1 polled 1 descriptor(s), 1 ready
+protofire: process 1 opened scratch.txt via descriptor 2
+[hid  ] keyboard report: modifiers=0x00 keys=[0f,00,00,00,00,00]
+protofire: process 1 removed scratch.txt via descriptor 2
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: loaded /system/bin/shell, 4 segment(s), entry 0x804000189b
+protofire: process 1 spawned /system/bin/shell as pid 5
+protofire: process 5 opened /greeting.txt
+protofire: process 5 sent signal 10 to process 1
+protofire: a signal wait answered signal 10 from process 5
+protofire: process 1 sent signal 10 to process 5
+protofire: shell read console byte 1e, character 'a'
+protofire: a program waits for process 5
+$ 
+shell: no such command: a]]
+$ 
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[13,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[28,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+help           this list
+echo <text>    print the text
+env            the environment, one record to a line
+pwd            the current directory
+ls [path]      list a directory
+cat <path>     print a file
+up or down     the line before, the line after
+ctrl-u         forget this line
+exit           leave the shell
+$ 
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[08,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[06,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[0b,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[12,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[2c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[0b,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[0c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[2c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x02 keys=[00,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x02 keys=[37,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x02 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[2c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[38,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[17,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[10,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[13,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[38,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[15,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[08,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[07,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[0c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[15,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[28,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: process 5 opened /tmp/redir
+protofire: process 5 set descriptor 0 to 0 byte(s)
+hi
+$ 
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[06,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[04,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[17,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[2c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[38,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[17,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[10,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[13,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[38,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[15,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[08,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[07,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[0c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[15,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[28,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: process 5 opened /tmp/redir
+
+$ 
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[08,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[06,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[0b,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[12,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[2c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x02 keys=[00,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x02 keys=[34,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x02 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[04,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[2c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x02 keys=[00,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x02 keys=[37,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x02 keys=[00,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[2c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[05,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x02 keys=[00,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x02 keys=[34,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x02 keys=[00,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[28,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+a > b
+$ 
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[08,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[06,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[0b,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[12,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[2c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[14,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[18,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[12,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[17,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[08,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[07,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[2c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x02 keys=[00,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x02 keys=[37,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x02 keys=[00,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[2c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x02 keys=[00,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x02 keys=[34,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x02 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[38,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[17,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[10,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[13,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[38,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[14,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[2c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[18,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x02 keys=[00,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x02 keys=[34,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x02 keys=[00,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[28,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: process 5 opened /tmp/q u
+protofire: process 5 set descriptor 1 to 0 byte(s)
+protofire: process 5 wrote 6 byte(s) to a file
+protofire: process 5 wrote 1 byte(s) to a file
+$ 
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[06,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[04,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[17,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[2c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x02 keys=[00,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x02 keys=[34,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x02 keys=[00,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[38,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[17,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[10,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[13,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[38,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[14,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[2c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[18,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x02 keys=[00,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x02 keys=[34,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x02 keys=[00,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[28,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: process 5 opened /tmp/q u
+quoted
+
+$ 
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[06,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[04,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[17,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[2c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x02 keys=[00,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x02 keys=[36,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x02 keys=[00,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[2c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[38,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[0a,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[15,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[08,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[08,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[17,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[0c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[11,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[0a,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[37,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[17,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[1b,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[17,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[28,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: process 5 opened /greeting.txt
+the quick brown pyrofox
+$ 
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[08,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[06,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[0b,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[12,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[2c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[13,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[0c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[13,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[08,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[07,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[2c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x02 keys=[00,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x02 keys=[31,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x02 keys=[00,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[2c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[06,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[04,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[17,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[28,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: pipe made, read 1, write 2
+protofire: a write woke 1 blocked and 0 keyed task(s)
+protofire: a program waits for process 5
+protofire: a write woke 1 blocked and 0 keyed task(s)
+protofire: a program waits for process 5
+protofire: a close woke 1 blocked and 0 keyed task(s)
+protofire: a program waits for process 5
+piped
+
+$ 
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[08,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[06,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[0b,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[12,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[2c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[15,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[08,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[10,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[04,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[17,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[06,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[0b,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[28,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+rematch
+$ 
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[13,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[1a,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[07,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[28,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+/
+$ 
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[52,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[52,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[52,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[52,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[28,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+rematch
+$ 
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[08,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[06,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[0b,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[12,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[2c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[0a,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[0b,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[12,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[16,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[17,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x01 keys=[00,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x01 keys=[18,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x01 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[08,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[06,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[0b,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[12,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[2c,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[0e,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[08,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[13,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[17,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[28,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+kept
+$ 
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[08,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[11,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[19,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: console parked a reader on its key
+[hid  ] keyboard report: modifiers=0x00 keys=[28,00,00,00,00,00]
+[hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
+protofire: answered the environment
+PATH=/system/bin
+$ 
+protofire: console parked a reader on its key
+protofire: a program woke, 1 of them
+protofire: console read answered nothing on its deadline
+protofire: process 5 released 1 descriptor(s)
+protofire: a wait answered status 23 for process 5
+protofire: loaded /system/bin/shell, 4 segment(s), entry 0x804000189b
+protofire: process 1 spawned /system/bin/shell as pid 6
+protofire: process 6 opened /greeting.txt
+protofire: process 6 sent signal 10 to process 1
+protofire: a suspend answered signal 10 from process 6, mask put back
+protofire: process 1 sent signal 10 to process 6
+protofire: console parked a reader on its key
+protofire: a program waits for process 6
+protofire: a program woke, 1 of them
+protofire: console read answered nothing on its deadline
+protofire: shell read console answered nothing
+protofire: answered the arguments
+protofire: shell was started with 'second-child'
+$ 
+protofire: console parked a reader on its key
+protofire: a program woke, 1 of them
+protofire: console read answered nothing on its deadline
+protofire: a wait answered status 23 for process 6
+protofire: process 1 read the clock, 16 byte(s)
+protofire: process 1 read the clock, 16 byte(s)
+protofire: process 1 drew random bytes, 16 byte(s)
+protofire: process 1 drew random bytes, 16 byte(s)
+protofire: process 1 asked the ABI, 16 byte(s)
+protofire: process 1 asked the system, 64 byte(s)
+protofire: process 1 asked the network, 24 byte(s)
+protofire: process 1 asked the ABI, 64 byte(s)
+protofire: process 1 set the machine's name, 0
+protofire: process 1 asked the ABI, 64 byte(s)
+protofire: process 1 asked the ipv6 side, 56 byte(s)
+protofire: process 1 bound port 8612 as descriptor 4
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 7 inherited 5 descriptor(s)
+protofire: copy-on-write copy at 0x8040009170 from frame 0x4bfb000 to frame 0x4bef000
+protofire: forked a process, child pid 7
+protofire: process 7 bound port 8613 as descriptor 5
+protofire: copy-on-write promote at 0x8040009310 on frame 0x4bfb000
+protofire: a datagram for port 8612 woke 0 blocked task(s)
+protofire: process 7 sent 9 byte(s) to 10.0.2.15 port 8612
+protofire: process 1 received 9 byte(s) from 10.0.2.15 port 8613
+protofire: process 7 released 6 descriptor(s)
+protofire: a program waits for process 7
+protofire: a wait answered status 9 for process 7
+protofire: process 1 listening on port 9003 as descriptor 4
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 8 inherited 5 descriptor(s)
+protofire: process 8 connected to 10.0.2.15 port 9003 as stream 5
+protofire: forked a process, child pid 8
+protofire: process 8 wrote 9 byte(s) to a stream
+protofire: process 1 accepted a stream as descriptor 5
+protofire: copy-on-write copy at 0x8040009490 from frame 0x4bfb000 to frame 0x4bef000
+protofire: copy-on-write promote at 0x80400091a8 on frame 0x4bfb000
+protofire: a program blocks on a stream
+protofire: process 1 socket is 10.0.2.15:9003
+protofire: process 1 asked the ABI, 16 byte(s)
+protofire: process 1 peer is 10.0.2.15:49164
+protofire: process 1 asked the ABI, 16 byte(s)
+protofire: process 1 set socket option 5 answered 0
+protofire: process 1 read socket option 5 answered 8
+protofire: process 1 set socket option 1 refused
+protofire: process 1 read 9 byte(s) from a stream
+protofire: a stream event woke 1 blocked task(s)
+protofire: process 8 read 9 byte(s) from a stream
+protofire: process 1 wrote 9 byte(s) to a stream
+protofire: process 8 released 6 descriptor(s)
+protofire: a program waits for process 8
+protofire: a wait answered status 112 for process 8
+protofire: process 1 bound the local name, descriptor 4
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 9 inherited 5 descriptor(s)
+protofire: a local connect woke 0 blocked task(s), descriptor 5
+protofire: forked a process, child pid 9
+protofire: process 9 connected to the local name, descriptor 5
+protofire: process 1 accepted a local connection as descriptor 5
+protofire: a local write woke 0 blocked and 0 keyed task(s)
+protofire: copy-on-write copy at 0x8040009330 from frame 0x4bfb000 to frame 0x4bef000
+protofire: copy-on-write promote at 0x8040009490 on frame 0x4bfb000
+protofire: a program blocks on a local socket
+protofire: a local write woke 1 blocked and 0 keyed task(s)
+protofire: process 9 released 6 descriptor(s)
+protofire: a program waits for process 9
+protofire: a wait answered status 114 for process 9
+protofire: process 1 made a raw socket for protocol 253 as descriptor 4
+protofire: process 1 sent a raw packet of 3 byte(s)
+
+protofire: process 1 received a raw packet, 3 byte(s)
+protofire: a datagram for port 53001 woke 0 blocked task(s)
+protofire: process 1 resolved a name to 1746147226
+protofire: refused a pointer to an unmapped page at 0x8080000000, for a read
+protofire: program shared memory call 100 answered 0x4649
+protofire: program shared memory call 101 answered 0x807fffe000
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 10 inherited 2 descriptor(s)
+protofire: process 10 released 2 descriptor(s)
+protofire: forked a process, child pid 10
+protofire: a wait answered status 90 for process 10
+protofire: program shared memory call 102 answered 0x0
+protofire: shared region crossed
+protofire: program shared memory call 100 answered 0x4655
+protofire: program shared memory call 101 answered 0x807fffe000
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 11 inherited 2 descriptor(s)
+protofire: copy-on-write copy at 0x8040009170 from frame 0x4bef000 to frame 0x4bf1000
+protofire: forked a process, child pid 11
+protofire: futex parked one task on one key
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 12 inherited 2 descriptor(s)
+protofire: copy-on-write copy at 0x8040009170 from frame 0x4bef000 to frame 0x4bfe000
+protofire: forked a process, child pid 12
+protofire: futex parked one task on one key
+protofire: a program sleeps until counter 227641630
+protofire: nothing runnable for this cpu, waiting
+protofire: nothing runnable for this cpu, waiting
+protofire: a program woke, 1 of them
+protofire: futex woke 1 waiter(s) on one key
+protofire: process 11 released 2 descriptor(s)
+protofire: futex woke 1 waiter(s) on one key
+protofire: process 12 released 2 descriptor(s)
+protofire: a wait answered status 87 for process 11
+protofire: a wait answered status 87 for process 12
+protofire: program shared memory call 102 answered 0x0
+protofire: futex woke 1 waiter on one key
+protofire: event made, descriptor 2, key 0x12
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 13 inherited 3 descriptor(s)
+protofire: copy-on-write copy at 0x8040009488 from frame 0x4bef000 to frame 0x4bf0000
+protofire: forked a process, child pid 13
+protofire: event parked one reader on its key
+protofire: a program sleeps until counter 782685101
+protofire: a program woke, 1 of them
+protofire: copy-on-write promote at 0x80400093c8 on frame 0x4bef000
+protofire: event write added 1095061076, key 0x12, woke 1 keyed task(s)
+protofire: event read took 1095061076, key 0x12
+protofire: a program waits for process 13
+protofire: process 13 released 3 descriptor(s)
+protofire: a wait answered status 87 for process 13
+protofire: event woke one reader on its key
+protofire: timer made, descriptor 2, key 0x13
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 14 inherited 3 descriptor(s)
+protofire: copy-on-write copy at 0x8040009488 from frame 0x4bef000 to frame 0x4bf0000
+protofire: forked a process, child pid 14
+protofire: timer parked one reader until counter 0
+protofire: a program sleeps until counter 1223517379
+protofire: a program woke, 1 of them
+protofire: timer armed to counter 1241368316, woke 1 reader(s)
+protofire: timer fired, its reader took one expiry
+protofire: a program waits for process 14
+protofire: process 14 released 3 descriptor(s)
+protofire: a wait answered status 89 for process 14
+protofire: timer made, descriptor 2, disarmed
+protofire: timer armed to counter 2740915293, woke 0 reader(s)
+protofire: timer gettime answered a remaining time
+protofire: timer deleted, descriptor 2
+protofire: timer gettime answered a remaining time
+protofire: signalfd made, descriptor 2, mask 0x400
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 15 inherited 3 descriptor(s)
+protofire: copy-on-write copy at 0x8040009648 from frame 0x4bef000 to frame 0x4bf0000
+protofire: forked a process, child pid 15
+protofire: a program sleeps until counter 1772081603
+protofire: nothing runnable for this cpu, waiting
+protofire: a program woke, 1 of them
+protofire: process 1 sent signal 10 to process 15
+protofire: signalfd answered signal 10 from process 1
+protofire: a program waits for process 15
+protofire: process 15 released 3 descriptor(s)
+protofire: a wait answered status 91 for process 15
+protofire: signalfd answered one signal by descriptor
+protofire: pipe made, read 2, write 3
+protofire: event made, descriptor 4, key 0x17
+protofire: epoll made, descriptor 5, key 0x18
+protofire: copy-on-write promote at 0x8040009488 on frame 0x4bef000
+protofire: epoll added descriptor 2
+protofire: epoll added descriptor 4
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 16 inherited 6 descriptor(s)
+protofire: copy-on-write copy at 0x8040009490 from frame 0x4bef000 to frame 0x4bf0000
+protofire: forked a process, child pid 16
+protofire: epoll parked one waiter on its key
+protofire: a program sleeps until counter 2340717957
+protofire: a program woke, 1 of them
+protofire: copy-on-write promote at 0x80400093d0 on frame 0x4bef000
+protofire: a write woke 0 blocked and 1 keyed task(s)
+protofire: epoll wait answered 1 descriptor(s)
+protofire: a program waits for process 16
+protofire: epoll removed descriptor 2
+protofire: epoll parked one waiter on its key
+protofire: a program woke, 1 of them
+protofire: epoll wait answered nothing on its deadline
+protofire: process 16 released 6 descriptor(s)
+protofire: a wait answered status 92 for process 16
+protofire: a close woke 0 blocked and 0 keyed task(s)
+protofire: epoll woke one reader through its registration
+protofire: mq made, descriptor 2, named
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 17 inherited 3 descriptor(s)
+protofire: copy-on-write copy at 0x80400094c0 from frame 0x4bef000 to frame 0x4bf0000
+protofire: forked a process, child pid 17
+protofire: mq parked one reader on its key
+protofire: a program sleeps until counter 1241706691
+protofire: a program woke, 1 of them
+protofire: mq send delivered 3 byte(s), woke 1
+protofire: mq receive took 3 byte(s)
+protofire: a program waits for process 17
+protofire: process 17 released 3 descriptor(s)
+protofire: a wait answered status 93 for process 17
+protofire: mq closed, descriptor 2
+protofire: mq unlinked, key 0x4d51
+protofire: mq carried one message to its reader
+protofire: mq made, descriptor 2, private
+protofire: mq notify registered for signal 10
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 18 inherited 3 descriptor(s)
+protofire: mq notified its owner
+protofire: forked a process, child pid 18
+protofire: mq send delivered 3 byte(s), woke 0
+protofire: copy-on-write copy at 0x80400093e8 from frame 0x4bef000 to frame 0x4bf0000
+protofire: process 18 released 3 descriptor(s)
+protofire: a signal wait answered signal 10 from process 18
+protofire: a wait answered status 94 for process 18
+protofire: mq closed, descriptor 2
+protofire: mq told its owner by signal
+protofire: user added, uid 4242
+protofire: password stored for one user
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 19 inherited 2 descriptor(s)
+protofire: copy-on-write copy at 0x8040009170 from frame 0x4bf0000 to frame 0x4bef000
+protofire: forked a process, child pid 19
+protofire: process 19 released 2 descriptor(s)
+protofire: a program waits for process 19
+protofire: a wait answered status 95 for process 19
+protofire: user removed, uid 4242
+protofire: identity answered and its table walked
+protofire: process 1 opened /tmp/identity-file
+protofire: descriptor set on one path
+protofire: descriptor set on one path
+protofire: copy-on-write promote at 0x8040009170 on frame 0x4bf0000
+protofire: listed 4 process(es)
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 20 inherited 2 descriptor(s)
+protofire: copy-on-write copy at 0x8040009170 from frame 0x4bf0000 to frame 0x4bef000
+protofire: forked a process, child pid 20
+protofire: a program sleeps until counter 353238758
+protofire: copy-on-write promote at 0x8040009170 on frame 0x4bf0000
+protofire: nothing runnable for this cpu, waiting
+protofire: listed 4 process(es)
+protofire: a program waits for process 20
+protofire: a program woke, 1 of them
+protofire: program ended on cpu 1
+protofire: process 20 released 2 descriptor(s)
+protofire: a wait answered status 0 for process 20
+protofire: listed 4 thread(s)
+protofire: listed 2 fault(s)
+protofire: the kernel log answered
+protofire: the log read answered
+protofire: listed the machine's own processes
+protofire: process 1 pinned to mask 0x1
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 21 inherited 2 descriptor(s)
+protofire: copy-on-write copy at 0x8040009170 from frame 0x4bf0000 to frame 0x4bef000
+protofire: forked a process, child pid 21
+protofire: process 21 released 2 descriptor(s)
+protofire: a program waits for process 21
+protofire: a wait answered status 96 for process 21
+protofire: process 1 pinned to mask 0xffffffffffff
+protofire: the kernel log ring wrapped
+protofire: pinned a process and read its mask back
+protofire: process named itself
+protofire: copy-on-write promote at 0x80400093f8 on frame 0x4bf0000
+protofire: named itself and read the name back
+protofire: listed 1 mount(s)
+protofire: mounted tmpfs at /tmp/syscall-mnt
+protofire: process 1 opened /tmp/syscall-mnt/probe
+protofire: unmounted /tmp/syscall-mnt
+protofire: listed, mounted and unmounted
+protofire: answered the environment
+protofire: answered the image path
+protofire: process changed its directory
+protofire: process 1 opened /tmp/app-exercise-file
+protofire: process 1 opened /tmp/app-exercise-file
+protofire: process changed its directory
+protofire: a process yielded its cpu
+protofire: answered its path and moved its directory
+protofire: answered the clock range
+protofire: audit mask set
+protofire: drained 0 audit record(s)
+protofire: labelled a path
+protofire: answered the clock, drained the audit ring and labelled a path
+protofire: answered the display mode
+protofire: presented the scanout
+protofire: asked the display and refused a 3d context
+protofire: service handle opened for "clock"
+protofire: service handle opened for "clock"
+protofire: service submit answered the counter
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 22 inherited 3 descriptor(s)
+protofire: forked a process, child pid 22
+protofire: a handle moved to process 22 with rights 1
+protofire: a handle received from process 1
+protofire: a program waits for process 22
+protofire: program ended on cpu 1
+protofire: process 22 released 4 descriptor(s)
+protofire: a wait answered status 0 for process 22
+protofire: a handle gave its service away
+protofire: service handle opened for "block"
+protofire: service handle opened for "block"
+protofire: copy-on-write promote at 0x807ffff000 on frame 0x4be2000
+protofire: copy-on-write promote at 0x80400093a0 on frame 0x4bf0000
+protofire: a block submit waits for its device
+protofire: a block read answered 512
+protofire: the two block reads agree
+protofire: service handle opened for "block"
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 23 inherited 5 descriptor(s)
+protofire: forked a process, child pid 23
+protofire: a handle moved to process 23 with rights 1
+protofire: a handle received from process 1
+protofire: service handle opened for "block"
+protofire: a block submit waits for its device
+protofire: a send refused a grant outside the donor's rights
+protofire: copy-on-write copy at 0x807ffff000 from frame 0x4be2000 to frame 0x4bef000
+protofire: a program waits for process 23
+protofire: program ended on cpu 1
+protofire: process 23 released 6 descriptor(s)
+protofire: a wait answered status 0 for process 23
+protofire: a block submit waits for its device
+protofire: copy-on-write promote at 0x807ffff000 on frame 0x4be2000
+protofire: a narrowed handle refused a write
+protofire: loaded /system/bin/service_manager, 3 segment(s), entry 0x8040000099
+protofire: process 1 spawned /system/bin/service_manager as pid 24
+protofire: answered the arguments
+protofire: a program waits for process 24
+protofire: loaded /system/bin/shell, 4 segment(s), entry 0x804000189b
+protofire: process 24 spawned /system/bin/shell as pid 25
+protofire: process 25 opened /greeting.txt
+service_manager: started /system/bin/shell as pid 25
+protofire: process 25 sent signal 10 to process 24
+protofire: a signal wait answered signal 10 from process 25
+protofire: a program waits for process 24
+protofire: process 24 sent signal 10 to process 25
+protofire: console parked a reader on its key
+protofire: a program waits for process 25
+protofire: a program waits for process 24
+protofire: a program woke, 1 of them
+protofire: console read answered nothing on its deadline
+protofire: shell read console answered nothing
+$ 
+protofire: console parked a reader on its key
+protofire: a program woke, 1 of them
+protofire: console read answered nothing on its deadline
+protofire: program ended on cpu 1
+protofire: a program waits for process 24
+protofire: a wait answered status 23 for process 25
+service_manager: the service exited with status 23, 1 run(s) done
+service_manager: the policy owes it another run, 2 of 2
+protofire: loaded /system/bin/shell, 4 segment(s), entry 0x804000189b
+protofire: process 24 spawned /system/bin/shell as pid 26
+protofire: process 26 opened /greeting.txt
+service_manager: started /system/bin/shell as pid 26
+protofire: process 26 sent signal 10 to process 24
+protofire: a signal wait answered signal 10 from process 26
+protofire: a program waits for process 24
+protofire: process 24 sent signal 10 to process 26
+protofire: console parked a reader on its key
+protofire: a program waits for process 26
+protofire: a program waits for process 24
+protofire: a program woke, 1 of them
+protofire: console read answered nothing on its deadline
+protofire: shell read console answered nothing
+$ 
+protofire: console parked a reader on its key
+protofire: a program woke, 1 of them
+protofire: console read answered nothing on its deadline
+protofire: program ended on cpu 1
+protofire: a wait answered status 23 for process 26
+protofire: a program waits for process 24
+service_manager: the service exited with status 23, 2 run(s) done
+service_manager: the policy's bound is reached, giving up
+protofire: program ended on cpu 1
+protofire: a wait answered status 0 for process 24
+protofire: declared a service and its supervisor held it
+protofire: copy-on-write promote at 0x8040009170 on frame 0x4bf0000
+protofire: program memory call 67 answered 0x807fffe000
+protofire: process 1 opened /tmp/hostile-truncated
+protofire: process 1 wrote 4 byte(s) to a file
+protofire: refused /tmp/hostile-truncated, truncated
+protofire: process 1 opened /tmp/hostile-magic
+protofire: process 1 wrote 4096 byte(s) to a file
+protofire: refused /tmp/hostile-magic, not an elf image
+protofire: process 1 opened /tmp/hostile-wx
+protofire: process 1 wrote 4096 byte(s) to a file
+protofire: refused /tmp/hostile-wx, a segment the loader will not map
+protofire: process 1 opened /tmp/hostile-beyond
+protofire: process 1 wrote 4096 byte(s) to a file
+protofire: refused /tmp/hostile-beyond, a segment the loader will not map
+protofire: process 1 opened /tmp/hostile-empty
+protofire: process 1 wrote 4096 byte(s) to a file
+protofire: refused /tmp/hostile-empty, no readable program-header table
+protofire: refused six hostile programs, each for the reason it was malformed
+protofire: program memory call 67 answered 0x807fffd000
+protofire: program memory call 68 answered 0x1
+protofire: refused a pointer to an unmapped page at 0x807fffd000, for a write
+protofire: program memory call 67 answered 0x807fffd000
+protofire: program memory call 68 answered 0x1
+protofire: program shared memory call 100 answered 0xffffffff
+protofire: program shared memory call 101 answered 0x807fffd000
+protofire: program shared memory call 102 answered 0x0
+protofire: refused a pointer to an unmapped page at 0x807fffd000, for a write
+protofire: program memory call 92 answered 0x804000a000
+protofire: program memory call 92 answered 0x804000b000
+protofire: program memory call 67 answered 0x807fffd000
+protofire: program memory call 68 answered 0x1
+protofire: program memory call 67 answered 0xfffffffffffffffb (error)
+protofire: program memory call 67 answered 0x807fffd000
+protofire: pipe made, read 5, write 6
+protofire: pipe made, read 7, write 8
+protofire: process changed its directory
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 27 inherited 9 descriptor(s)
+protofire: copy-on-write copy at 0x80400090f8 from frame 0x4bf0000 to frame 0x4bfb000
+protofire: forked a process, child pid 27
+protofire: event made, descriptor 9, key 0x1f
+protofire: process changed its directory
+protofire: timer made, descriptor 10, key 0x20
+protofire: copy-on-write promote at 0x80400090a4 on frame 0x4bf0000
+protofire: mq made, descriptor 11, private
+protofire: a program blocks on a pipe
+protofire: epoll made, descriptor 12, key 0x22
+protofire: signalfd made, descriptor 13, mask 0x2
+protofire: mq send delivered 1 byte(s), woke 0
+protofire: a write woke 1 blocked and 0 keyed task(s)
+protofire: process 1 placed descriptor 5 on 9
+protofire: a program blocks on a pipe
+protofire: a write woke 1 blocked and 0 keyed task(s)
+protofire: copy-on-write copy at 0x807fffd000 from frame 0x4be6000 to frame 0x4bfc000
+protofire: a program waits for process 27
+protofire: event read took 7, key 0x1f
+protofire: program ended on cpu 1
+protofire: process 27 released 14 descriptor(s)
+protofire: a wait answered status 0 for process 27
+protofire: a close woke 0 blocked and 0 keyed task(s)
+protofire: a close woke 0 blocked and 0 keyed task(s)
+protofire: program memory call 68 answered 0x1
+protofire: event made, descriptor 5, key 0x23
+protofire: signalfd made, descriptor 6, mask 0x2
+protofire: epoll made, descriptor 7, key 0x24
+protofire: event made, descriptor 8, key 0x25
+protofire: epoll added descriptor 8
+protofire: epoll wait answered 1 descriptor(s)
+protofire: process 1 placed descriptor 5 on 8
+protofire: epoll dropped a dead interest, descriptor 8
+protofire: epoll wait answered nothing on its deadline
+protofire: epoll made, descriptor 5, key 0x26
+protofire: event made, descriptor 7, key 0x27
+protofire: epoll added descriptor 7
+protofire: epoll wait answered 1 descriptor(s)
+protofire: process 1 placed descriptor 6 on 7
+protofire: epoll dropped a dead interest, descriptor 7
+protofire: epoll wait answered nothing on its deadline
+protofire: epoll made, descriptor 5, key 0x28
+protofire: event made, descriptor 6, key 0x29
+protofire: epoll added descriptor 6
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 28 inherited 7 descriptor(s)
+protofire: copy-on-write copy at 0x8040009158 from frame 0x4bf0000 to frame 0x4bf3000
+protofire: forked a process, child pid 28
+protofire: event made, descriptor 6, key 0x2a
+protofire: copy-on-write promote at 0x8040009158 on frame 0x4bf0000
+protofire: a program waits for process 28
+protofire: epoll wait answered 1 descriptor(s)
+protofire: program ended on cpu 1
+protofire: process 28 released 6 descriptor(s)
+protofire: a wait answered status 0 for process 28
+protofire: epoll wait answered 1 descriptor(s)
+protofire: a forked epoll instance read the adder's number
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 29 inherited 5 descriptor(s)
+protofire: program memory call 67 answered 0x807fffd000
+protofire: forked a process, child pid 29
+protofire: program memory call 67 answered 0x807fffc000
+protofire: a program waits for process 29
+protofire: program memory call 67 answered 0x807fffb000
+protofire: event made, descriptor 5, key 0x2b
+protofire: thread 30 started in process 29 at 0x804000035e
+protofire: a program waits for process 29
+protofire: a program sleeps until counter 704833861
+protofire: nothing runnable for this cpu, waiting
+protofire: a program woke, 1 of them
+protofire: copy-on-write copy at 0x8040009140 from frame 0x4bf0000 to frame 0x4bfd000
+protofire: event read took 5, key 0x2b
+protofire: thread 31 started in process 29 at 0x8040000700
+protofire: refused a pointer to an unmapped page at 0x807fffb000, for a write
+protofire: program memory call 68 answered 0x1
+protofire: a program waits for process 29
+protofire: program ended on cpu 1
+protofire: process 29 released 6 descriptor(s)
+protofire: a wait answered status 0 for process 29
+protofire: copy-on-write promote at 0x8040009160 on frame 0x4bf0000
+protofire: pipe made, read 5, write 6
+protofire: the parent has 0 writable-executable page(s)
+protofire: forked process 32 inherited 7 descriptor(s)
+protofire: copy-on-write copy at 0x8040009150 from frame 0x4bf0000 to frame 0x4bf3000
+protofire: forked a process, child pid 32
+protofire: a close woke 0 blocked and 0 keyed task(s)
+protofire: a program waits for process 32
+protofire: program ended on cpu 1
+protofire: process 32 released 6 descriptor(s)
+protofire: a wait answered status 0 for process 32
+protofire: a write woke 0 blocked and 0 keyed task(s)
+protofire: a close woke 0 blocked and 0 keyed task(s)
+protofire: copy-on-write promote at 0x804000915f on frame 0x4bf0000
+protofire: a child closed its own number, not its parent's
+protofire: the calls an audit found answer as documented
+protofire: program memory call 67 answered 0x807fffd000
+protofire: copy-on-write promote at 0x807ffff000 on frame 0x4be2000
+protofire: thread 33 started in process 1 at 0x80400010ff
+protofire: a program waits for process 1
+protofire: program ended on cpu 1
+protofire: a wait answered status 116 for process 1
+protofire: a thread outlived its process's main thread
+protofire: program ended on cpu 1
+protofire: process 1 released 5 descriptor(s)
+protofire: every program exited, 30 exit(s), 47385 tick(s), 324 switch(es), 4 signal delivery(ies)
+protofire: exit statuses 1 -> 116, 2 -> 0, 3 -> 0, 4 -> 139, 5 -> 23, 6 -> 23, 7 -> 9, 8 -> 112, 9 -> 114, 10 -> 90, 11 -> 87, 12 -> 87, 13 -> 87, 14 -> 89, 15 -> 91, 16 -> 92, 17 -> 93, 18 -> 94, 19 -> 95, 20 -> 0, 21 -> 96, 22 -> 0, 23 -> 0, 24 -> 0, 25 -> 23, 26 -> 23, 27 -> 0, 28 -> 0, 29 -> 0, 32 -> 0
+protofire: the timer preempted, 323 switch(es) from ticks
+protofire: parallel, programs ended on 14 non-boot cpu(s)
+protofire: task migrations 6
+protofire: task placings home 285, last process 1 on cpu 1
+protofire: address spaces reaped 30, 131072 frame(s) free
+protofire: address spaces reaped at switch = 30
+protofire: unmaps beside a thread, 1 answer(s) to the hold, 1 to the release, 0 refused
+protofire: block completion message(s) taken = 0
+protofire: network message(s) taken = 0

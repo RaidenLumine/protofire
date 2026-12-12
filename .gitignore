@@ -86,3 +86,6 @@ desktop.ini
 #
 !Cargo.lock
 !rust-toolchain.toml
+# Archived boots are evidence the gate adapter tests its required rows
+# against, not the transient logs a run leaves behind.
+!tools/xtask/src/gate/fixtures/*.log

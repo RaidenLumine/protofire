@@ -329,8 +329,10 @@ mod tests {
     //! These are why this tool is Rust.  In a shell the failure path of a gate
     //! is the one nobody runs; here it is a function call.
 
+    use crate::gate::expect_count_in_range;
     use crate::gate::expect_line;
     use crate::gate::expect_line_prefix;
+    use crate::machine::Machine;
 
     // `BANNER` is the line a boot prints, built from the same manifest field
     // as the required lines in `gate/expected/required/`.  None of these tests
@@ -417,5 +419,50 @@ mod tests {
         let log = "a\rb\r\n";
         assert!(expect_line(log, "a\rb").is_ok());
         assert!(expect_line(log, "ab").is_err());
+    }
+
+    /// The required rows have to be reachable by the matcher that reads a
+    /// real boot. `gate.rs` records two rows that went missing once; a log
+    /// kept in the tree is what proves a literal can still be matched.
+    #[test]
+    fn archived_logs_prove_every_required_row_is_reachable() {
+        let logs = [
+            (Machine::X8664, include_str!("gate/fixtures/x86_64.log")),
+            (Machine::Aarch64, include_str!("gate/fixtures/aarch64.log")),
+            (Machine::Riscv64, include_str!("gate/fixtures/riscv64.log")),
+            (
+                Machine::Riscv64Aia,
+                include_str!("gate/fixtures/riscv64-aia.log"),
+            ),
+        ];
+        for (machine, log) in logs {
+            for (expected, exact) in machine
+                .required_lines()
+                .iter()
+                .chain(machine.controller_rows().iter())
+            {
+                let outcome = if *exact {
+                    expect_line(log, expected)
+                } else {
+                    expect_line_prefix(log, expected)
+                };
+                assert_eq!(
+                    outcome,
+                    Ok(()),
+                    "{} cannot match {:?}",
+                    machine.label(),
+                    expected
+                );
+            }
+            for (prefix, low, high) in machine.baseline_rows().iter().copied() {
+                assert_eq!(
+                    expect_count_in_range(log, prefix, low, high),
+                    Ok(()),
+                    "{} is outside the calibrated range for {:?}",
+                    machine.label(),
+                    prefix
+                );
+            }
+        }
     }
 }
