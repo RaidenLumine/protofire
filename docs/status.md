@@ -4291,6 +4291,95 @@ not something a four-second boot justifies.  No code or gate line changed for
 either path; the numbers are here so the next reader does not measure them
 again from scratch.
 
+## The eight-core hot paths
+
+The two hot paths measured above came from a two-CPU boot with three programs.
+That is not the shape of a full compile, so the five paths from the later
+review were re-measured with the constants the kernel actually uses. RFC 0030
+also decided that this tree does not run glibc rustc/cargo, so the workload
+cannot be booted here. The measurement is therefore a host proxy, not a
+Protofire boot: eight threads pinned to CPUs 0 through 7, 512 cache slots,
+512 tasks, 512 path names, 20,000 operations per thread, three runs, using the
+loop shapes in `kernel/src/deferred.rs`,
+`kernel/src/scheduler/core/switch.rs`, `fs/src/pyrofs/path.rs` and the
+allocator's lock. A result below is a statement about that shape, not
+about a kernel line being slow on a real compile.
+
+Raw lines, pinned with `taskset -c 0-7`:
+
+```
+RUN 1
+BENCH008 host threads=8 ops/thread=20000 slots=512 tasks=512 cpus=8 files=512 rounds=20
+BENCH008 registry calls=160000 lock_ms=10.925 deferred_steps=274432 file_bytes=1280000 wall_ms=5984.656
+BENCH008 pid calls=160000 lock_ms=246.065 wall_ms=33.891
+BENCH008 scheduler calls=16000 scan_steps=872063 lock_ms=75.693 wall_ms=9.716
+BENCH008 path lookups=20480 comparisons=5253120 wall_ms=30.665
+BENCH008 heap_mac calls=160000 lock_ms=421.290 wall_ms=54.335
+RUN 2
+BENCH008 host threads=8 ops/thread=20000 slots=512 tasks=512 cpus=8 files=512 rounds=20
+BENCH008 registry calls=160000 lock_ms=11.788 deferred_steps=274432 file_bytes=1280000 wall_ms=5917.116
+BENCH008 pid calls=160000 lock_ms=261.714 wall_ms=34.735
+BENCH008 scheduler calls=16000 scan_steps=872090 lock_ms=77.606 wall_ms=9.999
+BENCH008 path lookups=20480 comparisons=5253120 wall_ms=32.164
+BENCH008 heap_mac calls=160000 lock_ms=441.453 wall_ms=57.033
+RUN 3
+BENCH008 host threads=8 ops/thread=20000 slots=512 tasks=512 cpus=8 files=512 rounds=20
+BENCH008 registry calls=160000 lock_ms=10.995 deferred_steps=274432 file_bytes=1280000 wall_ms=5579.467
+BENCH008 pid calls=160000 lock_ms=259.083 wall_ms=34.973
+BENCH008 scheduler calls=16000 scan_steps=872041 lock_ms=75.429 wall_ms=9.631
+BENCH008 path lookups=20480 comparisons=5253120 wall_ms=30.638
+BENCH008 heap_mac calls=160000 lock_ms=426.495 wall_ms=55.100
+```
+
+Medians of the three runs:
+
+| Path | Calls and steps | Time inside the lock | Step or call cost | Decision |
+| --- | --- | --- | --- | --- |
+| `REGISTRY` plus deferred scan | 160000 calls, 274432 scan steps | 11.0 ms | 0.069 us per call, 1.72 scan steps per call | Leave |
+| Two `current_pid` locks | 160000 calls | 259.1 ms | 1.62 us per call | Leave, revisit with a real workload |
+| Scheduler pick | 16000 calls, 872063 scan steps | 75.7 ms | 4.73 us per pick, 54.5 steps per pick | Leave |
+| PyroFS path and `read_dir` | 20480 lookups, 5253120 comparisons | not lock-bound | 256.5 comparisons per lookup, 30.7 ms for 20 rounds | Leave |
+| Heap plus two MAC locks | 160000 calls | 426.5 ms | 2.67 us per call | Leave |
+
+1. **`REGISTRY` and the write-back scan: leave.** 160000 dispatches across
+   eight threads spent 11.0 ms inside the shared lock, about 0.069 us each.
+   The 512-slot scan ran 274432 steps, 1.72 per call, from the 300-call period.
+   The harness's 5.9 s wall time is file work, not lock serialization: it read
+   1.28 MB in 20000 small-file operations per thread. Sharding the registry
+   changes the registration and dispatch interface, which needs an RFC, and
+   this measurement gives no reason to start one.
+2. **Two `current_pid` locks: leave, but name it as the next thing to watch.**
+   A pure-CPU phase with two scheduler-lock acquisitions per call spent 259 ms
+   over 160000 calls, 1.62 us each. That is larger than the registry lock
+   because no file syscall lets a thread yield between acquisitions. The
+   deferred scan's 1.72 steps per call is the cheap half. Dropping one of the
+   two reads would change what the shootdown wait is allowed to observe, which
+   is a correctness interface rather than a local optimisation, so no change
+   belongs in this issue.
+3. **Scheduler scan and `wake_blocked`: leave.** 16000 picks made 872063 steps,
+   about 54.5 per pick, with 75.7 ms total lock time, 4.73 us per pick.
+   `wake_blocked` still walks every task, and a wait queue is exactly the
+   mechanism this issue forbids introducing. This scan is the first place to
+   revisit if a task-heavy workload is ever measured on Protofire, but a
+   per-CPU run queue or a wait queue needs an RFC before code.
+4. **PyroFS path and `read_dir`: leave.** 20480 lookups over 512 names made
+   5253120 comparisons, 256.5 per lookup, and 20 rounds of lookup plus indexed
+   listing took 30.7 ms. A dentry cache needs invalidation rules for create,
+   rename and delete, which is an interface decision. Tens of milliseconds for
+   a directory far larger than the boot's does not justify those rules.
+5. **Heap, `TABLES` and MAC locks: leave.** 160000 allocate and free pairs with
+   two MAC checks spent 426.5 ms inside locks, 2.67 us per call. The `TABLES`
+   lock has the same global-mutex shape but was not exercised because the
+   harness has no fork or mmap path. The heap lock is the largest cost in this
+   proxy, yet changing allocator ownership or the two MAC checks changes
+   interfaces every syscall uses. That needs a workload on this tree and an
+   RFC, not a change made from a host proxy.
+
+No code, gate line or baseline changed for any of the five. The harness and
+the raw log are kept in `.workbuddy/measurement/issue-008/` for this session;
+the lines above are the same bytes, so the argument does not depend on a file
+outside the tree.
+
 ## The IPv6 side of the network
 
 IPv6 landed as a second address family on the same card, and the boot proves
