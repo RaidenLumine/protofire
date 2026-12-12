@@ -148,6 +148,8 @@ its status says which of the two happened.
 | [0028](0028-check-the-maintainer-map-in-p0.md) | Accepted | Check the maintainer map in p0 |
 | [0029](0029-close-the-boot-evidence-gaps.md) | Accepted | Close the boot-evidence gaps |
 | [0030](0030-keep-the-native-abi-in-protofire.md) | Accepted | Keep the native ABI in Protofire |
+| [0031](0031-run-a-bounded-multicore-load-in-the-gate.md) | Draft | Run a bounded multicore load in the gate |
+| [0032](0032-give-each-boot-case-its-own-verdict-and-watchdog.md) | Draft | Give each boot case its own verdict and watchdog |
 <!-- rfcs-table:end -->
 
 The table is generated from the documents between the two markers above.  Each
