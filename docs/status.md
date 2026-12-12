@@ -4337,12 +4337,15 @@ prefixes, and that is a measured decision: a prefix match accepts
 the counts were moved.  What the views prove is that the mount resolves to a
 filesystem that answers, not that a line was printed.
 
-The evidence is per node, not per filesystem.  `/proc/version` is read by the
-kernel's own line and `/proc/mounts` by `/bin/init` through `open` and `read`;
-`/proc/uptime` and `/proc/processes` have no boot line.  `/service` and
-`/dev` are counted, which proves that a listing answered and not that each
-entry can be read.  A synthetic filesystem is mounted by every boot; a node of
-one is verified only where a line says so.
+The evidence is per node, not per filesystem.  `/proc/version`, `/proc/uptime`
+and `/proc/processes` are read by the kernel's own lines, and `/proc/mounts` by
+`/bin/init` through `open` and `read`; `/service/clock/state` and a `/dev`
+device's `mode` are read the same way.  Each line checks the bytes against a
+fact from outside the view that served them: the build's version, a positive
+tick count, the scheduler's task count, the frozen service table or one of the
+two mode literals.  The whole-tree `/service` and `/dev` counts remain as
+separate evidence that a listing answered.  A synthetic filesystem is mounted
+by every boot; a node of one is verified only where a line says so.
 
 **`/dev` is the read-only half of the old tree's devfs.**  It answers a
 device's facts and nothing else: opening `/dev/console` and writing to it needs

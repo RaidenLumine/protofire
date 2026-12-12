@@ -229,6 +229,24 @@ pub fn read_the_service() {
     arch::serial::write_str("protofire: /service lists ");
     arch::serial::write_u32(services as u32);
     arch::serial::write_str(" service(s), installed and frozen\n");
+
+    // Read one service's state here, after `install_all` has filled the table
+    // and frozen it. The mount-time read would see an empty table and prove
+    // nothing about a service that did not exist yet.
+    arch::serial::write_str("protofire: /service/clock/state ");
+    let expected_state = if crate::service::table::is_frozen() {
+        &b"frozen\n"[..]
+    } else {
+        &b"installed\n"[..]
+    };
+    let mut buffer = [0u8; 32];
+    match node_text(&namespace, "/service/clock/state", &mut buffer) {
+        Some(count) if buffer[..count] == *expected_state => {
+            arch::serial::write_str("reads frozen\n")
+        }
+        Some(_) => arch::serial::write_str("reads another state\n"),
+        None => arch::serial::write_str("FAILED to read\n"),
+    }
 }
 
 /// Mount the three synthetic filesystems: system state, not storage.
@@ -362,10 +380,70 @@ fn read_the_virtual(namespace: &fs::MountTable) {
         Err(_) => arch::serial::write_str("FAILED to find\n"),
     }
 
+    let mut buffer = [0u8; 64];
+    arch::serial::write_str("protofire: /proc/uptime ");
+    match node_text(namespace, "/proc/uptime", &mut buffer) {
+        Some(count) if is_a_tick_count(&buffer[..count]) => {
+            arch::serial::write_str("reads a tick count\n")
+        }
+        Some(_) => arch::serial::write_str("reads other bytes than a tick count\n"),
+        None => arch::serial::write_str("FAILED to read\n"),
+    }
+
+    arch::serial::write_str("protofire: /proc/processes ");
+    let expected_processes = alloc::format!("{}\n", crate::scheduler::process_listing().len());
+    match node_text(namespace, "/proc/processes", &mut buffer) {
+        Some(count) if buffer[..count] == *expected_processes.as_bytes() => {
+            arch::serial::write_str("reads the task count\n")
+        }
+        Some(_) => arch::serial::write_str("reads other bytes than the task count\n"),
+        None => arch::serial::write_str("FAILED to read\n"),
+    }
+
+    arch::serial::write_str("protofire: /dev mode ");
+    match first_device_name(namespace) {
+        Some(device) => {
+            let path = alloc::format!("/dev/{device}/mode");
+            match node_text(namespace, &path, &mut buffer) {
+                Some(count)
+                    if buffer[..count] == *b"read-only\n" || buffer[..count] == *b"writable\n" =>
+                {
+                    arch::serial::write_str("reads a known value\n")
+                }
+                Some(_) => arch::serial::write_str("reads another value\n"),
+                None => arch::serial::write_str("FAILED to read\n"),
+            }
+        }
+        None => arch::serial::write_str("FAILED to find a device\n"),
+    }
+
     let devices = count_entries(namespace, "/dev");
     arch::serial::write_str("protofire: /dev lists ");
     arch::serial::write_u32(devices as u32);
     arch::serial::write_str(" device(s)\n");
+}
+
+/// Read a node's first bytes through the namespace a boot already holds.
+fn node_text(namespace: &fs::MountTable, path: &str, buffer: &mut [u8]) -> Option<usize> {
+    let node = namespace.lookup(path).ok()?;
+    node.read(0, buffer).ok()
+}
+
+/// The tick counter as `procfs` writes it: a positive decimal and a newline.
+fn is_a_tick_count(bytes: &[u8]) -> bool {
+    let Some(digits) = bytes.strip_suffix(b"\n") else {
+        return false;
+    };
+    !digits.is_empty() && digits.iter().all(|byte| byte.is_ascii_digit()) && digits != b"0"
+}
+
+/// The first device a `/dev` listing answers, whose mode the boot reads.
+fn first_device_name(namespace: &fs::MountTable) -> Option<alloc::string::String> {
+    let (filesystem, relative) = namespace.resolve("/dev").ok()?;
+    filesystem
+        .read_dir(&relative, 0)
+        .ok()
+        .map(|entry| entry.name)
 }
 
 /// Whether `bytes` is what `/proc/version` should say, derived from the ABI
@@ -1082,5 +1160,13 @@ mod tests {
         right.clear();
         assert!(!is_the_builds_version(b"not the build's version\n"));
         assert!(!is_the_builds_version(b""));
+    }
+
+    #[test]
+    fn the_tick_count_check_needs_a_positive_decimal() {
+        assert!(is_a_tick_count(b"123\n"));
+        assert!(!is_a_tick_count(b"0\n"));
+        assert!(!is_a_tick_count(b"12x\n"));
+        assert!(!is_a_tick_count(b"123"));
     }
 }

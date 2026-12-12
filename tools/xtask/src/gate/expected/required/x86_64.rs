@@ -589,6 +589,12 @@ pub(crate) fn lines() -> &'static [(&'static str, bool)] {
         // the counts are prefixes because what they count is the
         // machine's (four block devices on x86_64, one elsewhere).
         ("protofire: /proc/version reads back from the kernel", true),
+        // RFC 0029: the other synthetic nodes are checked against a fact
+        // from outside the view that serves them, not against themselves.
+        ("protofire: /proc/uptime reads a tick count", true),
+        ("protofire: /proc/processes reads the task count", true),
+        ("protofire: /service/clock/state reads frozen", true),
+        ("protofire: /dev mode reads a known value", true),
         // The same view through the ring-3 path: `open` and `read`
         // run under the registry's lock, which is where the node
         // used to ask the registry for its own table.
