@@ -234,18 +234,30 @@ pub fn read_the_service() {
     // and frozen it. The mount-time read would see an empty table and prove
     // nothing about a service that did not exist yet.
     arch::serial::write_str("protofire: /service/clock/state ");
-    let expected_state = if crate::service::table::is_frozen() {
-        &b"frozen\n"[..]
-    } else {
-        &b"installed\n"[..]
-    };
+    let frozen = crate::service::table::is_frozen();
     let mut buffer = [0u8; 32];
     match node_text(&namespace, "/service/clock/state", &mut buffer) {
-        Some(count) if buffer[..count] == *expected_state => {
-            arch::serial::write_str("reads frozen\n")
-        }
-        Some(_) => arch::serial::write_str("reads another state\n"),
+        Some(count) => arch::serial::write_str(service_state_outcome(frozen, &buffer[..count])),
         None => arch::serial::write_str("FAILED to read\n"),
+    }
+}
+
+/// The outcome line for the service state, named after the state it read.
+///
+/// The boot freezes the table after installing its services, so `installed`
+/// here is a defect.  Printing `reads frozen` for it would let an unfrozen
+/// boot satisfy a required row it had no right to; this line is not required,
+/// so the gate refuses that boot.  Both arms still compare the bytes with
+/// the table's own state, which is the fact from outside the view.
+fn service_state_outcome(frozen: bool, bytes: &[u8]) -> &'static str {
+    let expected: &[u8] = if frozen { b"frozen\n" } else { b"installed\n" };
+    if bytes != expected {
+        return "reads another state\n";
+    }
+    if frozen {
+        "reads frozen\n"
+    } else {
+        "reads installed, not frozen\n"
     }
 }
 
@@ -1168,5 +1180,22 @@ mod tests {
         assert!(!is_a_tick_count(b"0\n"));
         assert!(!is_a_tick_count(b"12x\n"));
         assert!(!is_a_tick_count(b"123"));
+    }
+
+    #[test]
+    fn the_service_state_line_names_the_state_it_read() {
+        assert_eq!(service_state_outcome(true, b"frozen\n"), "reads frozen\n");
+        assert_eq!(
+            service_state_outcome(false, b"installed\n"),
+            "reads installed, not frozen\n"
+        );
+        assert_eq!(
+            service_state_outcome(true, b"installed\n"),
+            "reads another state\n"
+        );
+        assert_eq!(
+            service_state_outcome(false, b"frozen\n"),
+            "reads another state\n"
+        );
     }
 }
