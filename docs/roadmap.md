@@ -629,6 +629,13 @@ against the record -- not a commit that serves the number.
   `OutOfMemory` instead.  Lifting it means moving the array off the stack and
   re-measuring all four machines, which is an RFC against this record and not a
   commit that serves a number.
+- **Serving the Linux ABI in Protofire.** Native numbering is the contract
+  every program and fixture here uses, and Ciallo already serves contest ELFs
+  through a per-task Linux mode, LoongArch64 and four follow-up fixes. This
+  tree is the research base; contest compatibility, dynamic linking and
+  contest `/proc` semantics belong to the fork. A backport is a new RFC against
+  this record, and [RFC 0030](rfcs/0030-keep-the-native-abi-in-protofire.md)
+  names the three routes and their costs.
 
 ### Not in this tree
 

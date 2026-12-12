@@ -7,6 +7,11 @@ It is an independent kernel.  Other systems are read for what they got right and
 not treated as the authority: where this tree follows a convention, the reason
 is in the file that follows it.
 
+Its syscall ABI is its own.  Protofire is the research base, not the contest
+kernel: Ciallo is the fork that serves Linux ELFs and carries LoongArch64.
+[RFC 0030](docs/rfcs/0030-keep-the-native-abi-in-protofire.md) records why the
+two roles stay apart and what would have to change to reverse that.
+
 ## Building and running
 
 Linux, x86_64.  One development host is supported and `rust-toolchain.toml` says
