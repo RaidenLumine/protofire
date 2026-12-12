@@ -488,7 +488,17 @@ impl VNode for FatVNode {
         let current_size = self.file_size.load(Ordering::Relaxed) as usize;
 
         // The bytes before `offset` are the file's; the write overlays them.
-        let new_end = offset as usize + buffer.len();
+        // FAT32 stores a file's size in 32 bits, so an extent that does not fit
+        // there cannot be represented on disk.  Validate before reading or
+        // resizing: a wrapped offset would otherwise resize to a small value
+        // and then underflow the copy's length calculation.
+        let off = usize::try_from(offset).map_err(|_| Error::InvalidArgument)?;
+        let new_end = off
+            .checked_add(buffer.len())
+            .ok_or(Error::InvalidArgument)?;
+        if new_end > u32::MAX as usize {
+            return Err(Error::InvalidArgument);
+        }
         let final_size = new_end.max(current_size);
 
         let mut data = if current_size > 0 && start_cluster >= FIRST_DATA_CLUSTER {
@@ -501,8 +511,10 @@ impl VNode for FatVNode {
             data.resize(final_size, 0);
         }
 
-        let copy_len = buffer.len().min(data.len() - offset as usize);
-        data[offset as usize..offset as usize + copy_len].copy_from_slice(&buffer[..copy_len]);
+        // `data` was extended to `final_size`, which is at least `new_end`,
+        // so subtracting the validated `off` here cannot underflow.
+        let copy_len = buffer.len().min(data.len() - off);
+        data[off..off + copy_len].copy_from_slice(&buffer[..copy_len]);
 
         let new_start = fs.write_file_data_extend(start_cluster, &data)?;
 

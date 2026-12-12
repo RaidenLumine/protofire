@@ -513,7 +513,19 @@ impl VNode for ExfatVNode {
         let current_size = *self.valid_data_length.lock();
         let no_fat_chain = *self.no_fat_chain.lock();
 
-        let new_end = offset + buffer.len() as u64;
+        // The stream's lengths are 64-bit, but this driver materialises the
+        // file in a Vec to overlay the write.  A caller's offset can be larger
+        // than usize, and adding a buffer to it can wrap, so validate both
+        // before allocating or slicing.  `isize::MAX` is the largest Vec a
+        // host can hold.
+        let off = usize::try_from(offset).map_err(|_| Error::InvalidArgument)?;
+        let new_end = off
+            .checked_add(buffer.len())
+            .ok_or(Error::InvalidArgument)?;
+        if new_end > isize::MAX as usize {
+            return Err(Error::InvalidArgument);
+        }
+        let new_end = new_end as u64;
         let final_size = new_end.max(current_size);
 
         // The bytes before `offset` are the file's; the write overlays them.
@@ -525,7 +537,9 @@ impl VNode for ExfatVNode {
         if final_size as usize > data.len() {
             data.resize(final_size as usize, 0);
         }
-        data[offset as usize..offset as usize + buffer.len()].copy_from_slice(buffer);
+        // `data` was extended to at least `new_end`, so this slice is in
+        // bounds; `off` is the validated offset from above.
+        data[off..off + buffer.len()].copy_from_slice(buffer);
 
         let written = fs.write_cluster_data(self.first_cluster, offset, buffer)?;
 

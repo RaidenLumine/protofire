@@ -154,6 +154,25 @@ fn a_written_file_reads_back_its_bytes() {
     assert_eq!(&buf[..n], b"Hello exFAT!");
 }
 
+/// An unrepresentable write offset is refused before the file or its stream
+/// entry moves, so the bytes already on the volume stay readable.
+#[test]
+fn a_write_at_u64_max_does_not_change_the_file() {
+    use abi::Error;
+
+    let volume = mounted();
+    let vnode = volume.create_file("/overflow.txt").expect("create_file");
+    vnode.write(0, b"seed").expect("write");
+
+    let result = vnode.write(u64::MAX, &[7]);
+    assert!(matches!(result, Err(Error::InvalidArgument)));
+    assert_eq!(vnode.size(), 4);
+
+    let mut buf = [0u8; 8];
+    let n = vnode.read(0, &mut buf).expect("read");
+    assert_eq!(&buf[..n], b"seed", "the refused write left no bytes");
+}
+
 /// A directory created and found through the lookup.
 #[test]
 fn a_directory_created_and_found() {

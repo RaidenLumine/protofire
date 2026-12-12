@@ -778,8 +778,19 @@ impl VNode for TmpFsVNode {
                 _ => return Err(Error::InvalidArgument),
             };
 
-            let off = offset as usize;
-            let write_end = off + buffer.len();
+            // A caller's offset is a u64 and need not fit in a usize, and even
+            // one that fits can wrap when the buffer is added.  Refuse both
+            // before any resize: a wrapped end would resize to a small value
+            // and then panic on the slice, or ask for an impossible allocation.
+            // `isize::MAX` is the largest allocation a Vec can hold, so a write
+            // beyond it cannot be served whatever the volume's quota says.
+            let off = usize::try_from(offset).map_err(|_| Error::InvalidArgument)?;
+            let write_end = off
+                .checked_add(buffer.len())
+                .ok_or(Error::InvalidArgument)?;
+            if write_end > isize::MAX as usize {
+                return Err(Error::InvalidArgument);
+            }
             let old_len = data.len();
 
             let new_used = if write_end > data.len() {
@@ -1079,6 +1090,21 @@ mod tests {
         // Writing more than max_size should fail.
         let result = vnode.write(0, &[0u8; 20]);
         assert!(matches!(result, Err(Error::OutOfMemory)));
+    }
+
+    #[test]
+    fn tmpfs_a_write_at_u64_max_is_refused_without_changing_the_file() {
+        let vol = setup();
+        let vnode = vol.create_file("/overflow").expect("create file");
+        vnode.write(0, b"seed").expect("the first write");
+
+        let result = vnode.write(u64::MAX, &[7]);
+        assert!(matches!(result, Err(Error::InvalidArgument)));
+        assert_eq!(vnode.size(), 4);
+
+        let mut buf = vec![0u8; 8];
+        let n = vnode.read(0, &mut buf).expect("read");
+        assert_eq!(&buf[..n], b"seed");
     }
 
     #[test]

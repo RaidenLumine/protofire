@@ -179,6 +179,25 @@ fn a_write_in_the_middle_keeps_the_bytes_around_it() {
     );
 }
 
+/// An offset a caller cannot represent is refused before the write touches
+/// the file: no resize, no disk write, no directory entry change.
+#[test]
+fn a_write_at_u64_max_does_not_change_the_file() {
+    use abi::Error;
+
+    let volume = mounted();
+    let node = volume.create_file("/overflow.txt").expect("a create");
+    node.write(0, b"seed").expect("the first write");
+
+    let result = node.write(u64::MAX, &[7]);
+    assert!(matches!(result, Err(Error::InvalidArgument)));
+    assert_eq!(node.size(), 4);
+
+    let mut buffer = [0_u8; 8];
+    let read = node.read(0, &mut buffer).expect("a read");
+    assert_eq!(&buffer[..read], b"seed", "the refused write left no bytes");
+}
+
 /// Directories: created, listed, a file made inside one, and the listing
 /// answers with the names the volume holds.
 #[test]
