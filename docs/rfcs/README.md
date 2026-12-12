@@ -146,6 +146,7 @@ its status says which of the two happened.
 | [0026](0026-build-boot-programs-from-their-intent.md) | Accepted | Build the boot programs from their intent |
 | [0027](0027-promote-prose-rules-into-p0-gates.md) | Accepted | Promote prose rules into p0 gates |
 | [0028](0028-check-the-maintainer-map-in-p0.md) | Accepted | Check the maintainer map in p0 |
+| [0029](0029-close-the-boot-evidence-gaps.md) | Accepted | Close the boot-evidence gaps |
 <!-- rfcs-table:end -->
 
 The table is generated from the documents between the two markers above.  Each
