@@ -158,6 +158,17 @@ pub(crate) fn check(machine: Machine, profile: &str, timeout: u64) -> Result<()>
         }
     }
 
+    // Calibrated ranges, for the counts whose scale matters as well as
+    // whether they are nonzero. Each range belongs to the machine whose
+    // five boots measured it, next to the other evidence for that image.
+    for (prefix, low, high) in machine.baseline_rows().iter().copied() {
+        if let Err(problem) = expect_count_in_range(&log, prefix, low, high) {
+            let mut message = String::new();
+            writeln!(message, "check failed: {problem}")?;
+            bail!("{message}");
+        }
+    }
+
     // A line that has to appear more than once.
     //
     // The required-lines list can say "this line exists"; it cannot say "and it
@@ -255,6 +266,32 @@ fn leading_count(tail: &str) -> Option<usize> {
         .next()
         .filter(|digits| !digits.is_empty())
         .and_then(|digits| digits.parse().ok())
+}
+
+/// Require a counted line's value to stay in a calibrated range.
+///
+/// The nonzero check above answers "did this happen"; this one answers
+/// "did its scale change". Both use `leading_count`, so a prefix that names
+/// a line and a prefix whose value is compared cannot disagree about where
+/// the number starts.
+fn expect_count_in_range(
+    log: &str,
+    prefix: &str,
+    low: usize,
+    high: usize,
+) -> std::result::Result<(), String> {
+    let seen = log
+        .lines()
+        .map(|line| line.trim_end_matches('\r'))
+        .find_map(|line| line.strip_prefix(prefix))
+        .and_then(leading_count);
+    match seen {
+        Some(count) if (low..=high).contains(&count) => Ok(()),
+        Some(count) => Err(format!(
+            "the count after {prefix:?} is {count}, outside {low}..={high}"
+        )),
+        None => Err(format!("no countable line starts with {prefix:?}")),
+    }
 }
 
 /// Whether a serial log has a line starting with `prefix`.

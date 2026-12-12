@@ -409,6 +409,31 @@ impl Machine {
         }
     }
 
+    /// Counters whose value has to stay in a calibrated range.
+    ///
+    /// A nonzero row answers whether a step ran; it cannot see a count that
+    /// drifted by an order of magnitude. RFC 0029 adds a range only after
+    /// five boots of the same machine stayed inside it, with at least
+    /// twenty percent headroom on each side of the observed values. The
+    /// ranges are per machine because a frame pool and a device list are
+    /// properties of the image, not of the gate.
+    pub(crate) fn baseline_rows(self) -> &'static [(&'static str, usize, usize)] {
+        match self {
+            Self::X8664 => &[
+                ("protofire: frame pool ", 104_857, 157_287),
+                ("protofire: services installed = ", 1, 3),
+                ("protofire: /service lists ", 1, 3),
+                ("protofire: /dev lists ", 4, 6),
+            ],
+            _ => &[
+                ("protofire: frame pool ", 13_107, 19_661),
+                ("protofire: services installed = ", 1, 3),
+                ("protofire: /service lists ", 1, 3),
+                ("protofire: /dev lists ", 1, 3),
+            ],
+        }
+    }
+
     /// Lines the log has to contain more than once, and how many.
     ///
     /// A separate list from [`Machine::required_lines`] because it answers a

@@ -767,11 +767,13 @@ reason:
   collects discontiguous memory banks and has no CPU-to-node mapping.
 - **The measurement machinery** -- heartbeat, workload, perf baseline -- is
   partly replaced by `tools/xtask`'s gate, which asserts exact counter lines
-  from outside the machine.  It is **not** fully replaced: the old design
-  compared counters against a recorded baseline with a per-row tolerance, and
-  this tree has no such file.  That is a real difference and it is stated
-  rather than glossed: what exists is a stronger check on the lines that are
-  asserted and a weaker one on the ones that are not.
+  from outside the machine. RFC 0029 adds a per-machine range for four
+  counters whose value stayed fixed across five boots: the frame pool, the
+  installed service count, the `/service` listing and the `/dev` listing.
+  The other counters remain nonzero rows; a count whose five boots cannot
+  hold a range with twenty percent headroom is still a weaker check than the
+  old design's recorded baseline, and stays that way rather than acquiring a
+  guessed tolerance.
 
 **Drivers** (old `drivers/`).  The standalone PS/2 keyboard (27K) and mouse
 (7K) drivers.  This tree's input arrives through the virtio input crate and the
