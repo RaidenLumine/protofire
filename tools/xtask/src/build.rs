@@ -104,6 +104,34 @@ const SERVICE_MANAGER_PATH: &str = "/system/bin/service_manager";
 /// passed on a machine where an earlier manual build had left the file.
 const INIT_PROFILE: &str = "release";
 
+/// Which program the kernel execs first, and how many CPUs the image gets.
+///
+/// The kernel's first path is a compile-time constant, so a load boot selects
+/// its program by placing the load ELF at `INIT_PATH` in a variant image: the
+/// normal boot's image, its log and its `-smp 2` stay byte-for-byte the same.
+/// The load boot asks for four CPUs, which every machine can start, so the
+/// cases contend on more than one hart.
+#[derive(Clone, Copy)]
+pub(crate) enum BootMode {
+    /// The shipped boot: `init` at `INIT_PATH`, two CPUs.
+    Normal,
+    /// The load boot: the load program at `INIT_PATH`, four CPUs.
+    Load,
+}
+
+impl BootMode {
+    fn smp(self) -> u8 {
+        match self {
+            Self::Normal => 2,
+            Self::Load => 4,
+        }
+    }
+
+    fn is_load(self) -> bool {
+        matches!(self, Self::Load)
+    }
+}
+
 /// The linker script every machine's `init` is linked with.
 ///
 /// One constant, and not a per-machine table: the script carries no machine
@@ -202,7 +230,15 @@ pub(crate) fn run(
     timeout: u64,
     log: Option<&Path>,
 ) -> Result<Boot> {
-    run_inner(machine, profile, timeout, log, None)
+    run_inner(machine, profile, timeout, log, None, BootMode::Normal)
+}
+
+/// Boot a machine with the load program as its first process on four CPUs.
+///
+/// The returned log is what the per-case verdict matcher reads; everything
+/// else about the boot, including the deadline rule, is `run`'s.
+pub(crate) fn run_load(machine: Machine, profile: &str, timeout: u64) -> Result<Boot> {
+    run_inner(machine, profile, timeout, None, None, BootMode::Load)
 }
 
 /// Boot a machine, and run `during` once a chosen line appears in its log.
@@ -219,7 +255,14 @@ pub(crate) fn run_with_hotplug(
     timeout: u64,
     wait_for: &str,
 ) -> Result<crate::hotplug::HotplugReport> {
-    let boot = run_inner(machine, profile, timeout, None, Some(wait_for))?;
+    let boot = run_inner(
+        machine,
+        profile,
+        timeout,
+        None,
+        Some(wait_for),
+        BootMode::Normal,
+    )?;
     Ok(crate::hotplug::HotplugReport { log: boot.log })
 }
 
@@ -229,6 +272,7 @@ fn run_inner(
     timeout: u64,
     log: Option<&Path>,
     hotplug_after: Option<&str>,
+    mode: BootMode,
 ) -> Result<Boot> {
     build(machine, profile)?;
 
@@ -361,38 +405,54 @@ fn run_inner(
     // its own filesystem.  A PyroFS image built on the host from the same crate
     // the kernel mounts, the disk file is the delivery channel, and the
     // kernel's `format_if_empty` finds it already a volume.
+    // The first program is `init` on a normal boot and `load` on a load boot.
+    // Both are placed at `INIT_PATH`, the path the kernel execs from its
+    // compile-time constant; whichever is not first is still built so the two
+    // images differ only in which bytes that one path holds.  A load boot puts
+    // `init` at its own path too, so the load program could spawn it, but the
+    // program does not: the verdict lines are the load's alone.
     let init = build_program(machine, "init")?;
     let shell = build_program(machine, "shell")?;
     let service_manager = build_program(machine, "service_manager")?;
-    let volume = fs::pyrofs::PyroFs::build_image(
-        VOLUME_LABEL,
-        &[
-            fs::pyrofs::ImageEntry {
-                path: GREETING_PATH,
-                data: GREETING_CONTENT,
-            },
-            fs::pyrofs::ImageEntry {
-                path: INIT_PATH,
-                data: &init,
-            },
-            fs::pyrofs::ImageEntry {
-                path: SHELL_PATH,
-                data: &shell,
-            },
-            fs::pyrofs::ImageEntry {
-                path: SERVICE_MANAGER_PATH,
-                data: &service_manager,
-            },
-        ],
-    )
-    .map_err(|error| anyhow!("building the PyroFS volume failed: {error:?}"))?;
+    let load = if mode.is_load() {
+        Some(build_program(machine, "load")?)
+    } else {
+        None
+    };
+    let first = load.as_ref().unwrap_or(&init);
+    let volume_entries = [
+        fs::pyrofs::ImageEntry {
+            path: GREETING_PATH,
+            data: GREETING_CONTENT,
+        },
+        fs::pyrofs::ImageEntry {
+            path: INIT_PATH,
+            data: first,
+        },
+        fs::pyrofs::ImageEntry {
+            path: SHELL_PATH,
+            data: &shell,
+        },
+        fs::pyrofs::ImageEntry {
+            path: SERVICE_MANAGER_PATH,
+            data: &service_manager,
+        },
+    ];
+    let volume = fs::pyrofs::PyroFs::build_image(VOLUME_LABEL, &volume_entries)
+        .map_err(|error| anyhow!("building the PyroFS volume failed: {error:?}"))?;
     let mut disk_bytes = vec![0u8; DISK_BYTES];
     let volume_len = volume.len().min(DISK_BYTES);
     disk_bytes[..volume_len].copy_from_slice(&volume[..volume_len]);
     std::fs::write(&disk, disk_bytes.as_slice())
         .with_context(|| format!("creating the disk at {}", disk.display()))?;
-    let machine_arguments =
-        machine.qemu_arguments(&disk, &nvme_disk, &sata_disk, &usb_disk, &audio_path);
+    let machine_arguments = machine.qemu_arguments(
+        &disk,
+        &nvme_disk,
+        &sata_disk,
+        &usb_disk,
+        &audio_path,
+        mode.smp(),
+    );
     if machine_arguments.is_empty() {
         bail!(
             "{} has no boot arguments yet: its image cannot be booted, so there is \

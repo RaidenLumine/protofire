@@ -15,7 +15,7 @@ directories.
 
 **A shelf** is a directory that groups crates of one kind.  It has no
 manifest, compiles nothing, and means nothing to the gates.  `drivers/` and
-`libs/` each hold thirteen crates; `apps/` holds three and `arch/` four.  The
+`libs/` each hold thirteen crates; `apps/` holds four and `arch/` four.  The
 crate-tests census (`scripts/crate-tests-baseline.txt`) is the count of what
 is actually in the workspace.  Moving a crate between shelves changes
 addresses and nothing else, which is how `devices/` appeared and `ipc` joined
@@ -27,7 +27,7 @@ but the file headers.
 | `arch/` | 4 |
 | `drivers/` | 13 |
 | `libs/` | 13 |
-| `apps/` | 3 |
+| `apps/` | 4 |
 
 `scripts/check-docs-inventory.sh` compares the table with the manifests a
 shelf actually holds, so the map above has to move when a crate does.
@@ -79,7 +79,7 @@ protofire/
 │                    irq, paging, profiler, rights, sync, unicode
 │
 │   ring 3
-├── apps/            shelf: init/, shell/, service_manager/
+├── apps/            shelf: init/, shell/, service_manager/, load/
 │
 │   the tree's own operations
 ├── docs/            the documents: status, roadmap, architecture,

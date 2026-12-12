@@ -1,0 +1,19 @@
+[package]
+name = "load"
+description = "a bounded multicore load with per-case verdicts, as a ring-3 program"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+
+# The ABI a program calls, and only a bare-metal build calls it: a host has no
+# traps to make a call through, and the verdict logic is tested on the host
+# without it.  The manifest says which build names the crate rather than
+# leaving `cargo` to warn.
+[target.'cfg(target_os = "none")'.dependencies]
+user_abi = { path = "../../user_abi" }
+
+[lints]
+workspace = true

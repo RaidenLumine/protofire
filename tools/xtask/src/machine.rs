@@ -171,6 +171,7 @@ impl Machine {
         sata_disk: &Path,
         usb_disk: &Path,
         audio: &Path,
+        smp: u8,
     ) -> Vec<String> {
         let mut arguments = match self {
             // A disk is part of the machine the gate boots: the boot prefers a
@@ -183,13 +184,13 @@ impl Machine {
                 "q35".to_string(),
                 "-cpu".to_string(),
                 "max".to_string(),
-                // Two CPUs, so the boot's INIT-SIPI start runs: the boot asks
-                // the firmware configuration interface how many exist and
-                // starts the rest, and a gate that booted one CPU would never
-                // exercise the start.  The same argument aarch64's `-smp 2`
-                // and riscv64's make.
+                // More than one CPU, so the boot's INIT-SIPI start runs: the
+                // boot asks the firmware configuration interface how many
+                // exist and starts the rest, and a gate that booted one CPU
+                // would never exercise the start.  A normal boot gets two,
+                // the load boot four; both are within this machine's range.
                 "-smp".to_string(),
-                "2".to_string(),
+                smp.to_string(),
                 "-m".to_string(),
                 "512M".to_string(),
                 "-drive".to_string(),
@@ -303,12 +304,12 @@ impl Machine {
                 "virt".to_string(),
                 "-cpu".to_string(),
                 "max".to_string(),
-                // Two cores, so the boot's PSCI start runs: the tree lists what
-                // the firmware cold-booted and asks the firmware for the rest,
-                // and a gate that booted one core would never exercise the
-                // call.  The same argument riscv64's `-smp 2` makes.
+                // More than one core, so the boot's PSCI start runs: the tree
+                // lists what the firmware cold-booted and asks the firmware
+                // for the rest, and a gate that booted one core would never
+                // exercise the call.  Two on a normal boot, four on a load.
                 "-smp".to_string(),
-                "2".to_string(),
+                smp.to_string(),
                 "-m".to_string(),
                 "512M".to_string(),
                 "-drive".to_string(),
@@ -330,10 +331,10 @@ impl Machine {
             // generic CPU is what the device tree describes; the disk rides the
             // PCIe bus, which is the same `virtio-blk-pci` the other two
             // machines are given and the same modern-only interface request.
-            // `-smp 2` because the boot starts the machine's second hart, the
-            // tree lists what the firmware
-            // cold-booted and asks the firmware for the rest, and a gate that
-            // booted one hart would never exercise the start.
+            // More than one hart because the boot starts the machine's second
+            // one: the tree lists what the firmware cold-booted and asks the
+            // firmware for the rest, and a gate that booted one hart would
+            // never exercise the start.  Two on a normal boot, four on a load.
             Self::Riscv64 | Self::Riscv64Aia => {
                 // The two machines differ in **one argument**, and that is the
                 // point: the same image, the same firmware, the same disk.  A
@@ -351,7 +352,7 @@ impl Machine {
                     "-cpu".to_string(),
                     "rv64".to_string(),
                     "-smp".to_string(),
-                    "2".to_string(),
+                    smp.to_string(),
                     "-m".to_string(),
                     "512M".to_string(),
                     "-drive".to_string(),

@@ -75,7 +75,12 @@ The tiers accumulate: each one runs everything below it and adds its own.
   recent -- xfs, erofs, f2fs and squashfs -- each found a layout the driver had
   misread since it was written.  A caller can decline them with
   `VERIFY_NO_JUDGES=1`, which `scripts/ci.sh` does because a runner installs no
-  `exfatprogs`; the run then prints that it declined them.
+  `exfatprogs`; the run then prints that it declined them.  Between clippy and
+  the judges there is one **load boot** per image: a native program forks,
+  walks paths, churns pages and round-trips files on four CPUs, with a begin
+  and one terminal line per case and a monotonic budget from RFC 0032.  The
+  gate names the case that failed rather than reporting a wall of log; a
+  caller declines it with `VERIFY_NO_LOAD=1`, printed as a decline.
 
 The gate requires the boot for a reason no other tier can cover: every runtime
 defect this tree has had would have passed a gate that never ran an image.  It

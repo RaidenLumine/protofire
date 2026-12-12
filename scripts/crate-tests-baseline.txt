@@ -57,6 +57,7 @@ inflate               795    8
 ipc                   343    9
 irq                   462   12
 kernel              62658  351
+load                  803    6
 memory               1871   35 # fault_profiler removed: its feature was never enabled and every counter was read only by its own tests
 net                 23735  337 # the protocols a machine configures and names itself with, beside the ones it carries: DHCP's four messages, DNS's query and answer, and the prefix a router lets a host configure itself from, each with the host tests a boot cannot isolate
 netdev                137    3

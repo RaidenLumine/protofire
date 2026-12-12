@@ -545,4 +545,17 @@ impl Machine {
             Self::Riscv64 | Self::Riscv64Aia => required::riscv64::lines(),
         }
     }
+
+    /// The cases a load boot must run to a verdict, by name.
+    ///
+    /// All four machines run the same load program, so the list is shared; it
+    /// stays a method on `Machine` so a machine that cannot run one of the
+    /// cases can later name a shorter list without changing the matcher.  The
+    /// expected count is the list's length, and `check_cases` rejects a boot
+    /// whose summary reports fewer (a case was dropped) or more (a case
+    /// appeared that the gate did not name).
+    pub(crate) fn timed_cases(self) -> &'static [&'static str] {
+        let _ = self;
+        &["fork-wait", "file-roundtrip", "path-walk", "alloc-churn"]
+    }
 }

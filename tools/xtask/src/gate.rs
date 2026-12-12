@@ -48,8 +48,12 @@ use anyhow::Result;
 use anyhow::bail;
 
 use crate::build::run;
+use crate::build::run_load;
 use crate::machine::Machine;
 
+use cases::check_cases;
+
+mod cases;
 mod evidence;
 mod expected;
 
@@ -228,12 +232,56 @@ pub(crate) fn check(machine: Machine, profile: &str, timeout: u64) -> Result<()>
     Ok(())
 }
 
+/// Boot one machine's load program and require every named case to pass.
+///
+/// A separate check from `check`, not a row inside it: the load needs four
+/// CPUs and minutes, while the normal boot stays short and must print its
+/// required lines byte for byte.  Applying RFC 0032's matcher to one boot's
+/// log means a case that hung is named, and a case that was never wired in is
+/// caught by the summary count rather than passing on absent evidence.
+pub(crate) fn check_load(machine: Machine, profile: &str, timeout: u64) -> Result<()> {
+    let cases = machine.timed_cases();
+    let boot = run_load(machine, profile, timeout)?;
+    let outcome = check_cases(&boot.log, cases);
+    match outcome {
+        Ok(summary) => {
+            // Print each named case's verdict, not only the count.  A green
+            // summary alone cannot say which cases the check actually read,
+            // and the record of a load boot quotes these lines.  The count
+            // stays on the same line so a reader sees the agreement between
+            // the rows and the total.
+            for name in cases {
+                let line = format!("protofire: case {name} pass");
+                if expect_line(&boot.log, &line).is_ok() {
+                    println!("check-load case: {name} pass");
+                }
+            }
+            println!(
+                "check-load passed: {} ({}) {summary}",
+                machine.label(),
+                machine.triple()
+            );
+            Ok(())
+        }
+        Err(verdicts) => {
+            // The matcher's message already carries the per-case verdicts and
+            // the whole log.  Prefix the machine so a gate running four boots
+            // says which one failed before the reader reaches the cases.
+            bail!(
+                "check-load failed for {} ({}):\n{verdicts}",
+                machine.label(),
+                machine.triple()
+            );
+        }
+    }
+}
+
 /// Whether a serial log contains a line, exactly.
 ///
 /// The comparison is against whole lines with trailing carriage returns
 /// removed.  The serial writer emits `\r\n` because the reader is a terminal,
 /// and a check that required the `\r` would fail the moment the sink changed,
-/// /// the byte is not what the gate is about.  Whole-line equality rather than
+/// the byte is not what the gate is about.  Whole-line equality rather than
 /// a substring, on the other hand, is: `<expected>` inside a longer line is a
 /// different line, and a log that printed `garbage <expected>` has not printed
 /// `<expected>`.

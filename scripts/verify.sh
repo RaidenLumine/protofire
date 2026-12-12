@@ -37,6 +37,7 @@
 #   VERIFY_TIER=p3 sh scripts/verify.sh
 #   VERIFY_NO_BOOT=1 sh scripts/verify.sh p3   # the floor without an image
 #   VERIFY_NO_JUDGES=1 sh scripts/verify.sh p3 # the floor without a foreign judge
+#   VERIFY_NO_LOAD=1 sh scripts/verify.sh p3   # the floor without the load boot
 
 set -eu
 
@@ -86,6 +87,11 @@ NO_BOOT="${VERIFY_NO_BOOT:-0}"
 # reason: they need tools a runner does not install.  The variable is read
 # here so `run_p3` can name it, and `scripts/ci.sh` is the caller that sets it.
 NO_JUDGES="${VERIFY_NO_JUDGES:-0}"
+
+# The load boot is declined the same way: it runs four machines for minutes,
+# which a runner may not spare.  The p3 line it prints names the decline, so a
+# green gate that never ran a load is not read as one that did.
+NO_LOAD="${VERIFY_NO_LOAD:-0}"
 
 step() {
     printf '==> verify[%s]: %s\n' "$VERIFY_TIER" "$1"
@@ -359,6 +365,24 @@ run_p3() {
         cargo clippy --offline -p kernel --target "$machine" --all-features -- -D warnings \
             || fail "clippy for $machine"
     done
+
+    # The load boot: one native program on four CPUs, with a per-case verdict
+    # and watchdog instead of a score.  It is a separate step with a longer
+    # deadline because the short boot's log must stay byte-for-byte the same
+    # and minutes of contention must not hide a boot failure.  `VERIFY_NO_LOAD`
+    # declines it, saying so, the way the boot and the judges are declined.
+    if [ "$NO_LOAD" = "1" ]; then
+        step "load boot declined (VERIFY_NO_LOAD=1)"
+        printf 'verify[%s]: load boot declined (VERIFY_NO_LOAD=1), this run checked no cases\n' \
+            "$VERIFY_TIER"
+    else
+        for machine in $BOOTABLE_MACHINES; do
+            step "cargo xtask check-load --machine $machine"
+            cargo run --offline --quiet -p xtask -- check-load --machine "$machine" \
+                --timeout 180 \
+                || fail "the load cases did not pass on $machine"
+        done
+    fi
 
     # The foreign judges: one per format, each mounting a volume the format's
     # own tool made and handing the result to that tool's checker.

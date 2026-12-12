@@ -36,6 +36,7 @@ use clap::Parser;
 use crate::build::build;
 use crate::build::run;
 use crate::gate::check;
+use crate::gate::check_load;
 use crate::hotplug::hotplug;
 use crate::machine::Machine;
 
@@ -85,6 +86,19 @@ enum Commands {
         #[arg(long, default_value_t = 60)]
         timeout: u64,
     },
+    /// Boot a machine's load program and check its per-case verdicts.
+    ///
+    /// A separate boot from `check`: four CPUs and a longer deadline, with the
+    /// load program as the first process.  The normal boot stays short.
+    CheckLoad {
+        #[arg(long, value_enum, default_value = "x86_64")]
+        machine: Machine,
+        #[arg(long, default_value = "debug")]
+        profile: String,
+        /// How long to let the load run, in seconds.
+        #[arg(long, default_value_t = 180)]
+        timeout: u64,
+    },
     /// Boot one machine, unplug its USB stick and plug it back.
     ///
     /// Its own command rather than a step of `check`, and the reason is
@@ -124,6 +138,11 @@ fn main() -> Result<()> {
             profile,
             timeout,
         } => check(machine, &profile, timeout),
+        Commands::CheckLoad {
+            machine,
+            profile,
+            timeout,
+        } => check_load(machine, &profile, timeout),
         Commands::Hotplug {
             machine,
             profile,

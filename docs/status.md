@@ -4380,6 +4380,42 @@ the raw log are kept in `.workbuddy/measurement/issue-008/` for this session;
 the lines above are the same bytes, so the argument does not depend on a file
 outside the tree.
 
+## The load boot's four cases
+
+RFCs 0031 and 0032 put a bounded native load in p3: one program forks and
+waits, round-trips a file, walks a directory of files and churns mapped pages,
+each with a begin line, one terminal line and its own monotonic budget. One
+boot per image, four CPUs, `check-load --machine <m>`:
+
+```
+check-load case: fork-wait pass
+check-load case: file-roundtrip pass
+check-load case: path-walk pass
+check-load case: alloc-churn pass
+check-load passed: <machine> 4 of 4 cases passed
+```
+
+That same four-line verdict, all pass, came from x86_64, aarch64, riscv64 and
+riscv64-aia; each boot is one log, and the summary is that log's own count,
+not a number carried across runs. A fixture test removes one case's terminal
+line and the matcher names that case, so a wall of green text cannot stand in
+for a verdict.
+
+The budget is calibrated, not guessed. One instrumented x86_64 boot printed
+each case's monotonic elapsed seconds: fork-wait 5, file-roundtrip 5,
+path-walk 0, alloc-churn 12. The 30-second per-case budget leaves more than
+twice the slowest observation. A case that reaches it is stalled, not merely
+slow.
+
+The load found two defects a short boot would not. Fork-wait first parked
+the parent on its own pid: it passed a child's byte-slot mark to
+`wait_process_of`, and mark 1 is the parent, so the case never terminated.
+File-roundtrip then made the third create/remove cycle underflow a directory's
+nlink in `fs/src/tmpfs.rs`, because removing any node charged the parent as
+if it were a directory; the comment beside the charge already said only a
+directory should. Both are fixed in this tree, each with a regression test
+that fails when the fix is reverted.
+
 ## The IPv6 side of the network
 
 IPv6 landed as a second address family on the same card, and the boot proves
