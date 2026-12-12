@@ -4241,6 +4241,26 @@ sweep.  The count moves with the boot's program count, and this paragraph names
 the number the gate reads today rather than the ten it read when the rule
 landed.
 
+The last two hot paths from the performance review were measured and left
+alone.  A temporary counter in `epoll::registered` and in `net::pump`, removed
+after the run, reported one x86_64 boot:
+
+```
+BENCH epoll registered calls 44 instances 4
+BENCH net pump calls 781 bytes 1182434
+```
+
+The boot took 40418 ticks at 100 microseconds each, about four seconds.
+Forty-four calls cloned four instances in total, so most expiry passes found
+an empty registration list; a cached iterator would add invalidation to a
+list nobody is asking about.  The pump's 781 calls allocated 1514 bytes each,
+about 1.18 MB across the whole boot.  That is a real count but not a sustained
+server workload, and reusing the buffer would make one frame owned by several
+callers with different locks.  That is an interface decision needing an RFC,
+not something a four-second boot justifies.  No code or gate line changed for
+either path; the numbers are here so the next reader does not measure them
+again from scratch.
+
 ## The IPv6 side of the network
 
 IPv6 landed as a second address family on the same card, and the boot proves
