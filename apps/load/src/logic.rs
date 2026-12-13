@@ -16,6 +16,7 @@
 //! protofire: case <name> pass
 //! protofire: case <name> fail <reason>
 //! protofire: cases <ran> of <expected> passed
+//! protofire: load cpus online = <n>
 //! ```
 //!
 //! Each begin and terminal line is built in one buffer and written with one
@@ -110,6 +111,20 @@ pub(crate) fn summary_line(buffer: &mut [u8], ran: usize, expected: usize) -> us
     at + suffix.len()
 }
 
+/// Build `protofire: load cpus online = <n>`.
+///
+/// The count comes from the kernel's own scheduler record.  The gate compares
+/// it with the CPU count the host started, so the load's machine shape is
+/// evidence rather than a claim in a document.
+pub(crate) fn cpus_line(buffer: &mut [u8], count: usize) -> usize {
+    let prefix = b"protofire: load cpus online = ";
+    buffer[..prefix.len()].copy_from_slice(prefix);
+    let mut at = prefix.len();
+    at += decimal(&mut buffer[at..], count);
+    buffer[at] = b'\n';
+    at + 1
+}
+
 /// A monotonic clock reading, as two words from `CLOCK_MONOTONIC`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct Time {
@@ -190,6 +205,7 @@ mod tests {
     use super::Stop;
     use super::Time;
     use super::begin_line;
+    use super::cpus_line;
     use super::fail_line;
     use super::pass_line;
     use super::summary_line;
@@ -229,6 +245,13 @@ mod tests {
         let mut buffer = [0u8; 64];
         let n = summary_line(&mut buffer, 3, 4);
         assert_eq!(text(&buffer[..n]), "protofire: cases 3 of 4 passed\n");
+    }
+
+    #[test]
+    fn cpu_count_line_is_exact() {
+        let mut buffer = [0u8; 64];
+        let n = cpus_line(&mut buffer, 4);
+        assert_eq!(text(&buffer[..n]), "protofire: load cpus online = 4\n");
     }
 
     #[test]

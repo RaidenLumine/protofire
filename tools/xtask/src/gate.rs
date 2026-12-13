@@ -47,11 +47,13 @@ use std::fmt::Write as _;
 use anyhow::Result;
 use anyhow::bail;
 
+use crate::build::LOAD_SMP;
 use crate::build::run;
 use crate::build::run_load;
 use crate::machine::Machine;
 
 use cases::check_cases;
+use cases::check_cpus_online;
 
 mod cases;
 mod evidence;
@@ -238,13 +240,29 @@ pub(crate) fn check(machine: Machine, profile: &str, timeout: u64) -> Result<()>
 /// CPUs and minutes, while the normal boot stays short and must print its
 /// required lines byte for byte.  Applying RFC 0032's matcher to one boot's
 /// log means a case that hung is named, and a case that was never wired in is
-/// caught by the summary count rather than passing on absent evidence.
+/// caught by the summary count rather than passing on absent evidence.  The
+/// guest's reported CPU count is also checked against the host's launch value
+/// (RFC 0034), so four passing cases cannot stand in for four started CPUs.
 pub(crate) fn check_load(machine: Machine, profile: &str, timeout: u64) -> Result<()> {
     let cases = machine.timed_cases();
     let boot = run_load(machine, profile, timeout)?;
     let outcome = check_cases(&boot.log, cases);
     match outcome {
         Ok(summary) => {
+            // RFC 0034: the case verdicts do not say how many CPUs the
+            // kernel started.  Check the guest's count against the value the
+            // host passed to QEMU before calling this boot a four-CPU load.
+            let expected = usize::from(LOAD_SMP);
+            let cpus = match check_cpus_online(&boot.log, expected) {
+                Ok(found) => found,
+                Err(problem) => bail!(
+                    "check-load failed for {} ({}):\n{problem}",
+                    machine.label(),
+                    machine.triple()
+                ),
+            };
+            println!("check-load cpus: {cpus} (host smp {expected})");
+
             // Print each named case's verdict, not only the count.  A green
             // summary alone cannot say which cases the check actually read,
             // and the record of a load boot quotes these lines.  The count

@@ -47,7 +47,9 @@ ignored is not a gate row.
   the machine's shape. `check_load` in `tools/xtask/src/gate.rs` calls it and
   prints one line per passing case.
 - A normal riscv64 boot already requires `protofire: cpus online = 2` in its
-  expected rows. No load boot prints or checks that line today.
+  expected rows, and an x86_64 load boot prints its own `cpus online = 4`
+  from the boot path. No load boot checks that line today. The boot already
+  owns that prefix, so the load program needs a distinct one.
 
 ## Design
 
@@ -56,8 +58,14 @@ ignored is not a gate row.
 The load program writes this line once, before the first case begins:
 
 ```
-protofire: cpus online = <n>
+protofire: load cpus online = <n>
 ```
+
+The `load` word matters. The first boot with the unprefixed form printed two
+`cpus online` lines: one from the boot path and one from the program, so an
+assertion that requires one line failed on a healthy four-CPU boot. The
+prefix names the writer and keeps the guest observation separate from the
+boot's own line.
 
 `<n>` is decimal and comes only from `online_cpus`. A line builder in
 `logic.rs` writes it into the same 128-byte buffer the verdict lines use, and

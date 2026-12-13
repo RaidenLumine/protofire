@@ -104,6 +104,10 @@ const SERVICE_MANAGER_PATH: &str = "/system/bin/service_manager";
 /// passed on a machine where an earlier manual build had left the file.
 const INIT_PROFILE: &str = "release";
 
+/// CPUs a load boot starts.  The gate compares this with what the guest
+/// reports, so the build argument and the assertion cannot drift apart.
+pub(crate) const LOAD_SMP: u8 = 4;
+
 /// Which program the kernel execs first, and how many CPUs the image gets.
 ///
 /// The kernel's first path is a compile-time constant, so a load boot selects
@@ -123,7 +127,7 @@ impl BootMode {
     fn smp(self) -> u8 {
         match self {
             Self::Normal => 2,
-            Self::Load => 4,
+            Self::Load => LOAD_SMP,
         }
     }
 

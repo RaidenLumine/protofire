@@ -542,6 +542,12 @@ fn dispatch(name: &str) -> fn(logic::Budget) -> Result<(), logic::Reason> {
 #[cfg(target_os = "none")]
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
+    let mut buffer = [0u8; 128];
+    // RFC 0034: the host compares this with the CPUs it started before it
+    // trusts any of the case verdicts below.
+    let n = logic::cpus_line(&mut buffer, online_cpus());
+    emit(&mut buffer, n);
+
     let mut ran = 0usize;
 
     for name in CASES {
@@ -550,7 +556,6 @@ pub extern "C" fn _start() -> ! {
         }
     }
 
-    let mut buffer = [0u8; 128];
     let n = logic::summary_line(&mut buffer, ran, CASES.len());
     emit(&mut buffer, n);
     sys_exit(0)

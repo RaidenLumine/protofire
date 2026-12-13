@@ -15,6 +15,10 @@
 //! cases terminate the program writes one summary line with the count that
 //! ran and the count it expected.  This module reads those lines and gives
 //! every named case a verdict before it reports a failure.
+//!
+//! The load writes one CPU count line as well (RFC 0034).  The host compares
+//! it with the CPUs it started, so a kernel that came up with fewer cannot
+//! pass on case verdicts alone.
 
 use std::fmt::Write as _;
 
@@ -167,6 +171,48 @@ pub(crate) fn check_cases(log: &str, cases: &[&str]) -> std::result::Result<Stri
     }
 }
 
+/// The online CPU count the load boot's kernel reported.
+///
+/// The host owns the expected value.  This matcher only reads what the guest
+/// wrote and refuses a log that does not contain exactly one well-formed
+/// count.  A missing or doubled line is as much a failure as a wrong number:
+/// neither is evidence that the kernel reported its topology.
+pub(crate) fn check_cpus_online(log: &str, expected: usize) -> Result<usize, String> {
+    const PREFIX: &str = "protofire: load cpus online = ";
+    let lines: Vec<&str> = log
+        .lines()
+        .map(|line| line.trim_end_matches('\r'))
+        .collect();
+    let reported: Vec<&str> = lines
+        .iter()
+        .filter_map(|line| line.strip_prefix(PREFIX))
+        .collect();
+
+    let problem = if reported.is_empty() {
+        Some("no cpu count line".to_owned())
+    } else if reported.len() > 1 {
+        Some("more than one cpu count line".to_owned())
+    } else {
+        match reported[0].parse::<usize>() {
+            Ok(found) if found == expected => None,
+            Ok(found) => Some(format!("guest {found}, host {expected}")),
+            Err(_) => Some(format!("malformed cpu count {}", reported[0])),
+        }
+    };
+
+    match problem {
+        None => Ok(expected),
+        Some(problem) => {
+            let mut message = format!("cpu count check failed: {problem}\n");
+            let _ = writeln!(message, "  serial log ({} bytes):", log.len());
+            for line in &lines {
+                let _ = writeln!(message, "    {line}");
+            }
+            Err(message)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! The matcher's failure paths are the point of this module.  Each test
@@ -174,6 +220,7 @@ mod tests {
     //! check that only ever saw a green log could not pass this suite.
 
     use super::check_cases;
+    use super::check_cpus_online;
 
     const CASES: &[&str] = &["fork-wait", "file-roundtrip", "path-walk", "alloc-churn"];
 
@@ -270,5 +317,44 @@ mod tests {
         let log = passing_log().replace("cases 4 of 4 passed", "cases 5 of 5 passed");
         let error = check_cases(&log, CASES).unwrap_err();
         assert!(error.contains("summary counts 5 of 5"), "{error}");
+    }
+
+    /// A log with one matching count line is the green path.
+    #[test]
+    fn a_matching_cpu_count_is_accepted() {
+        assert_eq!(
+            check_cpus_online("protofire: load cpus online = 4\r\n", 4),
+            Ok(4)
+        );
+    }
+
+    /// The mutation the RFC asks for: a guest that reports fewer CPUs than
+    /// the host started must not pass on its case verdicts.
+    #[test]
+    fn a_wrong_cpu_count_names_both_numbers() {
+        let error = check_cpus_online("protofire: load cpus online = 2\r\n", 4).unwrap_err();
+        assert!(error.contains("guest 2, host 4"), "{error}");
+    }
+
+    /// No line at all is not a shared default; it is missing evidence.
+    #[test]
+    fn a_missing_cpu_count_line_is_refused() {
+        let error = check_cpus_online("", 4).unwrap_err();
+        assert!(error.contains("no cpu count line"), "{error}");
+    }
+
+    /// A count that is not a number cannot be compared with the host value.
+    #[test]
+    fn a_malformed_cpu_count_is_refused() {
+        let error = check_cpus_online("protofire: load cpus online = many\r\n", 4).unwrap_err();
+        assert!(error.contains("malformed cpu count many"), "{error}");
+    }
+
+    /// Two count lines leave the reader without one value to believe.
+    #[test]
+    fn a_duplicated_cpu_count_line_is_refused() {
+        let log = "protofire: load cpus online = 4\r\nprotofire: load cpus online = 4\r\n";
+        let error = check_cpus_online(log, 4).unwrap_err();
+        assert!(error.contains("more than one cpu count line"), "{error}");
     }
 }

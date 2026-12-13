@@ -2146,6 +2146,7 @@ each with a begin line, one terminal line and its own monotonic budget. One
 boot per image, four CPUs, `check-load --machine <m>`:
 
 ```
+check-load cpus: 4 (host smp 4)
 check-load case: fork-wait pass
 check-load case: file-roundtrip pass
 check-load case: path-walk pass
@@ -2158,6 +2159,12 @@ riscv64-aia; each boot is one log, and the summary is that log's own count,
 not a number carried across runs. A fixture test removes one case's terminal
 line and the matcher names that case, so a wall of green text cannot stand in
 for a verdict.
+
+RFC 0034 adds the first line above. The load program prints the kernel's own
+online CPU count, and the gate compares it with the four CPUs QEMU started.
+A kernel that came up on one CPU can no longer pass as a four-CPU load by
+running the cases one after another. The comparison is an equality against a
+host value, not a range or a score.
 
 The budget is calibrated, not guessed. One instrumented x86_64 boot printed
 each case's monotonic elapsed seconds: fork-wait 5, file-roundtrip 5,
