@@ -1,6 +1,6 @@
 # RFC 0035: Pin a stable toolchain for the never type
 
-- **Status:** Draft
+- **Status:** Implemented
 - **Author(s):** Raiden Lumine <2557597107@qq.com>
 - **Date:** 2026-12-14
 - **Supersedes:** none
@@ -175,6 +175,10 @@ configuration that no longer matches its documentation.
   clippy in every configuration, and the foreign judges.
 - `sh scripts/check-commits.sh` passes over the commits that implement this
   decision.
+
+Measured on 2026-12-14 with `rustc 1.100.0`: the full p3 run printed
+`verify[p3]: passed` with no declined tier. All four load boots reported
+`check-load cpus: 4 (host smp 4)` and 4 of 4 cases passed.
 
 ## Unresolved questions
 
