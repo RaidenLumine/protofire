@@ -32,11 +32,20 @@
 #    exist somewhere under the tree.  A document says `check-layering.sh` because
 #    the directory it is in is prose; requiring the full path in every sentence
 #    would make the prose worse and the check no stronger.
-# 3. A relative Markdown link must resolve from the document that holds it.  This
-#    one is exact, and it is the only check here that can be.
+# 3. A relative Markdown link must resolve from the document that holds it, and
+#    an anchor on that link must name a heading the target actually has.  The
+#    path half is exact; the anchor half is exact for the anchors the tree uses.
+#
+# The anchor check exists because the path check cannot see a fragment: it
+# stops at `#`, so `status.md#an-old-heading` passed as long as `status.md`
+# existed.  The long-history cut removed headings that anchors still named,
+# and nothing said so.  A link into a heading that is gone sends a reader to
+# the top of a file and reads as if it answered the sentence that cited it.
 #
 # What is not checked: prose, and a path written as a pattern (`src/...`,
-# `{cell,profiler}`).  A pattern is not a claim about one file.
+# `{cell,profiler}`).  A pattern is not a claim about one file.  External URLs
+# and absolute paths are left to their own hosts; only links into this tree
+# are checked.
 
 set -eu
 
@@ -107,6 +116,30 @@ while IFS="$(printf '\t')" read -r document line path; do
     esac
 done <"$work/paths.txt"
 
+# GitHub's heading anchor: lower-case, punctuation dropped, spaces turned into
+# hyphens.  The last part is the one a reader follows, so the rule has to match
+# the host's or the check refuses a link that works.  Repeated headings gain a
+# `-1`, `-2` suffix on the second and later occurrence; the counter is kept
+# here so adding one later does not turn an existing link into a false alarm.
+#
+# The non-ASCII stripping is deliberate and narrow: the tree's one non-ASCII
+# heading is a title no link names, and a slug that kept it would need a
+# locale-aware case fold this POSIX shell cannot promise.  A link to such a
+# heading is reported as missing rather than silently accepted.
+heading_anchors() {
+    awk '
+        /^#{1,6} / {
+            title = $0
+            sub(/^#{1,6} /, "", title)
+            slug = tolower(title)
+            gsub(/[^a-z0-9 _-]/, "", slug)
+            gsub(/ /, "-", slug)
+            if (seen[slug]++) slug = slug "-" (seen[slug] - 1)
+            print slug
+        }
+    ' "$1"
+}
+
 # Relative Markdown links resolve from the document that holds them.
 # Every Markdown document the tree ships, found rather than listed: a
 # list is the thing that goes stale, and this one did.  It was four globs
@@ -118,15 +151,52 @@ done <"$work/paths.txt"
 for document in $(documents); do
     [ -f "$document" ] || continue
     directory="$(dirname "$document")"
-    grep -oE '\]\([^)#]+' "$document" 2>/dev/null | sed 's/](//' | while read -r target; do
-        case "$target" in
-            http://*|https://*|mailto:*|/*) continue ;;
-        esac
-        if [ ! -e "$directory/$target" ]; then
-            printf '%s: link `%s` does not resolve\n' "$document" "$target" >&2
-            exit 1
-        fi
-    done || failed=1
+    grep -oE '\]\([^)]*\)' "$document" 2>/dev/null \
+        | sed -E 's/^\]\((.*)\)$/\1/' \
+        | while read -r target; do
+            case "$target" in
+                http://*|https://*|mailto:*|/*|\#*) continue ;;
+            esac
+            # Split the fragment off before the path check: the path a link
+            # names is still a path whether or not it carries an anchor.
+            path="${target%%#*}"
+            anchor=""
+            case "$target" in
+                *"#"*) anchor="${target#*#}" ;;
+            esac
+            if [ ! -e "$directory/$path" ]; then
+                printf '%s: link `%s` does not resolve\n' "$document" "$path" >&2
+                exit 1
+            fi
+            [ -n "$anchor" ] || continue
+            # An anchor only means something on a Markdown file this tree
+            # holds.  On an image or an archive it is a fragment another
+            # reader interprets, not a heading here.
+            case "$path" in
+                *.md) ;;
+                *) continue ;;
+            esac
+            if ! heading_anchors "$directory/$path" | grep -Fxq "$anchor"; then
+                printf '%s: link `%s` names no heading in `%s`\n' \
+                    "$document" "$target" "$directory/$path" >&2
+                exit 1
+            fi
+        done || failed=1
+done
+
+# Same-document links carry no path, so the loop above skips them; check their
+# anchors against the document that holds them.
+for document in $(documents); do
+    [ -f "$document" ] || continue
+    grep -oE '\]\(#[^)]*\)' "$document" 2>/dev/null \
+        | sed -E 's/^\]\(#(.*)\)$/\1/' \
+        | while read -r anchor; do
+            if ! heading_anchors "$document" | grep -Fxq "$anchor"; then
+                printf '%s: link `#%s` names no heading in this file\n' \
+                    "$document" "$anchor" >&2
+                exit 1
+            fi
+        done || failed=1
 done
 
 if [ "$failed" != "0" ]; then
