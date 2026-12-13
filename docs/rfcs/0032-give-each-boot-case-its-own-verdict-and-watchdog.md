@@ -1,6 +1,6 @@
 # RFC 0032: Give each boot case its own verdict and watchdog
 
-- **Status:** Accepted
+- **Status:** Implemented
 - **Author(s):** Raiden Lumine <2557597107@qq.com>
 - **Date:** 2026-12-13
 - **Supersedes:** none

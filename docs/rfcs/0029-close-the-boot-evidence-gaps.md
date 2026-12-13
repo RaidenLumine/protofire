@@ -1,6 +1,6 @@
 # RFC 0029: Close the boot-evidence gaps
 
-- **Status:** Accepted
+- **Status:** Implemented
 - **Author(s):** Raiden Lumine <2557597107@qq.com>
 - **Date:** 2026-12-12
 - **Supersedes:** none

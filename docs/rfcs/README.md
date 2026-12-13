@@ -144,12 +144,12 @@ its status says which of the two happened.
 | [0024](0024-let-the-author-of-a-new-area-maintain-it.md) | Implemented | Let the author of a new area maintain it |
 | [0025](0025-return-the-prose-to-cc-by-sa-4.0.md) | Implemented | Return the prose to CC BY-SA 4.0 |
 | [0026](0026-build-boot-programs-from-their-intent.md) | Accepted | Build the boot programs from their intent |
-| [0027](0027-promote-prose-rules-into-p0-gates.md) | Accepted | Promote prose rules into p0 gates |
-| [0028](0028-check-the-maintainer-map-in-p0.md) | Accepted | Check the maintainer map in p0 |
-| [0029](0029-close-the-boot-evidence-gaps.md) | Accepted | Close the boot-evidence gaps |
+| [0027](0027-promote-prose-rules-into-p0-gates.md) | Implemented | Promote prose rules into p0 gates |
+| [0028](0028-check-the-maintainer-map-in-p0.md) | Implemented | Check the maintainer map in p0 |
+| [0029](0029-close-the-boot-evidence-gaps.md) | Implemented | Close the boot-evidence gaps |
 | [0030](0030-keep-the-native-abi-in-protofire.md) | Accepted | Keep the native ABI in Protofire |
-| [0031](0031-run-a-bounded-multicore-load-in-the-gate.md) | Accepted | Run a bounded multicore load in the gate |
-| [0032](0032-give-each-boot-case-its-own-verdict-and-watchdog.md) | Accepted | Give each boot case its own verdict and watchdog |
+| [0031](0031-run-a-bounded-multicore-load-in-the-gate.md) | Implemented | Run a bounded multicore load in the gate |
+| [0032](0032-give-each-boot-case-its-own-verdict-and-watchdog.md) | Implemented | Give each boot case its own verdict and watchdog |
 <!-- rfcs-table:end -->
 
 The table is generated from the documents between the two markers above.  Each
