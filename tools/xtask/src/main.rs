@@ -126,11 +126,13 @@ fn main() -> Result<()> {
             timeout,
             log,
         } => {
-            let boot = run(machine, &profile, timeout, log.as_deref())?;
-            // The point of `run` is a person reading a boot, and a serial log
-            // written to a temporary file and then deleted is a boot nobody
-            // reads.  `check` is the command that asserts; this one shows.
-            print!("{}", boot.log);
+            // `run` streams the serial log while the machine boots, which is
+            // the point of the command: a person watching sees progress, not
+            // a blank terminal until the deadline.  It has already printed
+            // every line by the time it returns, so printing `boot.log` here
+            // a second time would show the whole boot twice.  `check` is the
+            // command that asserts; this one shows.
+            run(machine, &profile, timeout, log.as_deref(), true)?;
             Ok(())
         }
         Commands::Check {

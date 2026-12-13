@@ -72,7 +72,7 @@ pub(crate) fn check(machine: Machine, profile: &str, timeout: u64) -> Result<()>
         );
     }
 
-    let boot = run(machine, profile, timeout, None)?;
+    let boot = run(machine, profile, timeout, None, false)?;
     let log = boot.log.clone();
     // The shared rows, then the ones this machine's own tree produces.  Both
     // are required, and neither is a fallback for the other.

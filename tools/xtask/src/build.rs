@@ -9,6 +9,7 @@
 //! split is what leaves the decision half testable.
 
 use std::io::BufReader;
+use std::io::Write as _;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -228,13 +229,29 @@ pub(crate) fn build(machine: Machine, profile: &str) -> Result<()> {
 /// The timeout is not a failure: this kernel halts rather than exiting, so a
 /// machine that is still running when the clock expires is the expected
 /// outcome.  What the caller does with the log is where success is decided.
+///
+/// `follow` is for a person at a terminal.  It streams newly written serial
+/// bytes to stdout while the machine runs, because a boot that prints for
+/// sixty seconds into a file and dumps it at the end reads as a hang to the
+/// person waiting.  The file is still the returned log: the gate asserts
+/// against the same bytes the terminal showed, and a `log` path keeps its
+/// copy.  Gates pass `false` so their own verdicts are not buried in a log.
 pub(crate) fn run(
     machine: Machine,
     profile: &str,
     timeout: u64,
     log: Option<&Path>,
+    follow: bool,
 ) -> Result<Boot> {
-    run_inner(machine, profile, timeout, log, None, BootMode::Normal)
+    run_inner(
+        machine,
+        profile,
+        timeout,
+        log,
+        None,
+        BootMode::Normal,
+        follow,
+    )
 }
 
 /// Boot a machine with the load program as its first process on four CPUs.
@@ -242,7 +259,7 @@ pub(crate) fn run(
 /// The returned log is what the per-case verdict matcher reads; everything
 /// else about the boot, including the deadline rule, is `run`'s.
 pub(crate) fn run_load(machine: Machine, profile: &str, timeout: u64) -> Result<Boot> {
-    run_inner(machine, profile, timeout, None, None, BootMode::Load)
+    run_inner(machine, profile, timeout, None, None, BootMode::Load, false)
 }
 
 /// Boot a machine, and run `during` once a chosen line appears in its log.
@@ -266,6 +283,7 @@ pub(crate) fn run_with_hotplug(
         None,
         Some(wait_for),
         BootMode::Normal,
+        false,
     )?;
     Ok(crate::hotplug::HotplugReport { log: boot.log })
 }
@@ -277,6 +295,7 @@ fn run_inner(
     log: Option<&Path>,
     hotplug_after: Option<&str>,
     mode: BootMode,
+    mut follow: bool,
 ) -> Result<Boot> {
     build(machine, profile)?;
 
@@ -902,7 +921,28 @@ fn run_inner(
     // early, a crash, a bad image, is noticed without waiting the whole
     // budget.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout);
+    // Bytes already shown on stdout, when a person is watching.  QEMU appends
+    // to the serial file, so an offset is enough to emit each new run of bytes
+    // once.  Reading the whole file every tick is fine: a boot writes tens of
+    // kilobytes, and fifty milliseconds is far below the terminal's patience.
+    let mut shown = 0usize;
     loop {
+        if follow
+            && let Ok(bytes) = std::fs::read(&log_path)
+            && bytes.len() > shown
+        {
+            let fresh = &bytes[shown..];
+            let out = std::io::stdout();
+            let mut out = out.lock();
+            // A broken pipe is the reader closing the terminal, not a boot
+            // failure; stop following rather than failing a boot that is
+            // still running.  The file keeps the full log.
+            if out.write_all(fresh).is_err() || out.flush().is_err() {
+                // Nothing further is gained by trying again each tick.
+                follow = false;
+            }
+            shown = bytes.len();
+        }
         if let Some(status) = child.try_wait().context("waiting for qemu")? {
             // A non-zero status is QEMU refusing the image.  That is a real
             // failure and the log is empty, which the caller would otherwise
@@ -949,6 +989,18 @@ fn run_inner(
 
     let text = std::fs::read_to_string(&log_path)
         .with_context(|| format!("reading the serial log at {}", log_path.display()))?;
+    if follow {
+        // The machine can write its last lines between the final poll and the
+        // quit.  Read the whole file once more and show only what was missed;
+        // an empty tail prints nothing and costs one small read.
+        let bytes = text.as_bytes();
+        if bytes.len() > shown {
+            let out = std::io::stdout();
+            let mut out = out.lock();
+            let _ = out.write_all(&bytes[shown..]);
+            let _ = out.flush();
+        }
+    }
     let screen = screen_path
         .as_ref()
         .and_then(|path| std::fs::read(path).ok());
