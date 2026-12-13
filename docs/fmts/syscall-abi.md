@@ -67,6 +67,8 @@ differences.  The copy existed because a payload is compiled separately and
 could not `use` the kernel's crate.  A crate both sides depend on removes the
 reason, and the script that compared two copies is not needed.
 
+---
+
 ## 3. Numbering rules
 
 These are hard rules. Each one exists because breaking it breaks programs that
@@ -741,6 +743,8 @@ What is already decided, and is what a new call with an address argument does to
   need both, and the gate is the part that matters, a rule enforced only by
   review is a rule the first exception erodes.
 
+---
+
 ## 8. Userspace wrappers
 
 The previous tree carried a `shared` crate holding its user-side wrappers: number
@@ -767,6 +771,8 @@ above it.  The conventions it landed with:
   not return: a new architecture teaches the crate two pieces of assembly, not
   one per operation.
 
+---
+
 ## 9. Tests
 
 A syscall change is not complete without both, to the extent they apply.  The
@@ -779,6 +785,8 @@ The handler tests drive the table the way a program does, a number, six argument
 words, a value or an error back, rather than calling the handler directly.  A
 handler that works only when called directly is one whose registration was never
 tested.
+
+---
 
 ## 10. Review checklist
 

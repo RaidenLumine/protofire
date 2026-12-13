@@ -62,6 +62,8 @@ little else.
 Plus `unsafe impl` for `Send`/`Sync` on types that are shared across CPUs and
 are safe to share **by an argument you have to write down**, see §5.
 
+---
+
 ## 2. What `unsafe` is not for
 
 - **Silencing the borrow checker.** If the compiler will not let you hold two

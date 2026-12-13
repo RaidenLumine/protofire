@@ -275,7 +275,7 @@ the existing timer path.
 `user_abi` grows two wrappers.  The frozen numbering does not move, and the
 flag bits this RFC does not serve (`FUTEX_WAIT_BITSET`, priority inheritance,
 `FUTEX_REQUEUE`) are refused as unknown rather than silently ignored, which is
-the rule `docs/fmts/syscall-abi.md` §"known flags" states.
+the rule `docs/fmts/syscall-abi.md` §7 states.
 
 There is one migration a reader should know about: `wake_blocked` keeps its
 present meaning and its present callers, so the pipe, the process exit and the
