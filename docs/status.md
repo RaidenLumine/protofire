@@ -4416,6 +4416,22 @@ if it were a directory; the comment beside the charge already said only a
 directory should. Both are fixed in this tree, each with a regression test
 that fails when the fix is reverted.
 
+A later reading of the case bodies found three gaps in the claim above, and
+all three are closed. `fork_wait` read `base + slot` on every batch while the
+children wrote `base + done + slot`, so only the first batch's bytes were
+actually checked. It now reads each batch's own slots and compares them with
+the marks the children exited with. `path_walk` took a budget but never
+called `Budget::stop`; it now checks the deadline at its file-count bound.
+`run_case` gave every case one program-wide start; it now starts each case's
+clock when that case begins, so a slow earlier case cannot spend a later
+case's budget.
+
+The read-offset fix was mutation-tested on x86_64. One variant let only the
+first batch write the shared page. With the old offsets `check-load
+--machine x86_64` still reported 4 of 4 cases passing; with the corrected
+offsets it named `fork-wait: fail answer`. The restored tree reported 4 of 4
+on x86_64, aarch64, riscv64 and riscv64-aia.
+
 ## The IPv6 side of the network
 
 IPv6 landed as a second address family on the same card, and the boot proves

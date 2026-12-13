@@ -250,11 +250,14 @@ fn fork_wait(budget: logic::Budget) -> Result<(), logic::Reason> {
         if answer.is_err() {
             break;
         }
-        // SAFETY: the page is PAGE_BYTES long and at most MAX_WORKERS (8)
-        // slots were written, so every read is inside the mapping.
+        // SAFETY: each child wrote `base + done + spawned` above, and `done`
+        // is still this batch's first slot here. Reading `base + done + slot`
+        // therefore checks what this batch wrote, not the previous batch's
+        // marks; `done + spawned` is at most ITERATIONS and the page is longer.
         for slot in 0..spawned {
-            let seen = unsafe { core::ptr::read_volatile((base + slot) as *const u8) as usize };
-            if seen != slot + 1 {
+            let at = done + slot;
+            let seen = unsafe { core::ptr::read_volatile((base + at) as *const u8) as usize };
+            if seen != at + 1 {
                 answer = Err(logic::Reason::Answer);
                 break;
             }
@@ -366,6 +369,7 @@ fn path_walk(budget: logic::Budget) -> Result<(), logic::Reason> {
     let walk = insist(sys_open_at(dir, WALK_DIR.as_ptr() as usize, OPEN_READ));
     let files = core::cmp::min(budget.iterations, MAX_WORKERS * 2);
     let mut answer = Ok(());
+    let mut done = 0usize;
 
     for index in 0..files {
         let path = walk_name(index);
@@ -375,6 +379,14 @@ fn path_walk(budget: logic::Budget) -> Result<(), logic::Reason> {
             break;
         }
         insist(sys_close(fd));
+        done += 1;
+        // The file count is this case's loop bound, so the watchdog is read
+        // there as in the other cases: a stalled open is a timeout, not a
+        // green case that merely created fewer files.
+        if budget.stop(done, now()) == Some(logic::Stop::Timeout) {
+            answer = Err(logic::Reason::Timeout);
+            break;
+        }
     }
 
     if answer.is_ok() {
@@ -496,17 +508,16 @@ fn alloc_churn(budget: logic::Budget) -> Result<(), logic::Reason> {
 }
 
 /// Run one named case, printing its begin and exactly one terminal line.
+///
+/// The deadline starts with this case, not with the program, so a case that
+/// runs after a slow one still gets its whole budget.
 #[cfg(target_os = "none")]
-fn run_case(
-    name: &str,
-    start: logic::Time,
-    case: fn(logic::Budget) -> Result<(), logic::Reason>,
-) -> bool {
+fn run_case(name: &str, case: fn(logic::Budget) -> Result<(), logic::Reason>) -> bool {
     let mut buffer = [0u8; 128];
     let n = logic::begin_line(&mut buffer, name);
     emit(&mut buffer, n);
 
-    let budget = logic::Budget::new(start, ITERATIONS, WATCHDOG_NS);
+    let budget = logic::Budget::new(now(), ITERATIONS, WATCHDOG_NS);
     let outcome = case(budget);
     let n = match outcome {
         Ok(()) => logic::pass_line(&mut buffer, name),
@@ -531,11 +542,10 @@ fn dispatch(name: &str) -> fn(logic::Budget) -> Result<(), logic::Reason> {
 #[cfg(target_os = "none")]
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
-    let start = now();
     let mut ran = 0usize;
 
     for name in CASES {
-        if run_case(name, start, dispatch(name)) {
+        if run_case(name, dispatch(name)) {
             ran += 1;
         }
     }
