@@ -1,6 +1,6 @@
 # RFC 0034: Check the load boot's online CPU count
 
-- **Status:** Draft
+- **Status:** Implemented
 - **Author(s):** Raiden Lumine <2557597107@qq.com>
 - **Date:** 2026-12-13
 - **Supersedes:** none
