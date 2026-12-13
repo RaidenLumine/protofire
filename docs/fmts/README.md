@@ -37,6 +37,11 @@ Read [`commits.md`](commits.md) when writing a commit message.  It covers
 subject and body rules, the type prefixes, the hook's exact semantics, and the
 trailers.
 
+Read [`documentation.md`](documentation.md) when writing or editing a Markdown
+document.  It covers reading text without a renderer, preferring prose to
+tables, links and fragments, and which generated regions must not be edited by
+hand.
+
 Supporting context, if you have not read it yet:
 
 - [`docs/architecture.md`](../architecture.md), why the tree is shaped this way
@@ -91,9 +96,11 @@ the foreign judges that mount volumes made by the formats' own tools
 **Everything else in this directory is review.**
 
 The rules a machine does not check are the naming conventions, doc-comment
-coverage, panic discipline, and the parts of the syscall contract that are not a
-number or a record layout.  Treat the unenforced rules as *more* important to get
-right, not less: nothing will remind you.
+coverage, panic discipline, the parts of the syscall contract that are not a
+number or a record layout, and the writing conventions in
+[`documentation.md`](documentation.md) such as preferring prose to tables.
+Treat the unenforced rules as *more* important to get right, not less: nothing
+will remind you.
 
 ### The gate
 
