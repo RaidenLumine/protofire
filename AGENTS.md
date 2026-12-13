@@ -50,8 +50,10 @@ The tiers accumulate: each one runs everything below it and adds its own.
   document citations and their own invariants, licences, the documentation
   inventory, the maintainer map, every crate's tests and doc links, builds of
   the workspace and the kernel for every target, and the commits in the range:
-  each message against the hook, and no merge commit, because `master` lands by
-  fast-forward (`scripts/check-commits.sh`).
+  each message against the hook, and each merge's source, signature, strategy
+  declaration and buildable tree
+  ([`scripts/check-commits.sh`](scripts/check-commits.sh),
+  [RFC 0033](docs/rfcs/0033-allow-merges-in-the-history.md)).
 - **`p1`**, the boot: `cargo xtask check --machine <each machine with an
   image>`.  A machine is a hardware description as well as an architecture: the
   riscv64 image boots twice, once on a tree that names a PLIC and once

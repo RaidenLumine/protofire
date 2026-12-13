@@ -29,7 +29,7 @@ order:
   a number that is not four decimal digits, a status outside the six, a
   supersede link that holds at one end only, an index row written by hand.
 - `scripts/check-commits.sh`, refuses a commit message the hook refuses, and a
-  merge commit in the range `master` is about to receive.
+  merge whose source, signature, strategy declaration or tree is missing.
 - `cargo doc --workspace`, refuses a doc comment that links to an item the
   crate does not have.
 - `cargo build --workspace`, refuses a crate that does not build for the host.
@@ -117,12 +117,14 @@ direction.
 
 ## Sending a change
 
-**Work happens on a branch.**  `master` is a landing strip, not a workbench: it
-only ever moves by fast-forward, so every commit that arrives is one that was
-already reviewed on a branch.  This applies to the maintainer as much as to a
-contributor, and for a mechanical reason rather than a stylistic one: the gate's
-commit-message check reads `origin/master..HEAD`, which on `master` with nothing
-unpushed is empty, and an empty range checks no message at all
+**Work happens on a branch.**  `master` is a landing strip, not a workbench:
+every commit that arrives was already reviewed on a branch.  It lands by
+fast-forward when git can and by a merge commit when it cannot, as
+[RFC 0033](docs/rfcs/0033-allow-merges-in-the-history.md) decided.  This applies
+to the maintainer as much as to a contributor, and for a mechanical reason
+rather than a stylistic one: the gate's commit-message check reads
+`origin/master..HEAD`, which on `master` with nothing unpushed is empty, and an
+empty range checks no message at all
 ([`scripts/check-commits.sh`](scripts/check-commits.sh) says so rather than
 calling it a pass).
 
@@ -136,28 +138,35 @@ sh scripts/verify.sh p3
 git push -u origin futex-wake-key
 ```
 
-A maintainer lands the branch by fast-forward:
+A maintainer lands the branch with an ordinary merge:
 
 ```sh
-git switch master && git merge --ff-only futex-wake-key && git push
+git switch master && git merge futex-wake-key && git push
 ```
 
-`--ff-only` is not a preference either: it is what makes the linearity a fact
-rather than a hope, and it refuses rather than silently creating a merge.
+That fast-forwards when git can and records a two-parent merge when it cannot.
+Do not add `--no-ff` to every landing: a merge whose second parent carries no
+new line is an empty event, not a record of integration.
 
-That puts two things on the author:
+That puts three things on the author:
 
-- **Rebase, do not merge.**  `git rebase origin/master` before asking for review,
-  and again when `master` moves.  A pull request whose history carries a merge
-  commit from `master` cannot be fast-forwarded, so `scripts/check-commits.sh`
-  refuses one and names it.
-- **Clean up before review, not at merge.**  `git rebase --autosquash` folds a
-  `fixup!` commit into the one it belongs to.  Nothing is squashed at merge, so a
+- **Rebase your own unpublished work.**  `git rebase origin/master` before
+  asking for review is still normal, and `git rebase --autosquash` folds a
+  `fixup!` into the commit it belongs to.  Nothing is squashed at merge, so a
   `fixup!` that reaches the pull request reaches `master`.
+- **Never rewrite a branch that has been joined.**  The merge names its second
+  parent; rebasing that branch underneath the merge would make the recorded
+  source point at commits the branch no longer has.  Use
+  `git push --force-with-lease` only before integration, never `--force`.
+- **Give a merge a readable body.**  Git's subject names the branch or the pull
+  request.  An octopus merge adds one `Source: <name>` line per parent past the
+  first.  A merge using `-s ours`, `-X ours` or `-X theirs` adds
+  `Strategy: <option>: <reason>`.  Every merge carries `Signed-off-by:` and its
+  tree must build; `scripts/check-commits.sh` checks all of those and says that
+  a declaration is an accountable claim, not a proof.
 
-Rewriting your own branch is normal: `git push --force-with-lease` after a
-rebase, never `--force`.  Say in the pull request that you rewrote it, so a
-reviewer knows why the diff moved.
+Say in the pull request that you rewrote an unpublished branch, so a reviewer
+knows why the diff moved.
 
 **One pull request, one change.**  It may carry several commits when the change
 is honestly several steps, but each commit has to stand on its own and pass the
@@ -233,8 +242,10 @@ through, and a rule stated in two languages is a rule where the two statements
 drift and the search finds one of them.  A conversation is read once, by the
 person it answers; a document is read by everyone who arrives later.
 
-A commit message outside ASCII is refused by `scripts/hooks/commit-msg` and by
-`scripts/check-commits.sh`.  A comment outside ASCII is not: a name, a quotation
+An authored commit message outside ASCII is refused by
+`scripts/hooks/commit-msg` and by `scripts/check-commits.sh`.  A git-generated
+`Merge` or `Revert` subject is exempt from the prose rules, but its body is
+still checked.  A comment outside ASCII is not: a name, a quotation
 or a symbol sometimes has no English spelling, and the reviewer decides whether
 the one in front of them is that case.  Write the issue in the language you
 argue in, and the artifact in the one the tree reads.

@@ -227,10 +227,12 @@ run_p0() {
     # only if a contributor installed it by hand, so a message could break every
     # rule in `docs/fmts/commits.md` and this tier stayed green.  The script
     # pipes each commit through that same hook rather than restating its rules,
-    # so the check at commit time and the check here cannot disagree.
+    # so the check at commit time and the check here cannot disagree.  It also
+    # reads the graph: RFC 0033 lets a merge land, but only with its source,
+    # signature, strategy declaration and a tree that builds.
     step "scripts/check-commits.sh"
     sh scripts/check-commits.sh \
-        || fail "a commit message breaks the rules in docs/fmts/commits.md"
+        || fail "a commit message or merge breaks the rules in docs/fmts/commits.md"
 
     # The same question one level in: a doc comment that names an item the
     # crate does not have is a reader sent somewhere that is not there, and

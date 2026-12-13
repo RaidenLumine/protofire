@@ -119,7 +119,7 @@ its status says which of the two happened.
 | RFC | Status | Subject |
 |-----|--------|---------|
 | [0034](0034-check-the-load-boot-cpu-count.md) | Implemented | Check the load boot's online CPU count |
-| [0033](0033-allow-merges-in-the-history.md) | Draft | Allow merges in the history |
+| [0033](0033-allow-merges-in-the-history.md) | Accepted | Allow merges in the history |
 | [0032](0032-give-each-boot-case-its-own-verdict-and-watchdog.md) | Implemented | Give each boot case its own verdict and watchdog |
 | [0031](0031-run-a-bounded-multicore-load-in-the-gate.md) | Implemented | Run a bounded multicore load in the gate |
 | [0030](0030-keep-the-native-abi-in-protofire.md) | Accepted | Keep the native ABI in Protofire |
