@@ -118,39 +118,39 @@ its status says which of the two happened.
 <!-- rfcs-table:start -->
 | RFC | Status | Subject |
 |-----|--------|---------|
-| [0001](0001-name-a-memory-region-two-processes-both-map.md) | Implemented | Name a memory region two processes both map |
-| [0002](0002-wake-the-waiters-a-futex-word-names.md) | Implemented | Wake the waiters a futex word names, not every blocked task |
-| [0003](0003-name-the-object-a-waiter-waits-on.md) | Implemented | Name the object a waiter waits on |
-| [0004](0004-fan-a-wake-out-to-registered-waiters.md) | Implemented | Fan a wake out to the instances that registered |
-| [0005](0005-let-a-program-give-a-handle-to-another-process.md) | Implemented | Let a program give a handle to another process |
-| [0006](0006-put-a-device-behind-the-service-trait.md) | Implemented | Put a device behind the service trait |
-| [0007](0007-give-the-kernel-a-log-ring-and-a-call-that-reads-it.md) | Implemented | Give the kernel a log ring, and a call that reads it |
-| [0008](0008-narrow-a-handle-before-it-is-given-away.md) | Implemented | Narrow a handle before it is given away |
-| [0009](0009-let-erofs-write-on-the-volumes-it-can-read.md) | Implemented | Let EROFS write, on the volumes this driver can already read |
-| [0010](0010-let-squashfs-write-in-place-on-one-block-files.md) | Implemented | Let SquashFS write, in place, on the one-block files it reads |
-| [0011](0011-let-xfs-write-into-the-extents-a-file-already-has.md) | Implemented | Let XFS write into the extents a file already has |
-| [0012](0012-let-btrfs-write-into-an-uncompressed-extent.md) | Implemented | Let Btrfs write into a file's existing, uncompressed extent |
-| [0013](0013-let-btrfs-update-the-checksum-tree.md) | Implemented | Let Btrfs update the checksum tree a data write invalidates |
-| [0014](0014-let-btrfs-allocate-a-metadata-block.md) | Implemented | Let Btrfs allocate a metadata block, and give one back |
-| [0015](0015-let-a-btrfs-write-answer-through-write.md) | Implemented | Let a Btrfs write answer through `write` |
-| [0016](0016-let-btrfs-build-the-volume-it-boots.md) | Implemented | Let Btrfs build the volume it boots from |
-| [0017](0017-let-the-volume-a-boot-builds-take-a-write.md) | Implemented | Let the volume a boot builds take a write |
-| [0018](0018-let-a-process-have-a-second-thread.md) | Implemented | Let a process have a second thread |
-| [0019](0019-let-btrfs-grow-a-chunk-when-a-group-fills.md) | Implemented | Let Btrfs grow a chunk when a group fills |
-| [0020](0020-mount-a-volume-the-machine-found-after-it-booted.md) | Implemented | Mount a volume the machine found after it booted |
-| [0021](0021-persist-the-audit-ring-into-a-mounted-file.md) | Implemented | Persist the audit ring into a mounted file |
-| [0022](0022-say-whose-number-a-descriptor-is.md) | Implemented | Say whose number a descriptor is |
-| [0023](0023-let-a-directory-keep-its-own-ignore-list.md) | Implemented | Let a directory keep its own ignore list |
-| [0024](0024-let-the-author-of-a-new-area-maintain-it.md) | Implemented | Let the author of a new area maintain it |
-| [0025](0025-return-the-prose-to-cc-by-sa-4.0.md) | Implemented | Return the prose to CC BY-SA 4.0 |
-| [0026](0026-build-boot-programs-from-their-intent.md) | Implemented | Build the boot programs from their intent |
-| [0027](0027-promote-prose-rules-into-p0-gates.md) | Implemented | Promote prose rules into p0 gates |
-| [0028](0028-check-the-maintainer-map-in-p0.md) | Implemented | Check the maintainer map in p0 |
-| [0029](0029-close-the-boot-evidence-gaps.md) | Implemented | Close the boot-evidence gaps |
-| [0030](0030-keep-the-native-abi-in-protofire.md) | Accepted | Keep the native ABI in Protofire |
-| [0031](0031-run-a-bounded-multicore-load-in-the-gate.md) | Implemented | Run a bounded multicore load in the gate |
-| [0032](0032-give-each-boot-case-its-own-verdict-and-watchdog.md) | Implemented | Give each boot case its own verdict and watchdog |
 | [0033](0033-allow-merges-in-the-history.md) | Draft | Allow merges in the history |
+| [0032](0032-give-each-boot-case-its-own-verdict-and-watchdog.md) | Implemented | Give each boot case its own verdict and watchdog |
+| [0031](0031-run-a-bounded-multicore-load-in-the-gate.md) | Implemented | Run a bounded multicore load in the gate |
+| [0030](0030-keep-the-native-abi-in-protofire.md) | Accepted | Keep the native ABI in Protofire |
+| [0029](0029-close-the-boot-evidence-gaps.md) | Implemented | Close the boot-evidence gaps |
+| [0028](0028-check-the-maintainer-map-in-p0.md) | Implemented | Check the maintainer map in p0 |
+| [0027](0027-promote-prose-rules-into-p0-gates.md) | Implemented | Promote prose rules into p0 gates |
+| [0026](0026-build-boot-programs-from-their-intent.md) | Implemented | Build the boot programs from their intent |
+| [0025](0025-return-the-prose-to-cc-by-sa-4.0.md) | Implemented | Return the prose to CC BY-SA 4.0 |
+| [0024](0024-let-the-author-of-a-new-area-maintain-it.md) | Implemented | Let the author of a new area maintain it |
+| [0023](0023-let-a-directory-keep-its-own-ignore-list.md) | Implemented | Let a directory keep its own ignore list |
+| [0022](0022-say-whose-number-a-descriptor-is.md) | Implemented | Say whose number a descriptor is |
+| [0021](0021-persist-the-audit-ring-into-a-mounted-file.md) | Implemented | Persist the audit ring into a mounted file |
+| [0020](0020-mount-a-volume-the-machine-found-after-it-booted.md) | Implemented | Mount a volume the machine found after it booted |
+| [0019](0019-let-btrfs-grow-a-chunk-when-a-group-fills.md) | Implemented | Let Btrfs grow a chunk when a group fills |
+| [0018](0018-let-a-process-have-a-second-thread.md) | Implemented | Let a process have a second thread |
+| [0017](0017-let-the-volume-a-boot-builds-take-a-write.md) | Implemented | Let the volume a boot builds take a write |
+| [0016](0016-let-btrfs-build-the-volume-it-boots.md) | Implemented | Let Btrfs build the volume it boots from |
+| [0015](0015-let-a-btrfs-write-answer-through-write.md) | Implemented | Let a Btrfs write answer through `write` |
+| [0014](0014-let-btrfs-allocate-a-metadata-block.md) | Implemented | Let Btrfs allocate a metadata block, and give one back |
+| [0013](0013-let-btrfs-update-the-checksum-tree.md) | Implemented | Let Btrfs update the checksum tree a data write invalidates |
+| [0012](0012-let-btrfs-write-into-an-uncompressed-extent.md) | Implemented | Let Btrfs write into a file's existing, uncompressed extent |
+| [0011](0011-let-xfs-write-into-the-extents-a-file-already-has.md) | Implemented | Let XFS write into the extents a file already has |
+| [0010](0010-let-squashfs-write-in-place-on-one-block-files.md) | Implemented | Let SquashFS write, in place, on the one-block files it reads |
+| [0009](0009-let-erofs-write-on-the-volumes-it-can-read.md) | Implemented | Let EROFS write, on the volumes this driver can already read |
+| [0008](0008-narrow-a-handle-before-it-is-given-away.md) | Implemented | Narrow a handle before it is given away |
+| [0007](0007-give-the-kernel-a-log-ring-and-a-call-that-reads-it.md) | Implemented | Give the kernel a log ring, and a call that reads it |
+| [0006](0006-put-a-device-behind-the-service-trait.md) | Implemented | Put a device behind the service trait |
+| [0005](0005-let-a-program-give-a-handle-to-another-process.md) | Implemented | Let a program give a handle to another process |
+| [0004](0004-fan-a-wake-out-to-registered-waiters.md) | Implemented | Fan a wake out to the instances that registered |
+| [0003](0003-name-the-object-a-waiter-waits-on.md) | Implemented | Name the object a waiter waits on |
+| [0002](0002-wake-the-waiters-a-futex-word-names.md) | Implemented | Wake the waiters a futex word names, not every blocked task |
+| [0001](0001-name-a-memory-region-two-processes-both-map.md) | Implemented | Name a memory region two processes both map |
 <!-- rfcs-table:end -->
 
 The table is generated from the documents between the two markers above.  Each

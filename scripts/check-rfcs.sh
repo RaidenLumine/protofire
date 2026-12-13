@@ -176,7 +176,9 @@ done <"$work/rows"
 {
     printf '| RFC | Status | Subject |\n'
     printf '|-----|--------|---------|\n'
-    sort -k1,1 "$work/rows" | while IFS="$(printf '\t')" read -r number name status title; do
+    # Newest first: a reader wants the latest decision, not the earliest one.
+    # The numbers stay monotonic in the files; only the display is reversed.
+    sort -k1,1r "$work/rows" | while IFS="$(printf '\t')" read -r number name status title; do
         printf '| [%s](%s) | %s | %s |\n' "$number" "$name" "$status" "$title"
     done
 } >"$work/table"
