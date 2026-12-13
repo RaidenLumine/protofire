@@ -101,10 +101,11 @@ rewritten as prose; a gate cannot.
   that names it. `check-docs` reports both kinds of broken link the same way.
 - **Cite a document by its path, not by a title that may change.** A path is
   what the gate can check and what a reader can open.
-- **A path in backticks is a claim that the path exists.** Write paths in
-  backticks only when they name something real in the tree; a pattern such as
-  `src/...` or `{cell,profiler}` names a set of files and is not a claim about
-  one path, so leave it as prose.
+- **Write paths in backticks, patterns included.** Backticks mark a path-shaped
+  token for the raw reader. A pattern such as `src/...` or `{cell,profiler}`
+  names a set of files rather than one real path, so
+  [`scripts/check-docs.sh`](../../scripts/check-docs.sh) skips the existence
+  check for it; it still goes in backticks like any other path.
 
 ---
 

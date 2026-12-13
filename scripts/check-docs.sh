@@ -42,10 +42,11 @@
 # and nothing said so.  A link into a heading that is gone sends a reader to
 # the top of a file and reads as if it answered the sentence that cited it.
 #
-# What is not checked: prose, and a path written as a pattern (`src/...`,
-# `{cell,profiler}`).  A pattern is not a claim about one file.  External URLs
-# and absolute paths are left to their own hosts; only links into this tree
-# are checked.
+# What is not checked: prose, and paths written as patterns (`src/...`,
+# `{cell,profiler}`).  A pattern is written in backticks like any other path,
+# but names a set of files rather than one, so its existence cannot be checked.
+# External URLs and absolute paths are left to their own hosts; only links
+# into this tree are checked.
 
 set -eu
 
