@@ -4376,9 +4376,8 @@ Medians of the three runs:
    RFC, not a change made from a host proxy.
 
 No code, gate line or baseline changed for any of the five. The harness and
-the raw log are kept in `.workbuddy/measurement/issue-008/` for this session;
-the lines above are the same bytes, so the argument does not depend on a file
-outside the tree.
+the raw log were transient to that measurement session; the lines above are
+the same bytes, so the argument does not depend on a file outside the tree.
 
 ## The load boot's four cases
 
