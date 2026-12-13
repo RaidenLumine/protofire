@@ -275,7 +275,7 @@ impl Builder {
         self.word(value.len() as u32);
         self.word(offset);
         self.structure.extend_from_slice(value);
-        while self.structure.len() % 4 != 0 {
+        while !self.structure.len().is_multiple_of(4) {
             self.structure.push(0);
         }
         self
@@ -288,7 +288,7 @@ impl Builder {
     fn padded(&mut self, text: &str) {
         self.structure.extend_from_slice(text.as_bytes());
         self.structure.push(0);
-        while self.structure.len() % 4 != 0 {
+        while !self.structure.len().is_multiple_of(4) {
             self.structure.push(0);
         }
     }

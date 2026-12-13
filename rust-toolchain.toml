@@ -23,9 +23,17 @@
 #
 # `llvm-tools-preview` is what the KASLR relocation tool and the image
 # inspection use; `clippy` and `rustfmt` are the gate.
+#
+# ## The channel
+#
+# The pin is exact stable 1.100.0, not the rolling `stable` channel. The tree
+# has no feature gates, and 1.100 is the first stable release with the never
+# type `!` available in type position. A gate that followed a moving channel
+# would change its clippy set without a commit; this pin, like the old
+# date-pinned nightly, can be reproduced later. RFC 0035 records the move.
 
 [toolchain]
-channel = "nightly-2026-11-02"
+channel = "1.100.0"
 profile = "minimal"
 components = ["clippy", "rustfmt", "llvm-tools-preview"]
 targets = [

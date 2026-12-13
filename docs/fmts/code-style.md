@@ -37,10 +37,10 @@ with its own justification.
 ## 2. Formatting
 
 `cargo fmt` is mandatory and its output is the standard. The configuration is
-[`.rustfmt.toml`](../../.rustfmt.toml); it pins `required_version = 1.10.0` and
-sets `unstable_features = true`, so it needs the nightly toolchain that
-[`rust-toolchain.toml`](../../rust-toolchain.toml) provides. Run `cargo fmt --all`
-rather than a bare `cargo fmt` if you are unsure which toolchain is active.
+[`.rustfmt.toml`](../../.rustfmt.toml), and the pinned stable toolchain in
+[`rust-toolchain.toml`](../../rust-toolchain.toml) supplies the formatter.
+Run `cargo fmt --all` rather than a bare `cargo fmt` if you are unsure which
+toolchain is active.
 
 ```bash
 cargo fmt --all   # format the tree
@@ -50,17 +50,16 @@ cargo fmt --all -- --check    # what the gate runs, must be clean
 Settings worth knowing before you fight the formatter:
 
 `max_width = 100`, line width, wider than the usual 80, which is why separator
-rules fill to ~100.  `comment_width = 80`, comments wrap narrower than code.
-`wrap_comments = true`, the formatter reflows your comment text, so write
-comments as prose and let it wrap.  `imports_granularity = Item`, one `use` per
-item; it will not merge them.  `binop_separator = Front`, a wrapped expression
-breaks *before* the operator.  `trailing_comma = Vertical`, multi-line lists
-get a trailing comma.  `merge_derives = true`, multiple `#[derive]` attributes
-are merged.
+rules fill to ~100. The width keys under `use_small_heuristics` keep a wrapped
+call or literal from sprawling. `reorder_imports = true` sorts `use` lines and
+`reorder_modules = true` sorts module declarations; neither merges imports.
+`match_arm_leading_pipes = "Never"` keeps match arms without a leading bar.
+`fn_params_layout = "Tall"` puts each parameter on its own line when a
+signature wraps.
 
 Two things the formatter does **not** do, and which are therefore yours to get
-right: it does not reorder `use` groups (§5), and it does not format the contents
-of string literals (`format_strings = false`).
+right: it does not reorder `use` groups (§5), and it does not reformat the
+contents of string literals.
 
 ---
 

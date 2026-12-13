@@ -704,7 +704,7 @@ pub(super) fn dentry_hash(name: &[u8]) -> u32 {
         let mut remaining = num as i64;
         let take = len.min(num * 4);
         while at < take {
-            if at % 4 == 0 {
+            if at.is_multiple_of(4) {
                 val = pad;
             }
             val = (msg[at] as u32).wrapping_add(val << 8);

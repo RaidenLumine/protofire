@@ -160,7 +160,7 @@ pub fn assign_memory_bars(
 /// alignment is the size, which is a power of two and therefore stricter.  This
 /// exists for the tests to state the rule the allocation follows.
 pub const fn is_window_start(address: u64) -> bool {
-    address != 0 && address % 4 == 0
+    address != 0 && address.is_multiple_of(4)
 }
 
 /// The address a BAR holds, as a full 64-bit value.
@@ -372,7 +372,7 @@ mod tests {
         );
         assert_eq!(first, 0x1000_0000);
         assert_eq!(second, 0x1000_4000, "16 KiB aligned, after the first");
-        assert!(second % 16384 == 0);
+        assert!(second.is_multiple_of(16384));
         assert!(first + 4096 <= second);
     }
 

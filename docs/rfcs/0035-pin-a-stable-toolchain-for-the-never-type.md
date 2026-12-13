@@ -50,11 +50,10 @@ the files move.
   target: `cargo +stable test --offline --locked --workspace` passes with the
   installed stable 1.100.0.
 - Stable `rustfmt` accepts the current `.rustfmt.toml` and its `--check` run
-  passes, but prints twelve warnings for nightly-only keys such as
-  `generated_marker_line_search_limit`, `group_imports`,
-  `required_version`, and `unstable_features`.
-- Stable `clippy` 1.100 with `-D warnings` finds one new lint that the pinned
-  nightly did not: `manual_is_multiple_of` at
+  passes, but warns for every key that only nightly honours. The warnings are
+  noise in a gate that should say only what failed.
+- Stable `clippy` 1.100 with `-D warnings` finds a new lint that the pinned
+  nightly did not: `manual_is_multiple_of`, first at
   `libs/inflate/src/decoder.rs:53`.
 - `docs/fmts/code-style.md` currently says the formatter configuration needs
   nightly. That sentence becomes false after the move.
@@ -80,25 +79,24 @@ the cost is more than a re-record.
 
 ### The formatter
 
-The nightly-only keys are removed from `.rustfmt.toml`:
-`generated_marker_line_search_limit`, `condense_wildcard_suffixes`, `color`,
-`required_version`, `unstable_features`, `skip_children`,
-`show_parse_errors`, `error_on_line_overflow`, `error_on_unformatted`,
-`ignore`, `emit_mode`, and `make_backup`. The remaining stable keys keep the
-same values. `docs/fmts/code-style.md` stops saying that nightly is required.
+Every key that stable `rustfmt` refuses is removed from `.rustfmt.toml`.
+That includes `wrap_comments`, `comment_width`, `imports_granularity`,
+`group_imports`, `binop_separator`, `trailing_comma`, `merge_derives`, and
+`unstable_features`. The stable keys keep their values.
+`docs/fmts/code-style.md` stops describing settings the pinned toolchain no
+longer applies.
 
 No source file is reformatted by this change. `cargo fmt --all -- --check`
-must be clean under the pinned stable toolchain before and after the key
-removal.
+must be clean, and silent, under the pinned toolchain before and after the
+key removal.
 
 ### The clippy fix
 
-`libs/inflate/src/decoder.rs:53` changes the divisibility test from
-`x % 31 != 0` to `!x.is_multiple_of(31)`. This is a behavior-preserving
-response to a stable lint, not a change to the inflate format. If other
-clippy diagnostics appear once the whole workspace is checked with the
-pinned stable toolchain, they are fixed in this same change or the RFC is
-rejected with the evidence kept.
+The `manual_is_multiple_of` diagnostics are behavior-preserving rewrites of
+`x % n == 0` and `x % n != 0` into `x.is_multiple_of(n)` and its negation.
+The first two appeared in `libs/inflate` and `libs/fdt`; the same form in
+other crates is rewritten in this change so the gate does not stop at the
+next crate. None of these rewrites change an on-disk or on-wire format.
 
 ### The never type
 

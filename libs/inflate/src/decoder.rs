@@ -50,7 +50,7 @@ pub fn inflate_zlib(input: &[u8], out: &mut [u8]) -> Result<usize, InflateError>
     }
     let cmf = input[0] as u32;
     let flg = input[1] as u32;
-    if cmf & 0x0F != 8 || (cmf << 8 | flg) % 31 != 0 {
+    if cmf & 0x0F != 8 || !(cmf << 8 | flg).is_multiple_of(31) {
         return Err(InflateError::Corrupt);
     }
 

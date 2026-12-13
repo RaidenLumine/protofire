@@ -140,7 +140,7 @@ fn aes256_key_expand(key: &[u8; 32]) -> [[u8; 16]; 15] {
 
     for i in 2..15 {
         let mut temp = rk[i - 1][12..16].to_vec();
-        if i % 2 == 0 {
+        if i.is_multiple_of(2) {
             // RotWord + SubWord + Rcon.
             temp.rotate_left(1);
             for b in &mut temp {

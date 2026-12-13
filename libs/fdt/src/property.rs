@@ -42,7 +42,7 @@ impl<'a> Property<'a> {
     /// The value as big-endian cells, refusing a value that is not a whole
     /// number of them.
     pub fn as_cells(&self) -> Option<Cells<'a>> {
-        if self.value.len() % 4 != 0 {
+        if !self.value.len().is_multiple_of(4) {
             return None;
         }
         Some(Cells {

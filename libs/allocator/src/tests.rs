@@ -528,7 +528,7 @@ mod tests {
         let mut attempted_alloc = 0usize;
         let mut successful_alloc = 0usize;
 
-        for step in 0..4000 {
+        for step in 0usize..4000 {
             // Every operation must leave the physical block list well formed.
             //
             // The checks below, alignment, bounds, no overlap, passed while
@@ -617,7 +617,7 @@ mod tests {
                 });
             }
 
-            if step % 256 == 0 {
+            if step.is_multiple_of(256) {
                 heap_model().verify_heap_integrity();
                 // SAFETY: `with_state` holds the model's own lock while this
                 // closure runs and hands out `&mut AllocatorState`, which is

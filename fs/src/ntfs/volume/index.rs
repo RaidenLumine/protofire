@@ -685,7 +685,7 @@ impl NtfsFs {
         let data_size = u64::from(allocation.data_size);
         if allocation.holder == u64::MAX
             || data_size == 0
-            || data_size % block_size != 0
+            || !data_size.is_multiple_of(block_size)
             || allocation.data_runs.iter().any(|run| run.lcn < 0)
         {
             // A split across records is no one record's to rewrite, and an
