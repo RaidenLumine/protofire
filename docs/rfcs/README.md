@@ -150,6 +150,7 @@ its status says which of the two happened.
 | [0030](0030-keep-the-native-abi-in-protofire.md) | Accepted | Keep the native ABI in Protofire |
 | [0031](0031-run-a-bounded-multicore-load-in-the-gate.md) | Implemented | Run a bounded multicore load in the gate |
 | [0032](0032-give-each-boot-case-its-own-verdict-and-watchdog.md) | Implemented | Give each boot case its own verdict and watchdog |
+| [0033](0033-allow-merges-in-the-history.md) | Draft | Allow merges in the history |
 <!-- rfcs-table:end -->
 
 The table is generated from the documents between the two markers above.  Each
