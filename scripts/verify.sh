@@ -336,16 +336,15 @@ run_p2() {
     sh scripts/check-ignored-files.sh \
         || fail "an ignore rule hides a file that is not a build product"
 
-    # The page's absent list, in the direction that matters: a module it sizes
-    # as "not in this tree" must still not be here.  The list answers a question
-    # "every level is done" invites and does not give, so a reader trusts it in
-    # place of doing the search; its first run found `layout` counted as absent
-    # while `fs/src/layout.rs` was implemented, which is the shape this exists
-    # for.  A tree that grows something the list does not name is not a failure:
-    # the list is what the old tree carried, and growing is the tree doing more.
+    # The old tree's absent-module list, in the direction that matters: a module
+    # it names must still not be here.  Its first run found `layout` counted as
+    # absent while `fs/src/layout.rs` was implemented, which is the shape this
+    # exists for.  A tree that grows something the list does not name is not a
+    # failure: the list is what the old tree carried, and growing is the tree
+    # doing more.
     step "scripts/check-absent-list.sh"
     sh scripts/check-absent-list.sh \
-        || fail "docs/roadmap.md sizes a module as absent that this tree has"
+        || fail "the absent-module list names a module this tree has"
 }
 
 run_p3() {
