@@ -487,6 +487,54 @@ mod tests {
         assert!(expect_line(log, "ab").is_err());
     }
 
+    /// A capture is a boot from the release that made it.  The banner is the
+    /// one required row whose words change with every version bump, while the
+    /// capture cannot be re-recorded just because the manifest moved.  Rewrite
+    /// only that line in memory, so the replay still checks every other
+    /// literal against a real log and the boot gate still checks the banner
+    /// against the same manifest field the capture's release printed.
+    fn at_current_version(capture: &str) -> String {
+        let prefix = "protofire ";
+        let marker = ": entered via ";
+        let Some(begin) = capture.find(prefix) else {
+            return capture.to_owned();
+        };
+        let end = capture[begin..]
+            .find('\n')
+            .map_or(capture.len(), |n| begin + n);
+        let line = &capture[begin..end];
+        let Some(version_end) = line.find(marker) else {
+            return capture.to_owned();
+        };
+        let old = &line[..version_end + marker.len()];
+        capture.replacen(
+            old,
+            concat!("protofire ", env!("CARGO_PKG_VERSION"), ": entered via "),
+            1,
+        )
+    }
+
+    /// Rewriting the banner leaves the rest of the capture alone, including
+    /// its line endings and other lines that begin with the same prefix.
+    #[test]
+    fn a_captured_banner_is_replayed_at_the_current_version() {
+        let capture = "protofire 0.0.0: entered via pvh, console up, stage 1\r\n\
+                       protofire: heap at 0x1000\r\n";
+        let replayed = at_current_version(capture);
+        assert!(
+            replayed.contains(concat!(
+                "protofire ",
+                env!("CARGO_PKG_VERSION"),
+                ": entered via pvh, console up, stage 1"
+            )),
+            "{replayed}"
+        );
+        assert!(
+            replayed.contains("protofire: heap at 0x1000\r\n"),
+            "{replayed}"
+        );
+    }
+
     /// The required rows have to be reachable by the matcher that reads a
     /// real boot. `gate.rs` records two rows that went missing once; a log
     /// kept in the tree is what proves a literal can still be matched.
@@ -501,16 +549,17 @@ mod tests {
                 include_str!("gate/fixtures/riscv64-aia.log"),
             ),
         ];
-        for (machine, log) in logs {
+        for (machine, capture) in logs {
+            let log = at_current_version(capture);
             for (expected, exact) in machine
                 .required_lines()
                 .iter()
                 .chain(machine.controller_rows().iter())
             {
                 let outcome = if *exact {
-                    expect_line(log, expected)
+                    expect_line(&log, expected)
                 } else {
-                    expect_line_prefix(log, expected)
+                    expect_line_prefix(&log, expected)
                 };
                 assert_eq!(
                     outcome,
@@ -522,7 +571,7 @@ mod tests {
             }
             for (prefix, low, high) in machine.baseline_rows().iter().copied() {
                 assert_eq!(
-                    expect_count_in_range(log, prefix, low, high),
+                    expect_count_in_range(&log, prefix, low, high),
                     Ok(()),
                     "{} is outside the calibrated range for {:?}",
                     machine.label(),
