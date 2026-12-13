@@ -12,13 +12,13 @@
 #
 # ## What it runs, and what it leaves out
 #
-# `VERIFY_NO_BOOT=1 sh scripts/verify.sh p3`, which is the release floor with
-# the image step declined, plus `scripts/check-commits.sh` over the pull
-# request's commits.  The boot is the part that is left out, and it is left out
-# because a runner is not this tree's development host: it may have no `qemu`
-# installed, no `/dev/kvm`, and no budget for a TCG boot of four machine
-# descriptions.  A tier that failed for a reason the tree cannot fix is a tier
-# people stop reading.
+# `VERIFY_NO_BOOT=1 VERIFY_NO_LOAD=1 VERIFY_NO_JUDGES=1 sh scripts/verify.sh
+# p3`, which is the release floor with the image step, the load boot and the
+# foreign judges declined, plus `scripts/check-commits.sh` over the pull
+# request's commits.  The boot is left out because a runner is not this tree's
+# development host: it may have no `qemu` installed, no `/dev/kvm`, and no
+# budget for a TCG boot of four machine descriptions.  A tier that failed for
+# a reason the tree cannot fix is a tier people stop reading.
 #
 # The boot is therefore still the contributor's, on the development host, and
 # `VERIFY_NO_BOOT` prints a line when it is declined so a green CI run cannot be
@@ -32,6 +32,13 @@
 # local p3 for the reason `scripts/check-exfat-image.sh`'s header gives: it
 # found five defects the format's own suite could not, and a judge outside
 # every gate runs once and then rots.
+#
+# The **load boot** is declined by its own switch, `VERIFY_NO_LOAD=1`, for the
+# same host reason and one of its own: formatting the USB disk needs `mcopy`,
+# which a runner does not install.  Measured: the first CI run of RFCs 0031
+# and 0032 failed at `check-load --machine x86_64` with `mcopy is not
+# installed`, after every static check and judge it could run had passed.
+# A local p3 still runs it.
 #
 # ## The range
 #
@@ -47,10 +54,10 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
-printf '==> ci: sh scripts/verify.sh p3 (boot and foreign judges declined)\n'
-VERIFY_NO_BOOT=1 VERIFY_NO_JUDGES=1 sh scripts/verify.sh p3
+printf '==> ci: sh scripts/verify.sh p3 (boot, load boot and judges declined)\n'
+VERIFY_NO_BOOT=1 VERIFY_NO_LOAD=1 VERIFY_NO_JUDGES=1 sh scripts/verify.sh p3
 
 printf '==> ci: sh scripts/check-commits.sh\n'
 sh scripts/check-commits.sh
 
-printf 'ci: passed (the boot and the foreign judges were declined; run `sh scripts/verify.sh p3` on the development host)\n'
+printf 'ci: passed (the boot, load boot and judges were declined; run `sh scripts/verify.sh p3` on the development host)\n'

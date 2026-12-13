@@ -65,9 +65,11 @@ and name the command they run.
 `.github/workflows/ci.yml` runs `scripts/ci.sh` on every pull request.  It is a
 **subset** of the gate, and it says so rather than passing quietly: a runner
 that is not this tree's development host may have no QEMU and no `/dev/kvm`, so
-CI declines the boot and runs everything else, which is `VERIFY_NO_BOOT=1 sh
+CI declines the boot, the load boot and the foreign judges, and runs everything
+else.  That is `VERIFY_NO_BOOT=1 VERIFY_NO_LOAD=1 VERIFY_NO_JUDGES=1 sh
 scripts/verify.sh p3` plus `scripts/check-commits.sh` over the pull request's
-commits.
+commits.  The load boot is declined because formatting its USB disk needs
+`mcopy`, which a runner does not install; the development host still runs it.
 
 Two rules follow from that shape, and both are why the workflow is work and a
 comment and nothing else:
@@ -80,14 +82,15 @@ comment and nothing else:
   the development host, boot included.  A change is not ready for review until
   that is green locally; CI repeats the part a machine without QEMU can repeat.
 
-When the boot is declined, the run says so:
+When a boot is declined, the run says so:
 
 ```
 verify[p3]: boot declined (VERIFY_NO_BOOT=1), this run did not start an image
+verify[p3]: load boot declined (VERIFY_NO_LOAD=1), this run checked no cases
 ```
 
-That line is the difference between "the boot passed" and "the boot did not
-run", which is the one distinction a gate that boots has to keep visible.
+Those lines are the difference between "the boot passed" and "the boot did
+not run", which is the one distinction a gate that boots has to keep visible.
 
 The commit message is checked by `scripts/check-commits.sh`, which is in the
 gate and in CI.  It applies `scripts/hooks/commit-msg` to every commit in the
