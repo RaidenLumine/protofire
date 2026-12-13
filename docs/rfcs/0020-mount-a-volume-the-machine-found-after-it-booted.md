@@ -16,13 +16,12 @@ behind it.
 
 ## Motivation
 
-`docs/roadmap.md`'s device-lifecycle section names the gap in its own words:
-"nothing probes a newly inserted volume's filesystem", and "a stick pulled out
-while mounted leaves the mount in the table, pointing at a device whose slot
-has been released, so a write to that path reaches a driver with no device
-behind it."
+The gap this RFC closes was named in its own words: "nothing probes a newly
+inserted volume's filesystem", and "a stick pulled out while mounted leaves
+the mount in the table, pointing at a device whose slot has been released, so
+a write to that path reaches a driver with no device behind it."
 
-The same section records that the decision was **not taken**:
+The decision was **not taken** at the time:
 
 > **Next, and it needs a decision before it needs code: what number answers
 > "mount this device".**
@@ -65,9 +64,8 @@ option 2 below would reverse that, so it needs an RFC even to be considered.
 **What still does not run, and is a decision rather than a gap.**
 
 - `block::set_device_publisher` has no caller, so `publish_device` returns
-  `false` on every boot.  That is an absent landing site, recorded in
-  `docs/status.md`, not a dropped device: the kernel mounts from the
-  connection, not from a published device.
+  `false` on every boot.  That is an absent landing site, not a dropped
+  device: the kernel mounts from the connection, not from a published device.
 
 **The nine `open` signatures differ, and that is the interface this has to
 cross.**  Six take `Arc<dyn QueuedBlockDevice>` (`ext4`, `fat32`, `exfat`,

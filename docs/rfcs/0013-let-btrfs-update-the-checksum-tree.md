@@ -25,10 +25,9 @@ checksum tree can be built on, and what has to come first.
 
 RFC 0012 serves a write with a call named `write_unverified`, and the name is
 the defect: the bytes read back through this driver and fail a scrub through
-Btrfs's own tools, because the data checksums were left stale.  `docs/roadmap.md`
-lists the checksum tree as one of the three items of work owed, and RFC 0012's
-"Unresolved questions" names it as the project that would make `write`
-servable.
+Btrfs's own tools, because the data checksums were left stale.  RFC 0012's
+"Unresolved questions" names the checksum-tree update as the project that
+would make `write` servable.
 
 The premise of that work is a reader that can find the checksum tree on a
 volume the format made.  Until this round the reader could not open one at all:

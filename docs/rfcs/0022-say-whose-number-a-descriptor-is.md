@@ -15,9 +15,9 @@ fork copies the table, so a child's number names the child's copy.
 
 ## Motivation
 
-[`docs/status.md`](../status.md) records the defect as open with its rate, which
-is every boot that reached the probe on all three machines.  What it costs a
-program is the ordinary shell sequence: fork, close the unused pipe end in the
+At the time this RFC was written, the defect was open on every boot that
+reached the probe on all three machines.  What it costs a program is the
+ordinary shell sequence: fork, close the unused pipe end in the
 child, go on using it in the parent.  The parent's end is gone, and the child's
 copy, at a number the child was never told, keeps the pipe open for a reader
 that waits for end of file.
@@ -144,7 +144,8 @@ The compatibility cost is accepted.  Section 3.2 of
 meaning before 1.0, and no syscall number or argument moves.  The gate
 asserts exact numbers, and those lines move once in the commit that
 translates the lookups.  That commit also adds the host tests and the step
-in `init` that close the defect; `docs/status.md` records what each proved.
+in `init` that close the defect; the gate line and the host tests record what
+each proved.
 
 ## Implementation
 

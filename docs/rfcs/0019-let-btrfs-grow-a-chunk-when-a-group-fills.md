@@ -32,10 +32,9 @@ elsewhere, so the group's free space stays near constant until fragmentation
 eats it.  A volume whose data outgrows its chunk is the case that answers
 `NoSpace`, and it is a legitimate request, not a corrupt volume.
 
-`docs/status.md` records the allocator as implemented and `docs/roadmap.md`
-does not list this; the honest place for it is RFC 0014's "what stays owed",
-which names it as "the third document this path needs".  This is that
-document.
+The allocator is implemented in this tree; the honest place for the last
+document is RFC 0014's "what stays owed", which names it as "the third document
+this path needs".  This is that document.
 
 ## Current state
 

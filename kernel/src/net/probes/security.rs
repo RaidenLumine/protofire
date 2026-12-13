@@ -242,8 +242,8 @@ pub fn ipsec_probe() -> bool {
 /// a false.  A silent `return false` is therefore a boot that stops with no
 /// line naming the step, and a reader cannot distinguish it from a probe that
 /// never ran: the only visible symptom is a line missing forty steps later,
-/// which is the shape `docs/status.md` records for a hunt that spent most of
-/// its time here.  So each branch names itself, and the two that used to fold
+/// which is the shape that made the network hunt hard to read.  So each
+/// branch names itself, and the two that used to fold
 /// distinct failures into an empty value (`write_record` and `read_record`
 /// joined by `.ok()`) now say which of the pair refused.
 pub fn tls_probe() -> bool {

@@ -173,8 +173,8 @@ header changed, and the bytes written are bytes the reader already copies.
 
 ## How this is proven
 
-The host suite, which is how this tree proves every filesystem -- none of the
-ten is mounted by a boot, and `docs/status.md` records that.
+The host suite, which is how this tree proves a filesystem it does not mount
+in a boot.
 
 **The tests**, over the fixture the reader's tests already build: a write
 inside an uncompressed single-block file reads back through a fresh mount; a

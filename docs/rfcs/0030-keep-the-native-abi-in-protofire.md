@@ -47,8 +47,9 @@ port, so half the contest platforms are not in this tree at all.
 - `kernel/src/loader.rs` accepts `ET_EXEC` and an interpreter-free `ET_DYN`.
   It rejects `PT_INTERP` by name at line 492, because there is no `ld.so` here
   to give a dynamic program what it asks for.
-- `docs/status.md` lists `/proc/processes`, `/proc/uptime` and `/proc/version`.
-  `/proc/uptime` is a single tick field, not Linux's two decimal seconds.
+- The tree's `/proc` views include `/proc/processes`, `/proc/uptime` and
+  `/proc/version`.  `/proc/uptime` is a single tick field, not Linux's two
+  decimal seconds.
 - `arch/` has x86_64, aarch64 and riscv64. There is no LoongArch64 machine to
   boot, even before the user ABI question is asked.
 - The Ciallo files abi/src/linux.rs and kernel/src/process/linux_abi.rs

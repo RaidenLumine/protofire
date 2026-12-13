@@ -191,8 +191,8 @@ read; the AHCI probe keeps its line but runs before the format rather than
 after.  A machine without the disk mounts the in-memory volume the same way the
 PyroFS volume falls back.
 
-`docs/status.md`'s paragraph saying no boot mounts Btrfs moves with the change,
-and RFC 0015's "what is not proven" gains the line that a boot now mounts one.
+The census was to say that a boot mounts Btrfs after this change, and RFC
+0015's "what is not proven" gains the line that a boot now mounts one.
 
 ## How this is proven
 

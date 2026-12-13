@@ -393,7 +393,7 @@ pub fn exercise_network() -> bool {
     // X.509 has no boot probe, and the reason is a measurement rather than a
     // preference.  A chain check calls ECDSA, and on aarch64 that call fails
     // **after `ping_gateway` below has run** while passing at the top of this
-    // function: the bisect is in `docs/status.md`.  A probe here would fail
+    // function.  A probe here would fail
     // every aarch64 boot and name X.509 as the culprit, so the subsystem's
     // evidence is its host tests until that defect is found.  The defect is
     // not in `libs/crypto`; the same source verifies correctly through the

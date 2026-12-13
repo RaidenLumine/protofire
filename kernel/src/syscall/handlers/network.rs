@@ -432,8 +432,8 @@ pub fn accept_local(table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> 
 /// checks what the bytes say: a raw send composes an IP header with this
 /// machine's own source address and the program's payload.  That is the whole
 /// reason the call exists, and the MAC policy is where a boot would gate it.
-/// This boot's policy does not, and `docs/status.md` says so rather than
-/// claiming a check that does not run.
+/// This boot's policy does not, and it says so rather than claiming a check
+/// that does not run.
 pub fn create_raw_socket(
     table: &mut SyscallTable,
     arguments: &mut Arguments<'_>,

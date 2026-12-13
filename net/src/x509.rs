@@ -835,7 +835,7 @@ pub enum ChainError {
 /// This function does not compare validity windows: it has no clock, and a
 /// verifier that guessed one would be checking a certificate against a time
 /// nobody chose.  A caller with a clock checks `not_before` and `not_after`
-/// itself, and `docs/status.md` says so where the call is recorded.
+/// itself; that choice belongs to the caller.
 pub fn verify_chain(
     chain: &[Certificate],
     anchor_subject: &Name,

@@ -173,9 +173,9 @@ answered `PermissionDenied` and now gets bytes; a program that read one sees
 nothing.  `write_unverified` keeps its signature and behaviour, so its callers
 see nothing either.
 
-`docs/status.md`'s paragraph saying `write` "still answers `PermissionDenied`"
-moves with the change, and RFC 0012's status gains a line saying the condition
-it named has been met.
+The census's paragraph saying `write` "still answers `PermissionDenied`" was
+to move with the change, and RFC 0012's status gains a line saying the
+condition it named has been met.
 
 The census does not move: this is not a syscall.
 

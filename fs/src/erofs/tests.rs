@@ -721,7 +721,7 @@ fn a_volume_naming_a_codec_with_no_decoder_is_refused() {
     );
 
     // And the read that needs the decoder this tree does not have is refused,
-    // which is the claim the section of `docs/status.md` about codecs makes.
+    // which is why this suite checks the codec boundary.
     // A test that stopped at the listing would pass on a driver that decoded
     // zstd bytes with the lz4 walk and answered garbage.
     let big = volume.lookup("/big.bin").expect("big.bin is listed");

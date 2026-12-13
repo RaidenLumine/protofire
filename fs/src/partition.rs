@@ -8,8 +8,8 @@
 //! boot hands `/cdrom` a memory device, `/data` an NVMe namespace, `/btrfs` a
 //! buffer it formatted itself.  A real disk holds a partition table first, and
 //! a filesystem at an offset -- so even a perfect `ext4` driver cannot mount
-//! the second partition of a disk this tree has never learned to read.  That is
-//! the gap `docs/roadmap.md` names as worth more than any single added format.
+//! the second partition of a disk this tree has never learned to read, which
+//! is worth more than any single added format.
 //!
 //! ## The two tables
 //!

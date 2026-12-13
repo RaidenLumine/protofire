@@ -28,8 +28,8 @@ So today two things are true and both are visible in a boot's log:
 - a program that `write`s to that file is answered `PermissionDenied`, so the
   write RFC 0015 built has no caller on a machine.
 
-`docs/status.md` records the first and names the second as the next step;
-`docs/roadmap.md`'s Btrfs row says the same.
+At the time, the first was recorded in the census and the second was the next
+step.
 
 ## Current state
 
@@ -127,7 +127,7 @@ check's: the same formatter call, the same write, handed to `btrfs-progs`.
 - **Keep the read-only volume and prove a write only from the host suite.**  It
   loses because the point of RFC 0016 was a mount, and a mount nothing can write
   to leaves RFC 0015's served `write` with no program, which is the sentence
-  `docs/status.md` has carried since RFC 0015 landed.
+  the census has carried since RFC 0015 landed.
 - **Mount the boot's Btrfs volume read-only and add a second writable one.**  It
   loses because two Btrfs volumes on one boot would be two formatter outputs to
   keep in step, and the read-only one has no purpose a test does not already
@@ -158,9 +158,9 @@ check's: the same formatter call, the same write, handed to `btrfs-progs`.
 ## Compatibility and migration
 
 No format, ABI or wire record changes.  The boot's `/btrfs` line stays; a new
-line reports the write and the read-back.  `docs/status.md`'s paragraph saying
-the boot's volume reads and does not commit moves with the change, and RFC
-0016's "what this does not do" gains the line that it now does.
+line reports the write and the read-back.  The census's note that the boot's
+volume reads and does not commit was to move with the change, and RFC 0016's
+"what this does not do" gains the line that it now does.
 
 ## How this is proven
 

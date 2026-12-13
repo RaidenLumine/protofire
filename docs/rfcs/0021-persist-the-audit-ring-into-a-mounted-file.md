@@ -16,8 +16,8 @@ means to a caller.
 
 ## Motivation
 
-`docs/roadmap.md` names one absence in the old tree's `maintenance.rs` that is
-still owed: "its audit half is still owed."  `libs/audit/src/lib.rs` says why
+The old tree's `maintenance.rs` had an audit half this tree did not carry:
+"its audit half is still owed."  `libs/audit/src/lib.rs` says why
 it is not there: the record and the ring are data, while opening a log file
 and reading a boot argument name `fs` and the scheduler, so persistence
 "moves with the filesystem rather than with the record."

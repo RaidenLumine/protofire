@@ -2740,7 +2740,7 @@ pub extern "C" fn _start() -> ! {
     //
     // This is the one class of defect the rest of the tree's evidence cannot
     // reach.  Everything else here is a program the tree ships, and the
-    // five kernel defects `docs/status.md` records were found by reading
+    // five kernel defects were found by reading
     // because nothing ever handed the kernel a file it did not mean.  These
     // six do: five shapes of malformed image and one path that names
     // nothing, each written here at run time and handed to `SpawnProcess`.
@@ -3231,8 +3231,8 @@ fn spawn_under(name: &[u8]) -> Option<user_abi::Error> {
 /// the loader, which is the `NotFound` that must not be the answer the other
 /// five get.
 ///
-/// Every assertion is on the **specific** error.  `docs/status.md` records an
-/// Open item that said nothing in this tree ran a program it did not ship;
+/// Every assertion is on the **specific** error.  An open item said that
+/// nothing in this tree ran a program it did not ship;
 /// what closes it is not that the kernel refused, it is that it refused for
 /// the right reason and said so in a line this boot requires.
 #[cfg(target_os = "none")]

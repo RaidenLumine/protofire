@@ -13,8 +13,8 @@
 //! own.  Everything above it mounts [`build_writable_image`], which this
 //! driver's own constants describe -- so a reader that agrees with its own
 //! fixture would pass all of them on a volume no real tool has ever made.
-//! That is the defect `docs/status.md` records for Btrfs, found the same way
-//! and forbidden here by the same argument.  `scripts/check-fat32-image.sh`
+//! That is the defect the Btrfs judge found the same way, and it is forbidden
+//! here by the same argument.  `scripts/check-fat32-image.sh`
 //! drives it and hands the result to `mtools`, a reader that shares no code
 //! with this driver.
 
@@ -298,9 +298,9 @@ fn a_truncated_file_reads_nothing_past_its_new_end() {
 ///
 /// Every other test here mounts [`build_writable_image`], so the reader and
 /// the fixture agree with each other by construction -- the weakness
-/// `scripts/check-ntfs-image.sh` names in its own header, and the one
-/// `docs/status.md` records for Btrfs, where the parser and the fixture
-/// omitted the same field and the suite passed on a driver that could not
+/// `scripts/check-ntfs-image.sh` names in its own header, and the one the
+/// Btrfs judge found, where the parser and the fixture omitted the same field
+/// and the suite passed on a driver that could not
 /// open a volume `mkfs.btrfs` had ever made.
 ///
 /// So this one takes a volume from `mkfs.vfat`: a boot sector with fields

@@ -619,7 +619,7 @@ impl BlockCache {
     /// kilobyte costs far less than two covering 512 bytes each), and it is
     /// the shape a queue would be handed if this ever became asynchronous.
     /// The read is still synchronous, so read-ahead gets *cheaper* here, not
-    /// concurrent; `docs/status.md` records what that means for enabling it.
+    /// concurrent; making it asynchronous is a separate change.
     pub fn prefetch(&self, start_lba: u64, count: usize) {
         let mut run_start: Option<u64> = None;
         let mut run_blocks = 0usize;

@@ -99,8 +99,7 @@ describes is still the next document.
 [RFC 0013](0013-let-btrfs-update-the-checksum-tree.md) established the order:
 a checksum-tree update rewrites a leaf, a rewritten leaf needs a new bytenr,
 and nothing in this driver can choose one.  So the checksum tree waits on
-this.  `docs/roadmap.md` records the checksum tree as one of three items of
-work owed; this document is the first half of it.
+this; this document is the first half of that work.
 
 The scope is deliberately narrow, and this is the part worth stating: the
 allocator is built to serve **this driver's own metadata rewrites**, not to

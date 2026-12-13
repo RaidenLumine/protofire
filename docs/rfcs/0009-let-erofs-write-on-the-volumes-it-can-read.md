@@ -202,12 +202,9 @@ The census does not move: this is not a syscall.
 
 ## How this is proven
 
-The host suite, which is how this tree proves every one of its ten
-filesystems: none of them is mounted by a boot, and `docs/status.md` records
-that the ten are "proven by the host suites", because the boot's three
-filesystems are the ones a demonstration needs.  A write path that claimed a
-boot's line would be claiming evidence this shape of the tree does not
-produce for any format.
+The host suite, which is how this tree proves a format it does not mount in
+a boot.  A write path that claimed a boot's line would be claiming evidence
+this shape of the tree does not produce for that format.
 
 **The tests**, in the erofs module's own test file where the reader's tests
 live, over the same fixture the reader is driven over: a write inside a file

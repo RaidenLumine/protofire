@@ -159,8 +159,8 @@
 //! the **metric** above, the **X.509 parser** [`tls`] names, and the protocols
 //! no number in this ABI mentions at all: SCTP, QUIC, WireGuard, PPPoE, NTP and
 //! mDNS, none of which is a call a program can make.  A protocol nothing calls
-//! is a library, not a subsystem, which is why `docs/roadmap.md` lists them as
-//! work rather than as a gap in this crate's surface.
+//! is a library, not a subsystem, which is why they are work for the tree
+//! rather than a gap in this crate's surface.
 //!
 //! [`multicast`] is the other, and its shape is different from a protocol's:
 //! two tables, one from virtual interface to what it does with a frame and one

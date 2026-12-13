@@ -17,8 +17,8 @@ counter ranges added only where repeated boots prove they are stable.
 
 ## Motivation
 
-`docs/status.md` records that `/proc/uptime` and `/proc/processes` have no
-boot line, and that `/service` and `/dev` only prove a nonzero listing. A
+When this RFC was written, `/proc/uptime` and `/proc/processes` had no boot
+line, and `/service` and `/dev` only proved a nonzero listing. A
 view that listed the wrong names or served stale bytes would still pass.
 
 `tools/xtask/src/gate.rs` records two required lines that went missing in
@@ -26,7 +26,7 @@ past boots. The failure paths have unit tests, but no archived log proves
 that the literal in an expected row is reachable by the matcher that reads
 a real boot.
 
-`docs/roadmap.md` says the counters are only checked for being nonzero. A
+The counters were only checked for being nonzero. A
 count that drifts by an order of magnitude is still nonzero, so the gate
 cannot tell a changed machine from a changed kernel.
 
@@ -105,9 +105,9 @@ and fixture test land in a second commit after those rows are live. A
 baseline row lands in its own commit once its five boots have been
 measured, with the five values in the message.
 
-`docs/status.md` changes the two "no boot line" statements to name the
-new rows, and `docs/roadmap.md` records which counters remain uncalibrated
-rather than implying all of them now have baselines.
+The two "no boot line" statements name the new rows, and the remaining
+counters stay named as uncalibrated rather than implying all of them now
+have baselines.
 
 ## Alternatives
 

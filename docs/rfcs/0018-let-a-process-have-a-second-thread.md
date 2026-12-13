@@ -15,11 +15,11 @@ the thread id equal to the pid.  That was a deliberate state, recorded in
 
 ## Motivation
 
-`docs/roadmap.md`'s "Work owed" has one item left, and this is it: "One task is
-one process.  Nothing needs a second thread today, which is why the row is a
-capability and not a syscall: a thread is a shape the scheduler, the address
-space and the signal record would each have to learn, and a program that wanted
-one would be the first to say what it needs from the others."
+When this RFC was written, one item was still owed: "One task is one process.
+Nothing needs a second thread today, which is why the row is a capability and
+not a syscall: a thread is a shape the scheduler, the address space and the
+signal record would each have to learn, and a program that wanted one would be
+the first to say what it needs from the others."
 
 That last clause is the argument this document answers rather than ignores.  A
 program that wants a second thread wants exactly one thing from the kernel:
@@ -146,7 +146,7 @@ for more and should not find it.
   the kernel.**  It loses because that is a green-thread scheduler, which is a
   policy the kernel would be imposing on a program that has its own.
 - **Do nothing, and record threads as refused.**  It is honest and it is what
-  `docs/status.md` says today.  It loses because the roadmap's own condition --
+  the tree did before this RFC.  It loses because the condition quoted above --
   "a program that wanted one would be the first to say what it needs" -- is met
   by a boot whose programs can be given one, and because the shape it needs is
   narrow enough to state in a page, which this page is.
@@ -171,9 +171,8 @@ for more and should not find it.
 One new syscall number, 203, and no change to any number that serves.  A
 program that never calls `ThreadSpawn` sees exactly what it saw: one thread per
 process, `GetPid` unchanged, `ListThreads` answering one record per process
-because each process has one thread.  `docs/status.md`'s paragraph saying one
-task is one thread has moved with the change, and `docs/roadmap.md`'s "Work
-owed" is now empty.
+because each process has one thread.  The census now records the calls that
+serve threads; the one item this RFC closed is no longer on the roadmap.
 
 The census does not move: this is a new number in a range that is not frozen,
 not a renumbering.
