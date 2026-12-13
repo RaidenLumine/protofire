@@ -68,7 +68,7 @@ exactly the event `epoll_wait` wants named.
 
 **`Waiting` exists and is unused outside futex.**  `State::Waiting { key,
 deadline }`, `FutexKey`, `wake_key` and `wait_on_unless` landed in
-[`73d71a91`](../../docs/rfcs/0002-wake-the-waiters-a-futex-word-names.md).  No
+[RFC 0002](0002-wake-the-waiters-a-futex-word-names.md).  No
 descriptor path uses any of them.
 
 **The scheduler's idle decision asks `has_sleeping`.**  It answers "is anything

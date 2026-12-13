@@ -13,22 +13,35 @@ and the decision the level turned on.
 
 ## Where the levels stand
 
-| level | subject | state |
-|---|---|---|
-| 1 | memory | **done** |
-| 2 | the filesystem interface | **done** |
-| 3 | the process model | **done** |
-| 4 | time and randomness | **done** |
-| 5 | the network | **done** |
-| 6 | the filesystems | **done**: all ten formats moved, all ten write; the four that were readers write in the scopes [RFC 0009](rfcs/0009-let-erofs-write-on-the-volumes-it-can-read.md) through [RFC 0017](rfcs/0017-let-the-volume-a-boot-builds-take-a-write.md) decided, and Btrfs's whole project closed |
-| 7 | the drivers | **done but for two placeholders** (VIRGL has no machine to prove; `e1000` and `sound` are reserved, not blocked) |
-| 7.5 | the defects a contributor found | **done**, every one closed with a test that fails without the fix |
-| 8 | the mechanisms the numbers name | **done but for two rows**: introspection seven of nine per [RFC 0007](rfcs/0007-give-the-kernel-a-log-ring-and-a-call-that-reads-it.md), io_uring refused; the remaining refusals are named under "Decisions not to" |
-| 9 | the programs | **done** |
-| 10 | the device model | **done for this tree**: a handle opens, submits and moves per [RFC 0005](rfcs/0005-let-a-program-give-a-handle-to-another-process.md), the boot's block device is behind the trait per [RFC 0006](rfcs/0006-put-a-device-behind-the-service-trait.md), and the narrowing both named is [RFC 0008](rfcs/0008-narrow-a-handle-before-it-is-given-away.md) |
+- Level 1, memory: **done**.
+- Level 2, the filesystem interface: **done**.
+- Level 3, the process model: **done**.
+- Level 4, time and randomness: **done**.
+- Level 5, the network: **done**.
+- Level 6, the filesystems: **done**.  All ten formats moved and all ten write.
+  The four that were readers write in the scopes
+  [RFC 0009](rfcs/0009-let-erofs-write-on-the-volumes-it-can-read.md) through
+  [RFC 0017](rfcs/0017-let-the-volume-a-boot-builds-take-a-write.md) decided,
+  and Btrfs's whole project closed.
+- Level 7, the drivers: **done but for two placeholders**.  VIRGL has no machine
+  to prove; `e1000` and `sound` are reserved, not blocked.
+- Level 7.5, the defects a contributor found: **done**, every one closed with a
+  test that fails without the fix.
+- Level 8, the mechanisms the numbers name: **done but for two gaps**:
+  introspection seven of nine per
+  [RFC 0007](rfcs/0007-give-the-kernel-a-log-ring-and-a-call-that-reads-it.md),
+  io_uring refused; the remaining refusals are named under "Decisions not to".
+- Level 9, the programs: **done**.
+- Level 10, the device model: **done for this tree**.  A handle opens, submits
+  and moves per
+  [RFC 0005](rfcs/0005-let-a-program-give-a-handle-to-another-process.md), the
+  boot's block device is behind the trait per
+  [RFC 0006](rfcs/0006-put-a-device-behind-the-service-trait.md), and the
+  narrowing both named is
+  [RFC 0008](rfcs/0008-narrow-a-handle-before-it-is-given-away.md).
 
 The one line to read if reading one line: **every level is done, nothing in
-them is left to build, and the two rows Level 8 still shows are decisions not
+them is left to build, and the two gaps Level 8 still shows are decisions not
 to**.  `Ptrace` needs a debugger interface, `Seccomp` a filter, and io_uring a
 second way to do what every call above already does; the rest of the refusals
 are a hardware interface this tree has no machine for and a package format it
@@ -167,38 +180,42 @@ syscall filter, no pager and no compactor, and the display driver speaks 2D.
 The refused list is under "Decisions not to" above, and each number is
 asserted in a boot.
 
-Every family whose numbers are all served has no row here: the filesystem
+Every family whose numbers are all served has no entry here: the filesystem
 interface, the descriptors, shared memory, the extended attributes, the
 network, the timers and notifications, multiplexing, the queues, identity and
-the app's own calls.  What is left is one family with a partial row and one
+the app's own calls.  What is left is one family with a partial result and one
 refused pair:
 
-| family | numbers | in the kernel today |
-|---|---|---|
-| introspection and scheduling (`ListProcesses`, `ListThreads`, `ListProcessFaults`, `KernelLog`, `Prctl`, `Ptrace`, `Seccomp`, `SchedSetAffinity`, `SchedGetAffinity`) | 9 | seven serve and two refuse: the three listings, `Prctl`'s two name options, the two affinity calls and `KernelLog` work; `Ptrace` has no debugger and `Seccomp` no filter (RFC 0007 served the log) |
-| io_uring (`IoUringSetup`, `IoUringEnter`) | 2 | none, and it is a second way to do what the calls above already do |
+- Introspection and scheduling has nine numbers: `ListProcesses`, `ListThreads`,
+  `ListProcessFaults`, `KernelLog`, `Prctl`, `Ptrace`, `Seccomp`,
+  `SchedSetAffinity` and `SchedGetAffinity`.  Seven serve and two refuse: the
+  three listings, `Prctl`'s two name options, the two affinity calls and
+  `KernelLog` work; `Ptrace` has no debugger and `Seccomp` no filter.  RFC 0007
+  served the log.
+- io_uring has two numbers, `IoUringSetup` and `IoUringEnter`.  None serve, and
+  it is a second way to do what the calls above already do.
 
-The two rows hold four refusals, and the other twenty-one are spread across
+These two entries hold four refusals, and the other twenty-one are spread across
 the families the measurement section names: seven 3D `Gpu*` calls, three CPU
 frequency calls, one package call, three application-identity calls, four
 memory calls, `RestartSyscall`, and the filesystem's own `RepairVolume` and
-`FuseMount`.  Each number is assigned to one row by name, and
+`FuseMount`.  Each number is assigned to one family by name, and
 the census's one judgement call is that assignment.  The counts come from the
 enum's names, which is how they can be re-taken: `comm -13` of the census
-command's two lists is the unserved set, and sorting it by hand into these rows
-is the only step that is not a command.
+command's two lists is the unserved set, and sorting it by hand into these
+entries is the only step that is not a command.
 
-This table has been wrong three ways, and each is worth keeping because each is
-a different failure.  It **miscounted** a row: the network row said 34 while the
-enum has **43** network names.  A row's undercount is invisible in a total
-another row's overcount fills, which is why the rows are asserted to sum and not
-only the total.  It then went **stale**: it kept saying 51 served while the
-network level served all 43 of its numbers and the rest stood still.  And it
-went stale **at scale**: it still listed eighty-seven numbers as unserved after
-the commits that served every one of them had landed.  The answer is not a
-better table, it is a narrower table: five families came off it entirely when
-they finished, which is why the two rows above are the whole of what is left.
-The day a row goes from "none" to "done" it comes off this file and
+This census has been wrong three ways, and each is worth keeping because each
+is a different failure.  It **miscounted** a family: the network family said 34
+while the enum has **43** network names.  A family's undercount is invisible in
+a total another family's overcount fills, which is why the family counts are
+asserted to sum and not only the total.  It then went **stale**: it kept saying
+51 served while the network level served all 43 of its numbers and the rest
+stood still.  And it went stale **at scale**: it still listed eighty-seven
+numbers as unserved after the commits that served every one of them had landed.
+The answer is a narrower census: five families came off it entirely when
+they finished, which is why the two entries above are the whole of what is
+left.  The day an entry goes from "none" to "done" it comes off this file and
 `docs/status.md` gains the boot line that says so.
 
 ## The order
@@ -283,14 +300,14 @@ happened to make; `init` makes them now, and the gate requires its line.
 
 ### Level 8, the mechanisms the numbers name
 
-The level is done except for two rows, and **each is a decision not to**, not
+The level is done except for two gaps, and **each is a decision not to**, not
 missing work:
 
 - `Ptrace` and `Seccomp` need a debugger interface and a syscall filter.
   Neither exists, and a call that answered success would tell a program it had
   been given something it had not.
 - io_uring is a second way to do what every call above already does.
-Power, audit and the policy's row, and the rest of the refusals, are the
+The power, audit and policy calls, and the rest of the refusals, are the
 "Decisions not to" list above: no architecture here sets a frequency or reads
 a temperature, and `InstallPackage` names a package format this tree does not
 have.

@@ -46,14 +46,23 @@ clippy and to each kernel target, so no recipe has to name a flag any more.
 Default builds are unchanged; the two xHCI flags are compiled and linted, never
 enabled in a boot, because booting them deliberately breaks the driver.
 
-| Feature | Decision | Why it earns a p3 pass |
-| --- | --- | --- |
-| `perf_baseline` | Kept | The device-command counters are the only measurement that can answer the eight-core queue-depth question. |
-| `fs_profiler` | Kept | Its operation counters are the measurement surface for the filesystem hot paths. |
-| `alloc_profiler` | Kept | The same heap counters are forwarded by `allocator` and `memory`; one flag names them in every crate. |
-| `heap_audit` | Kept | Canaries and the post-operation walk are the only check for heap damage under a concurrent load. |
-| `xhci_ring_room_leak`, `xhci_contention` | Kept | They reproduce the two xHCI defects this driver has already had; clippy keeps their branches compilable without booting a broken controller. |
-| `payload_assembly` | Deleted | Its test read a hand-written payload assembly that is not in this tree, so enabling the flag could only fail. It is reintroduced with the file when the payloads move here. |
+Kept flags, each with the reason it earns a p3 pass:
+
+- `perf_baseline`: the device-command counters are the only measurement that
+  can answer the eight-core queue-depth question.
+- `fs_profiler`: its operation counters are the measurement surface for the
+  filesystem hot paths.
+- `alloc_profiler`: the same heap counters are forwarded by `allocator` and
+  `memory`; one flag names them in every crate.
+- `heap_audit`: canaries and the post-operation walk are the only check for
+  heap damage under a concurrent load.
+- `xhci_ring_room_leak` and `xhci_contention`: they reproduce the two xHCI
+  defects this driver has already had; clippy keeps their branches compilable
+  without booting a broken controller.
+
+One flag was deleted: `payload_assembly`.  Its test read a hand-written payload
+assembly that is not in this tree, so enabling the flag could only fail.  It is
+reintroduced with the file when the payloads move here.
 
 Compiling the branches one at a time before widening the gate found five
 latent defects, all fixed in the same change: `CountingDevice` held an
@@ -1419,15 +1428,19 @@ were confirmed to fail when the sum was replaced by the budget alone and when
 
 "Everything is a service" is a direction, and the user side is the larger half
 of it.  When this section was written it listed four prerequisites, in the order
-they blocked each other.  Three have landed; this is the honest scorecard rather
-than the list.
+they blocked each other.  All four have landed; this is the honest scorecard,
+with the evidence for each.
 
-| prerequisite | state | evidence |
-|---|---|---|
-| the memory layer | **done**, `Mmap`, `Munmap`, `Brk`, `ReclaimPages` served | the `program memory call` lines below |
-| a process a program can start | **done**, `SpawnProcess` plus the six signal calls | `process 1 spawned /bin/shell as pid 5` |
-| a way to reach the table from ring 3 | **done**, every declared number has a branch; the census command in `docs/roadmap.md` answers how many serve | `syscall table installed, <n> number(s) served` |
-| **a handle that can be given away** | **done**, `SendHandle` and `ReceiveHandle` over a per-process mailbox, narrowed by a rights mask at the move | `protofire: a handle moved to process N with rights 1` |
+- The memory layer is **done**: `Mmap`, `Munmap`, `Brk` and `ReclaimPages` are
+  served.  Evidence: the `program memory call` lines below.
+- A process a program can start is **done**: `SpawnProcess` plus the six signal
+  calls.  Evidence: `process 1 spawned /bin/shell as pid 5`.
+- A way to reach the table from ring 3 is **done**: every declared number has a
+  branch; the census command in `docs/roadmap.md` answers how many serve.
+  Evidence: `syscall table installed, <n> number(s) served`.
+- **A handle that can be given away** is **done**: `SendHandle` and
+  `ReceiveHandle` over a per-process mailbox, narrowed by a rights mask at the
+  move.  Evidence: `protofire: a handle moved to process N with rights 1`.
 
 The last one was the one that mattered, and it is the one RFC 0005 served: a
 service handle is a `Descriptor` variant carrying the rights it was granted,

@@ -82,8 +82,6 @@ anywhere in the tree. A module directory with no `mod.rs` of its own uses
 
 These suffixes carry meaning, and a reader will assume them:
 
-These suffixes carry meaning, and a reader will assume them.
-
 - **`install_global` / `install_global_unchecked` / `global()`**, the
   global-singleton pattern, see §8.  `_unchecked` marks the variant that skips
   the lifetime requirement and is therefore `unsafe`.

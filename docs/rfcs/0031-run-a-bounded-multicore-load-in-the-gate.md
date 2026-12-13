@@ -63,7 +63,7 @@ instead of a proxy's.
 
 Add one program and one gate step, and keep them out of the short boot.
 
-1. **The program.** A new native program, apps/load/src/main.rs, becomes a
+1. **The program.** A new native program, `apps/load/src/main.rs`, becomes a
    fourth workspace member and is built and placed by `build_program` beside
    the other three. It is a
    ring-3 native program: every call goes through `user_abi`, and it uses no
@@ -157,7 +157,7 @@ line from a run that skipped the load does not read like one that ran it.
 
 This RFC proposes a mechanism, so its evidence is the mechanism running.
 
-- The new program at apps/load/src/main.rs has host unit tests for each case's
+- The new program at `apps/load/src/main.rs` has host unit tests for each case's
   bounded loop and for the cleanup path; those tests run in p0 through
   `cargo test --workspace`.
 - `cargo xtask check-load --machine <m>` is run once for each of x86_64,
