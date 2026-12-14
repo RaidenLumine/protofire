@@ -1910,7 +1910,7 @@ protofire: shell read console byte 1e, character 'a'
 `1e` is PS/2 Set 1's make code for `a`, so a key travelled from the emulated
 device through the driver, the queue, a wake, a park and ring 3; `'a'` is the
 shell's own table reading it.  The gate types `a`, then `ret` to submit it, then
-`help`, and requires `shell: no such command: a` and `help           this list`,
+`help`, and requires `shell: no such command: a` and `help                this list`,
 which together say the loop buffered, submitted, parsed and ran.
 
 Three things this needed, and each was a defect measured rather than reasoned:
@@ -2217,7 +2217,7 @@ terminal, because the program owns the echo and the editing (RFC 0037):
 ```
 protofire: interactive shell ready
 $ help
-help           this list
+help                this list
 echo <text>    print the text
 $ echo hello
 hello

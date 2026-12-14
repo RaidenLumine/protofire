@@ -330,7 +330,7 @@ protofire: console parked a reader on its key
 protofire: console parked a reader on its key
 [hid  ] keyboard report: modifiers=0x00 keys=[28,00,00,00,00,00]
 [hid  ] keyboard report: modifiers=0x00 keys=[00,00,00,00,00,00]
-help           this list
+help                this list
 echo <text>    print the text
 env            the environment, one record to a line
 pwd            the current directory

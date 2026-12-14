@@ -877,7 +877,7 @@ pub(crate) fn lines() -> &'static [(&'static str, bool)] {
         // them together.  The ordering of two bursts of keystrokes is
         // not something a gate should assert; the commands' own answers
         // are, and they are below.
-        ("help           this list", true),
+        ("help                this list", true),
         // A redirection, end to end.  `echo hi > /tmp/redir` writes the
         // line into a file and `cat /tmp/redir` reads it back, so this
         // one line is the whole chain: `>` was typed as `shift-dot`
