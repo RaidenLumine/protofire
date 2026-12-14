@@ -107,23 +107,6 @@ pub(super) fn serve_paths(
         // record and the name, and nothing past either.
         let destination = unsafe { core::slice::from_raw_parts_mut(buffer as *mut u8, length) };
         let outcome = through_registry(&mut context, Some(path), None, Some(destination));
-        // One line per **listing**, at its first index, rather than one for
-        // every name it returns.  The boot's required row names `entry 0`,
-        // and a line per name is what put ten kernel rows between the ten
-        // names a person's `ls` printed.  A listing that reaches its end and
-        // a listing that was cut short by a caller both name their first
-        // index, which is the evidence this line carries; the count of names
-        // was never a row.
-        if let CallOutcome::Return(answer) = outcome
-            && !abi::syscall::is_error_status(answer)
-            && call.arguments[1] == 0
-        {
-            arch::serial::write_str("protofire: process ");
-            arch::serial::write_u32(crate::scheduler::current_pid().unwrap_or(0));
-            arch::serial::write_str(" read ");
-            arch::serial::write_str(path);
-            arch::serial::write_str(" entry 0\n");
-        }
         return Some(outcome);
     }
     if number == SyscallNumber::StatFd as usize || number == SyscallNumber::ReadDirFd as usize {

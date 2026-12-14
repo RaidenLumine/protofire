@@ -1569,7 +1569,6 @@ protofire: process 1 created directory notes via descriptor 1
 protofire: process 1 opened at.txt via descriptor 0
 protofire: process 1 wrote 4 byte(s) to a file
 protofire: process 1 stat'd at.txt via descriptor 0, kind file, size 4
-protofire: process 1 read /tmp/notes entry 0
 protofire: process 1 renamed note.txt via descriptor 1 to kept.txt via descriptor 1
 protofire: process 1 stat'd /tmp/kept.txt, kind file, size 19
 protofire: process 1 removed scratch.txt via descriptor 1

@@ -495,7 +495,6 @@ pub(crate) fn lines() -> &'static [(&'static str, bool)] {
             "protofire: process 1 stat'd /tmp/kept.txt, kind file, size 19",
             true,
         ),
-        ("protofire: process 1 read /tmp/notes entry 0", true),
         (
             "protofire: process 1 created directory notes via descriptor ",
             false,
