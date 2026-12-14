@@ -154,6 +154,14 @@ impl Grid {
                 }
             }
             _ => {
+                // A cursor at the end of the grid is a cursor the previous
+                // byte left there when the grid filled exactly.  Normalising
+                // here is what keeps the index inside `cells`; measured, a
+                // boot whose last line ended on the final cell panicked at
+                // `len is 6144 but the index is 6144` on the next byte.
+                if self.row >= self.rows || self.column >= self.columns {
+                    self.newline();
+                }
                 self.cells[self.row * self.columns + self.column] = byte;
                 self.column += 1;
                 if self.column == self.columns {
@@ -174,7 +182,7 @@ impl Grid {
     pub fn newline(&mut self) {
         self.column = 0;
         self.row += 1;
-        if self.row == self.rows {
+        if self.row >= self.rows {
             self.scroll();
         }
     }
@@ -191,7 +199,7 @@ impl Grid {
         for cell in &mut self.cells[last..] {
             *cell = b' ';
         }
-        self.row = self.rows - 1;
+        self.row = self.rows.saturating_sub(1);
     }
 
     /// Paint every cell of the grid into `surface`.
@@ -471,6 +479,24 @@ mod tests {
             surface.painted.iter().all(|(c, r, ..)| *c < 3 && *r < 2),
             "nothing outside the surface"
         );
+    }
+
+    /// A grid that fills on its last cell scrolls on the next byte.
+    ///
+    /// The cursor after the final cell is one past the grid, and the byte that
+    /// follows used to index `cells` at exactly its length: measured on the
+    /// interactive boot, whose log ended on the last cell and whose prompt
+    /// panicked the screen with `len is 6144 but the index is 6144`.
+    #[test]
+    fn a_byte_after_the_last_cell_scrolls_instead_of_panicking() {
+        let mut grid = Grid::new(4, 2);
+        for byte in 0..12u8 {
+            grid.put(b'a' + byte);
+        }
+        assert_eq!(grid.cursor().1, 1, "the cursor stays on the last row");
+        // The last write advanced the cursor off the last cell, which scrolls the
+        // filled row up: the newest text is the first row and the last is blank.
+        assert_eq!(grid.row_text(0).as_deref(), Some("ijkl"));
     }
 
     /// A byte with no glyph still takes a cell.
