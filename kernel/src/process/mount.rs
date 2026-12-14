@@ -124,9 +124,9 @@ fn list(call: arch::CallFrame) -> CallOutcome {
             offset += bytes.len();
         }
     }
-    arch::serial::write_str("protofire: listed ");
-    arch::serial::write_u32(count as u32);
-    arch::serial::write_str(" mount(s)\n");
+    crate::process::diag::write_str("protofire: listed ");
+    crate::process::diag::write_u32(count as u32);
+    crate::process::diag::write_str(" mount(s)\n");
     CallOutcome::Return(count)
 }
 
@@ -181,12 +181,12 @@ fn mount(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
     let Some(replaced) = crate::syscall::table::mount_tmpfs(&target) else {
         return CallOutcome::Return(encode_error(Error::NotFound));
     };
-    arch::serial::write_str("protofire: mounted tmpfs at ");
-    arch::serial::write_str(&target);
+    crate::process::diag::write_str("protofire: mounted tmpfs at ");
+    crate::process::diag::write_str(&target);
     if replaced {
-        arch::serial::write_str(", replacing what was there");
+        crate::process::diag::write_str(", replacing what was there");
     }
-    arch::serial::write_str("\n");
+    crate::process::diag::write_str("\n");
     CallOutcome::Return(0)
 }
 
@@ -201,9 +201,9 @@ fn umount(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
     };
     match crate::syscall::table::unmount(&target) {
         Ok(()) => {
-            arch::serial::write_str("protofire: unmounted ");
-            arch::serial::write_str(&target);
-            arch::serial::write_str("\n");
+            crate::process::diag::write_str("protofire: unmounted ");
+            crate::process::diag::write_str(&target);
+            crate::process::diag::write_str("\n");
             CallOutcome::Return(0)
         }
         Err(error) => CallOutcome::Return(encode_error(error)),

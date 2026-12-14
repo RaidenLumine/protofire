@@ -71,7 +71,7 @@ pub(super) fn serve_stream_reads(
             }) {
                 Some(retried) => answer = retried,
                 None => {
-                    arch::serial::write_str("protofire: a program blocks on a stream\n");
+                    crate::process::diag::write_str("protofire: a program blocks on a stream\n");
                     if !crate::scheduler::has_selectable() {
                         crate::scheduler::idle_until_woken();
                     }
@@ -82,11 +82,11 @@ pub(super) fn serve_stream_reads(
         return Some(match answer {
             Ok(Some(count)) => {
                 copy_to_user(buffer, &bytes[..count]);
-                arch::serial::write_str("protofire: process ");
-                arch::serial::write_u32(crate::scheduler::current_pid().unwrap_or(0));
-                arch::serial::write_str(" read ");
-                arch::serial::write_u32(count as u32);
-                arch::serial::write_str(" byte(s) from a stream\n");
+                crate::process::diag::write_str("protofire: process ");
+                crate::process::diag::write_u32(crate::scheduler::current_pid().unwrap_or(0));
+                crate::process::diag::write_str(" read ");
+                crate::process::diag::write_u32(count as u32);
+                crate::process::diag::write_str(" byte(s) from a stream\n");
                 CallOutcome::Return(count)
             }
             Ok(None) => CallOutcome::Return(0),

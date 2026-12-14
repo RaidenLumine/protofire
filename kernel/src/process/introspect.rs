@@ -129,7 +129,7 @@ fn prctl(call: arch::CallFrame) -> CallOutcome {
         if !crate::scheduler::set_current_process_name(&name[..length]) {
             return CallOutcome::Return(abi::syscall::encode_error(Error::NotImplemented));
         }
-        arch::serial::write_str("protofire: process named itself\n");
+        crate::process::diag::write_str("protofire: process named itself\n");
         return CallOutcome::Return(0);
     }
     if option == PR_GET_NAME {
@@ -194,11 +194,11 @@ fn set_affinity(call: arch::CallFrame) -> CallOutcome {
     }
     match crate::scheduler::set_affinity_of(pid, mask) {
         Some(_previous) => {
-            arch::serial::write_str("protofire: process ");
-            arch::serial::write_u32(pid);
-            arch::serial::write_str(" pinned to mask ");
+            crate::process::diag::write_str("protofire: process ");
+            crate::process::diag::write_u32(pid);
+            crate::process::diag::write_str(" pinned to mask ");
             arch::serial::write_hex(mask);
-            arch::serial::write_str("\n");
+            crate::process::diag::write_str("\n");
             CallOutcome::Return(0)
         }
         None => CallOutcome::Return(abi::syscall::encode_error(Error::NotFound)),
@@ -258,9 +258,9 @@ fn list_processes(call: arch::CallFrame) -> CallOutcome {
         );
         write_process(destination, index, &entry);
     }
-    arch::serial::write_str("protofire: listed ");
-    arch::serial::write_u32(count as u32);
-    arch::serial::write_str(" process(es)\n");
+    crate::process::diag::write_str("protofire: listed ");
+    crate::process::diag::write_u32(count as u32);
+    crate::process::diag::write_str(" process(es)\n");
     CallOutcome::Return(count)
 }
 
@@ -301,9 +301,9 @@ fn list_threads(call: arch::CallFrame) -> CallOutcome {
         );
         write_process(destination, index, &entry);
     }
-    arch::serial::write_str("protofire: listed ");
-    arch::serial::write_u32(count as u32);
-    arch::serial::write_str(" thread(s)\n");
+    crate::process::diag::write_str("protofire: listed ");
+    crate::process::diag::write_u32(count as u32);
+    crate::process::diag::write_str(" thread(s)\n");
     CallOutcome::Return(count)
 }
 
@@ -333,9 +333,9 @@ fn list_faults(call: arch::CallFrame) -> CallOutcome {
         );
         write_fault(destination, index, &entry);
     }
-    arch::serial::write_str("protofire: listed ");
-    arch::serial::write_u32(count as u32);
-    arch::serial::write_str(" fault(s)\n");
+    crate::process::diag::write_str("protofire: listed ");
+    crate::process::diag::write_u32(count as u32);
+    crate::process::diag::write_str(" fault(s)\n");
     CallOutcome::Return(count)
 }
 

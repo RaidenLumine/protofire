@@ -58,6 +58,8 @@ pub const SYS_EXIT: usize = SyscallNumber::Exit as usize;
 pub const SYS_WRITE_DEBUG: usize = SyscallNumber::WriteDebug as usize;
 /// `WriteConsole`, a program's bytes to the terminal as they are given.
 pub const SYS_WRITE_CONSOLE: usize = SyscallNumber::WriteConsole as usize;
+/// `SetDiagnosticQuiet`, whether the kernel's per-call lines are printed.
+pub const SYS_SET_DIAGNOSTIC_QUIET: usize = SyscallNumber::SetDiagnosticQuiet as usize;
 /// `ListBlockDevices`, one disk the boot found.
 pub const SYS_LIST_BLOCK_DEVICES: usize = SyscallNumber::ListBlockDevices as usize;
 /// `Sync`, every mounted filesystem flushed.
@@ -782,6 +784,16 @@ pub fn sys_write_console(bytes: &[u8]) -> usize {
         0,
         0,
     )
+}
+
+/// `set_diagnostic_quiet(flag)`: this program's own per-call lines.
+///
+/// The console is the kernel's log; a shell that turned the boot's evidence
+/// off for the whole machine would be silencing `init`'s checks, so the call
+/// is per pid and the shell turns it on for itself (RFC 0040).
+#[cfg(target_os = "none")]
+pub fn sys_set_diagnostic_quiet(flag: bool) -> usize {
+    syscall6(SYS_SET_DIAGNOSTIC_QUIET, usize::from(flag), 0, 0, 0, 0, 0)
 }
 
 /// `read_console(buffer)`: wait for a byte, with no deadline.

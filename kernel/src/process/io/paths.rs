@@ -39,13 +39,13 @@ pub(super) fn serve_paths(
             } else {
                 "removed"
             };
-            arch::serial::write_str("protofire: process ");
-            arch::serial::write_u32(crate::scheduler::current_pid().unwrap_or(0));
-            arch::serial::write_str(" ");
-            arch::serial::write_str(verb);
-            arch::serial::write_str(" ");
-            arch::serial::write_str(path);
-            arch::serial::write_str("\n");
+            crate::process::diag::write_str("protofire: process ");
+            crate::process::diag::write_u32(crate::scheduler::current_pid().unwrap_or(0));
+            crate::process::diag::write_str(" ");
+            crate::process::diag::write_str(verb);
+            crate::process::diag::write_str(" ");
+            crate::process::diag::write_str(path);
+            crate::process::diag::write_str("\n");
         }
         return Some(outcome);
     }
@@ -69,13 +69,13 @@ pub(super) fn serve_paths(
         if let CallOutcome::Return(answer) = outcome
             && !abi::syscall::is_error_status(answer)
         {
-            arch::serial::write_str("protofire: process ");
-            arch::serial::write_u32(crate::scheduler::current_pid().unwrap_or(0));
-            arch::serial::write_str(" renamed ");
-            arch::serial::write_str(old_path);
-            arch::serial::write_str(" to ");
-            arch::serial::write_str(new_path);
-            arch::serial::write_str("\n");
+            crate::process::diag::write_str("protofire: process ");
+            crate::process::diag::write_u32(crate::scheduler::current_pid().unwrap_or(0));
+            crate::process::diag::write_str(" renamed ");
+            crate::process::diag::write_str(old_path);
+            crate::process::diag::write_str(" to ");
+            crate::process::diag::write_str(new_path);
+            crate::process::diag::write_str("\n");
         }
         return Some(outcome);
     }
@@ -152,15 +152,15 @@ pub(super) fn serve_paths(
             // descriptor is all this call was given: a program that never knew
             // the path is the reason the call exists, and a line that printed
             // one would be the kernel reporting a fact it was not told.
-            arch::serial::write_str("protofire: process ");
-            arch::serial::write_u32(crate::scheduler::current_pid().unwrap_or(0));
-            arch::serial::write_str(if is_stat {
+            crate::process::diag::write_str("protofire: process ");
+            crate::process::diag::write_u32(crate::scheduler::current_pid().unwrap_or(0));
+            crate::process::diag::write_str(if is_stat {
                 " stat'd descriptor "
             } else {
                 " listed descriptor "
             });
-            arch::serial::write_u32(call.arguments[0] as u32);
-            arch::serial::write_str("\n");
+            crate::process::diag::write_u32(call.arguments[0] as u32);
+            crate::process::diag::write_str("\n");
         }
         return Some(outcome);
     }
@@ -192,15 +192,15 @@ pub(super) fn serve_paths(
                 n if n == SyscallNumber::CreateDirAt as usize => "created directory",
                 _ => "removed",
             };
-            arch::serial::write_str("protofire: process ");
-            arch::serial::write_u32(crate::scheduler::current_pid().unwrap_or(0));
-            arch::serial::write_str(" ");
-            arch::serial::write_str(verb);
-            arch::serial::write_str(" ");
-            arch::serial::write_str(path);
-            arch::serial::write_str(" via descriptor ");
-            arch::serial::write_u32(call.arguments[0] as u32);
-            arch::serial::write_str("\n");
+            crate::process::diag::write_str("protofire: process ");
+            crate::process::diag::write_u32(crate::scheduler::current_pid().unwrap_or(0));
+            crate::process::diag::write_str(" ");
+            crate::process::diag::write_str(verb);
+            crate::process::diag::write_str(" ");
+            crate::process::diag::write_str(path);
+            crate::process::diag::write_str(" via descriptor ");
+            crate::process::diag::write_u32(call.arguments[0] as u32);
+            crate::process::diag::write_str("\n");
         }
         return Some(outcome);
     }
@@ -234,17 +234,17 @@ pub(super) fn serve_paths(
                 destination[8..16].try_into().map(usize::from_le_bytes),
             )
         {
-            arch::serial::write_str("protofire: process ");
-            arch::serial::write_u32(crate::scheduler::current_pid().unwrap_or(0));
-            arch::serial::write_str(" stat'd ");
-            arch::serial::write_str(path);
-            arch::serial::write_str(" via descriptor ");
-            arch::serial::write_u32(call.arguments[0] as u32);
-            arch::serial::write_str(", kind ");
-            arch::serial::write_str(stat_kind_name(kind));
-            arch::serial::write_str(", size ");
-            arch::serial::write_u32(size as u32);
-            arch::serial::write_str("\n");
+            crate::process::diag::write_str("protofire: process ");
+            crate::process::diag::write_u32(crate::scheduler::current_pid().unwrap_or(0));
+            crate::process::diag::write_str(" stat'd ");
+            crate::process::diag::write_str(path);
+            crate::process::diag::write_str(" via descriptor ");
+            crate::process::diag::write_u32(call.arguments[0] as u32);
+            crate::process::diag::write_str(", kind ");
+            crate::process::diag::write_str(stat_kind_name(kind));
+            crate::process::diag::write_str(", size ");
+            crate::process::diag::write_u32(size as u32);
+            crate::process::diag::write_str("\n");
         }
         return Some(outcome);
     }
@@ -268,17 +268,17 @@ pub(super) fn serve_paths(
         if let CallOutcome::Return(answer) = outcome
             && !abi::syscall::is_error_status(answer)
         {
-            arch::serial::write_str("protofire: process ");
-            arch::serial::write_u32(crate::scheduler::current_pid().unwrap_or(0));
-            arch::serial::write_str(" renamed ");
-            arch::serial::write_str(old_path);
-            arch::serial::write_str(" via descriptor ");
-            arch::serial::write_u32(call.arguments[0] as u32);
-            arch::serial::write_str(" to ");
-            arch::serial::write_str(new_path);
-            arch::serial::write_str(" via descriptor ");
-            arch::serial::write_u32(call.arguments[2] as u32);
-            arch::serial::write_str("\n");
+            crate::process::diag::write_str("protofire: process ");
+            crate::process::diag::write_u32(crate::scheduler::current_pid().unwrap_or(0));
+            crate::process::diag::write_str(" renamed ");
+            crate::process::diag::write_str(old_path);
+            crate::process::diag::write_str(" via descriptor ");
+            crate::process::diag::write_u32(call.arguments[0] as u32);
+            crate::process::diag::write_str(" to ");
+            crate::process::diag::write_str(new_path);
+            crate::process::diag::write_str(" via descriptor ");
+            crate::process::diag::write_u32(call.arguments[2] as u32);
+            crate::process::diag::write_str("\n");
         }
         return Some(outcome);
     }

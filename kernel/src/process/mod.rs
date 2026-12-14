@@ -238,6 +238,10 @@ fn serve_inner(call: arch::CallFrame, frame: &mut arch::Context) -> arch::CallOu
 // the branches, and the split is by what a call does rather than by length.
 #[cfg(target_os = "none")]
 mod app;
+// The wrappers are called from target-only handlers; a host build has no
+// syscalls and no lines to keep quiet.
+#[cfg_attr(not(target_os = "none"), allow(dead_code))]
+mod diag;
 #[cfg(target_os = "none")]
 mod epoll;
 #[cfg(target_os = "none")]

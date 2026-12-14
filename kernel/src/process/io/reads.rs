@@ -77,7 +77,9 @@ pub(super) fn serve_reads(
                     }
                     Some(Err(error)) => CallOutcome::Return(abi::syscall::encode_error(error)),
                     None => {
-                        arch::serial::write_str("protofire: a program blocks on a local socket\n");
+                        crate::process::diag::write_str(
+                            "protofire: a program blocks on a local socket\n",
+                        );
                         if !crate::scheduler::has_selectable() {
                             crate::scheduler::idle_until_woken();
                         }
@@ -165,7 +167,7 @@ pub(super) fn serve_reads(
                         // saved, so a wake returns here and the call is
                         // retried by the program, which is what makes this
                         // a short read rather than a lost one.
-                        arch::serial::write_str("protofire: a program blocks on a pipe\n");
+                        crate::process::diag::write_str("protofire: a program blocks on a pipe\n");
                         if pipe.note_reader_parked() {
                             crate::scheduler::wake_object(pipe.writer_key(), 1);
                         }
@@ -227,11 +229,11 @@ pub(super) fn serve_reads(
                 abi::Error::OutOfMemory,
             )));
         };
-        arch::serial::write_str("protofire: pipe made, read ");
-        arch::serial::write_u32(read as u32);
-        arch::serial::write_str(", write ");
-        arch::serial::write_u32(write as u32);
-        arch::serial::write_str("\n");
+        crate::process::diag::write_str("protofire: pipe made, read ");
+        crate::process::diag::write_u32(read as u32);
+        crate::process::diag::write_str(", write ");
+        crate::process::diag::write_u32(write as u32);
+        crate::process::diag::write_str("\n");
         // The read end goes in `rax` and the write end above it: the ABI
         // answers one word, and a program reads both from one number rather
         // than making a second call that could not know which pipe it meant.
@@ -261,11 +263,11 @@ pub(super) fn serve_reads(
                 abi::Error::OutOfMemory,
             )));
         };
-        arch::serial::write_str("protofire: event made, descriptor ");
-        arch::serial::write_u32(descriptor as u32);
-        arch::serial::write_str(", key ");
+        crate::process::diag::write_str("protofire: event made, descriptor ");
+        crate::process::diag::write_u32(descriptor as u32);
+        crate::process::diag::write_str(", key ");
         arch::serial::write_hex(event.key().value());
-        arch::serial::write_str("\n");
+        crate::process::diag::write_str("\n");
         return Some(CallOutcome::Return(descriptor));
     }
 
@@ -316,7 +318,7 @@ pub(super) fn serve_reads(
             // instead of at it, which is a read that never completes.  The
             // frame is already saved; that is what makes the retry the wake
             // produces land back in this branch.
-            arch::serial::write_str("protofire: event parked one reader on its key\n");
+            crate::process::diag::write_str("protofire: event parked one reader on its key\n");
             if !crate::scheduler::has_selectable() {
                 crate::scheduler::idle_until_woken();
             }
@@ -326,11 +328,11 @@ pub(super) fn serve_reads(
         unsafe {
             core::ptr::write_volatile(buffer as *mut u64, value.to_le());
         }
-        arch::serial::write_str("protofire: event read took ");
-        arch::serial::write_u32(value as u32);
-        arch::serial::write_str(", key ");
+        crate::process::diag::write_str("protofire: event read took ");
+        crate::process::diag::write_u32(value as u32);
+        crate::process::diag::write_str(", key ");
         arch::serial::write_hex(key.value());
-        arch::serial::write_str("\n");
+        crate::process::diag::write_str("\n");
         return Some(CallOutcome::Return(8));
     }
 
@@ -368,11 +370,11 @@ pub(super) fn serve_reads(
                 abi::Error::OutOfMemory,
             )));
         };
-        arch::serial::write_str("protofire: timer made, descriptor ");
-        arch::serial::write_u32(descriptor as u32);
-        arch::serial::write_str(", key ");
+        crate::process::diag::write_str("protofire: timer made, descriptor ");
+        crate::process::diag::write_u32(descriptor as u32);
+        crate::process::diag::write_str(", key ");
         arch::serial::write_hex(timer.key().value());
-        arch::serial::write_str("\n");
+        crate::process::diag::write_str("\n");
         return Some(CallOutcome::Return(descriptor));
     }
 
@@ -402,11 +404,11 @@ pub(super) fn serve_reads(
                 abi::Error::OutOfMemory,
             )));
         };
-        arch::serial::write_str("protofire: signalfd made, descriptor ");
-        arch::serial::write_u32(descriptor as u32);
-        arch::serial::write_str(", mask ");
+        crate::process::diag::write_str("protofire: signalfd made, descriptor ");
+        crate::process::diag::write_u32(descriptor as u32);
+        crate::process::diag::write_str(", mask ");
         arch::serial::write_hex(mask as u64);
-        arch::serial::write_str("\n");
+        crate::process::diag::write_str("\n");
         return Some(CallOutcome::Return(descriptor));
     }
 
@@ -452,9 +454,9 @@ pub(super) fn serve_reads(
         let Some(count) = crate::scheduler::block_on_object(key, wait_until, frame, || {
             crate::scheduler::clock_now().and_then(|now| timer.take_expired(now))
         }) else {
-            arch::serial::write_str("protofire: timer parked one reader until counter ");
-            arch::serial::write_u32(deadline as u32);
-            arch::serial::write_str("\n");
+            crate::process::diag::write_str("protofire: timer parked one reader until counter ");
+            crate::process::diag::write_u32(deadline as u32);
+            crate::process::diag::write_str("\n");
             // The pipe's shape from here: **switch without saving**.  The
             // rewound copy `block_on_object` made is the only resume the wake
             // can retry, and `advance` would overwrite it with the frame as
@@ -468,7 +470,7 @@ pub(super) fn serve_reads(
         unsafe {
             core::ptr::write_volatile(buffer as *mut u64, count.to_le());
         }
-        arch::serial::write_str("protofire: timer fired, its reader took one expiry\n");
+        crate::process::diag::write_str("protofire: timer fired, its reader took one expiry\n");
         return Some(CallOutcome::Return(8));
     }
 
@@ -514,11 +516,11 @@ pub(super) fn serve_reads(
         match crate::scheduler::wait_signal_in(frame, mask) {
             Some((signal, sender_pid, payload)) => {
                 super::super::write_signal_record(destination, signal, sender_pid, payload);
-                arch::serial::write_str("protofire: signalfd answered signal ");
-                arch::serial::write_u32(signal as u32);
-                arch::serial::write_str(" from process ");
-                arch::serial::write_u32(sender_pid);
-                arch::serial::write_str("\n");
+                crate::process::diag::write_str("protofire: signalfd answered signal ");
+                crate::process::diag::write_u32(signal as u32);
+                crate::process::diag::write_str(" from process ");
+                crate::process::diag::write_u32(sender_pid);
+                crate::process::diag::write_str("\n");
                 return Some(CallOutcome::Return(super::super::SIGNAL_RECORD_BYTES));
             }
             // Parked: the send's wake resumes the call for a retry, the

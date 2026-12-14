@@ -1770,3 +1770,24 @@ fn only_the_last_thread_of_a_process_ends_it() {
     scheduler.assign(0, usize::MAX);
     assert_eq!(scheduler.begin_exit(0), None, "nothing was running");
 }
+
+/// A quiet bit belongs to one pid, and a pid past the mask is not quiet.
+///
+/// The mask is one bit per pid; the highest index is 63.  A pid that did not
+/// fit would split another program's bit, which is the wrong program's
+/// evidence going silent.
+#[test]
+fn a_diagnostic_quiet_bit_is_per_pid_and_bounded() {
+    let pid = 63;
+    assert!(!super::diagnostics_quiet_for(pid));
+    assert!(super::set_diagnostics_quiet_for(pid, true));
+    assert!(super::diagnostics_quiet_for(pid));
+    assert!(
+        !super::diagnostics_quiet_for(62),
+        "a neighbour is not quiet"
+    );
+    assert!(super::set_diagnostics_quiet_for(pid, false));
+    assert!(!super::diagnostics_quiet_for(pid));
+    assert!(!super::set_diagnostics_quiet_for(64, true));
+    assert!(!super::diagnostics_quiet_for(64));
+}

@@ -73,6 +73,18 @@ pub(crate) fn serve_app(
     if number == SyscallNumber::CurrentDir as usize {
         return Some(current_dir(call));
     }
+    if number == SyscallNumber::SetDiagnosticQuiet as usize {
+        // `SetDiagnosticQuiet(flag)`: the calling program's own per-call
+        // lines, which it turns off when it is a person's terminal (RFC 0040).
+        // A pid past the mask is refused rather than aliased.
+        return Some(
+            if crate::scheduler::set_diagnostics_quiet(call.arguments[0] != 0) {
+                CallOutcome::Return(0)
+            } else {
+                CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument))
+            },
+        );
+    }
     if number == SyscallNumber::SetCurrentDir as usize {
         return Some(set_current_dir(call));
     }
@@ -133,7 +145,7 @@ fn image_path(call: arch::CallFrame) -> CallOutcome {
         core::ptr::copy_nonoverlapping(path.as_ptr(), buffer as *mut u8, path.len());
         core::ptr::write_volatile((buffer + path.len()) as *mut u8, 0);
     }
-    arch::serial::write_str("protofire: answered the image path\n");
+    crate::process::diag::write_str("protofire: answered the image path\n");
     CallOutcome::Return(path.len())
 }
 
@@ -179,7 +191,7 @@ fn argument_value(call: arch::CallFrame) -> CallOutcome {
         core::ptr::copy_nonoverlapping(arguments.as_ptr(), buffer as *mut u8, arguments.len());
         core::ptr::write_volatile((buffer + arguments.len()) as *mut u8, 0);
     }
-    arch::serial::write_str("protofire: answered the arguments\n");
+    crate::process::diag::write_str("protofire: answered the arguments\n");
     CallOutcome::Return(arguments.len())
 }
 
@@ -219,7 +231,7 @@ fn environment_value(call: arch::CallFrame) -> CallOutcome {
         core::ptr::copy_nonoverlapping(wanted.as_ptr(), buffer as *mut u8, wanted.len());
         core::ptr::write_volatile((buffer + wanted.len()) as *mut u8, 0);
     }
-    arch::serial::write_str("protofire: answered the environment\n");
+    crate::process::diag::write_str("protofire: answered the environment\n");
     CallOutcome::Return(wanted.len())
 }
 
@@ -271,7 +283,7 @@ fn set_current_dir(call: arch::CallFrame) -> CallOutcome {
     if !crate::scheduler::set_current_dir(resolved.as_bytes()) {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
-    arch::serial::write_str("protofire: process changed its directory\n");
+    crate::process::diag::write_str("protofire: process changed its directory\n");
     CallOutcome::Return(0)
 }
 
@@ -307,10 +319,10 @@ fn yield_cpu(frame: &mut arch::Context) -> CallOutcome {
         crate::scheduler::advance(frame, false),
         arch::CallOutcome::Return(_)
     ) {
-        arch::serial::write_str("protofire: a process yielded its cpu\n");
+        crate::process::diag::write_str("protofire: a process yielded its cpu\n");
         return CallOutcome::Exit;
     }
-    arch::serial::write_str("protofire: nothing runnable for this cpu, waiting\n");
+    crate::process::diag::write_str("protofire: nothing runnable for this cpu, waiting\n");
     crate::scheduler::idle_until_woken();
     crate::scheduler::switch_without_saving(frame)
 }

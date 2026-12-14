@@ -47,11 +47,11 @@ pub(super) fn serve_streams(
         let source = unsafe { core::slice::from_raw_parts(buffer as *const u8, length) };
         return Some(match crate::net::tcp_write(stream, source) {
             Ok(count) => {
-                arch::serial::write_str("protofire: process ");
-                arch::serial::write_u32(crate::scheduler::current_pid().unwrap_or(0));
-                arch::serial::write_str(" wrote ");
-                arch::serial::write_u32(count as u32);
-                arch::serial::write_str(" byte(s) to a stream\n");
+                crate::process::diag::write_str("protofire: process ");
+                crate::process::diag::write_u32(crate::scheduler::current_pid().unwrap_or(0));
+                crate::process::diag::write_str(" wrote ");
+                crate::process::diag::write_u32(count as u32);
+                crate::process::diag::write_str(" byte(s) to a stream\n");
                 CallOutcome::Return(count)
             }
             Err(error) => CallOutcome::Return(abi::syscall::encode_error(error)),
@@ -150,11 +150,11 @@ pub(super) fn serve_streams(
         if let CallOutcome::Return(answer) = outcome
             && !abi::syscall::is_error_status(answer)
         {
-            arch::serial::write_str("protofire: process ");
-            arch::serial::write_u32(crate::scheduler::current_pid().unwrap_or(0));
-            arch::serial::write_str(" listed block device ");
-            arch::serial::write_u32(call.arguments[0] as u32);
-            arch::serial::write_str("\n");
+            crate::process::diag::write_str("protofire: process ");
+            crate::process::diag::write_u32(crate::scheduler::current_pid().unwrap_or(0));
+            crate::process::diag::write_str(" listed block device ");
+            crate::process::diag::write_u32(call.arguments[0] as u32);
+            crate::process::diag::write_str("\n");
         }
         return Some(outcome);
     }
@@ -169,9 +169,9 @@ pub(super) fn serve_streams(
         if let CallOutcome::Return(answer) = outcome
             && !abi::syscall::is_error_status(answer)
         {
-            arch::serial::write_str("protofire: process ");
-            arch::serial::write_u32(crate::scheduler::current_pid().unwrap_or(0));
-            arch::serial::write_str(" flushed every mounted filesystem\n");
+            crate::process::diag::write_str("protofire: process ");
+            crate::process::diag::write_u32(crate::scheduler::current_pid().unwrap_or(0));
+            crate::process::diag::write_str(" flushed every mounted filesystem\n");
         }
         return Some(outcome);
     }
@@ -295,13 +295,13 @@ pub(super) fn serve_streams(
             // ran.
             unsafe { arch::send_ipi_to_others() };
         }
-        arch::serial::write_str("protofire: event write added ");
-        arch::serial::write_u32(amount as u32);
-        arch::serial::write_str(", key ");
+        crate::process::diag::write_str("protofire: event write added ");
+        crate::process::diag::write_u32(amount as u32);
+        crate::process::diag::write_str(", key ");
         arch::serial::write_hex(key.value());
-        arch::serial::write_str(", woke ");
-        arch::serial::write_u32(woken as u32);
-        arch::serial::write_str(" keyed task(s)\n");
+        crate::process::diag::write_str(", woke ");
+        crate::process::diag::write_u32(woken as u32);
+        crate::process::diag::write_str(" keyed task(s)\n");
         return Some(CallOutcome::Return(8));
     }
 
@@ -339,11 +339,11 @@ pub(super) fn serve_streams(
             // The evidence, printed by the kernel because a program has no
             // other way into this log: a count is only a proof of writing if
             // someone can read it next to the file that holds the bytes.
-            arch::serial::write_str("protofire: process ");
-            arch::serial::write_u32(crate::scheduler::current_pid().unwrap_or(0));
-            arch::serial::write_str(" wrote ");
-            arch::serial::write_u32(count as u32);
-            arch::serial::write_str(" byte(s) to a file\n");
+            crate::process::diag::write_str("protofire: process ");
+            crate::process::diag::write_u32(crate::scheduler::current_pid().unwrap_or(0));
+            crate::process::diag::write_str(" wrote ");
+            crate::process::diag::write_u32(count as u32);
+            crate::process::diag::write_str(" byte(s) to a file\n");
         }
         return Some(outcome);
     }
@@ -365,13 +365,13 @@ pub(super) fn serve_streams(
         if let CallOutcome::Return(answer) = outcome
             && !abi::syscall::is_error_status(answer)
         {
-            arch::serial::write_str("protofire: process ");
-            arch::serial::write_u32(crate::scheduler::current_pid().unwrap_or(0));
-            arch::serial::write_str(" set descriptor ");
-            arch::serial::write_u32(call.arguments[0] as u32);
-            arch::serial::write_str(" to ");
-            arch::serial::write_u32(call.arguments[1] as u32);
-            arch::serial::write_str(" byte(s)\n");
+            crate::process::diag::write_str("protofire: process ");
+            crate::process::diag::write_u32(crate::scheduler::current_pid().unwrap_or(0));
+            crate::process::diag::write_str(" set descriptor ");
+            crate::process::diag::write_u32(call.arguments[0] as u32);
+            crate::process::diag::write_str(" to ");
+            crate::process::diag::write_u32(call.arguments[1] as u32);
+            crate::process::diag::write_str(" byte(s)\n");
         }
         return Some(outcome);
     }
@@ -393,13 +393,13 @@ pub(super) fn serve_streams(
         if let CallOutcome::Return(answer) = outcome
             && !abi::syscall::is_error_status(answer)
         {
-            arch::serial::write_str("protofire: process ");
-            arch::serial::write_u32(crate::scheduler::current_pid().unwrap_or(0));
-            arch::serial::write_str(" seeked descriptor ");
-            arch::serial::write_u32(call.arguments[0] as u32);
-            arch::serial::write_str(" to ");
-            arch::serial::write_u32(answer as u32);
-            arch::serial::write_str("\n");
+            crate::process::diag::write_str("protofire: process ");
+            crate::process::diag::write_u32(crate::scheduler::current_pid().unwrap_or(0));
+            crate::process::diag::write_str(" seeked descriptor ");
+            crate::process::diag::write_u32(call.arguments[0] as u32);
+            crate::process::diag::write_str(" to ");
+            crate::process::diag::write_u32(answer as u32);
+            crate::process::diag::write_str("\n");
         }
         return Some(outcome);
     }
@@ -420,15 +420,15 @@ pub(super) fn serve_streams(
         if let CallOutcome::Return(answer) = outcome
             && !abi::syscall::is_error_status(answer)
         {
-            arch::serial::write_str("protofire: process ");
-            arch::serial::write_u32(crate::scheduler::current_pid().unwrap_or(0));
-            arch::serial::write_str(if number == SyscallNumber::Fsync as usize {
+            crate::process::diag::write_str("protofire: process ");
+            crate::process::diag::write_u32(crate::scheduler::current_pid().unwrap_or(0));
+            crate::process::diag::write_str(if number == SyscallNumber::Fsync as usize {
                 " flushed descriptor "
             } else {
                 " flushed the data of descriptor "
             });
-            arch::serial::write_u32(call.arguments[0] as u32);
-            arch::serial::write_str("\n");
+            crate::process::diag::write_u32(call.arguments[0] as u32);
+            crate::process::diag::write_str("\n");
         }
         return Some(outcome);
     }
@@ -451,31 +451,31 @@ pub(super) fn serve_streams(
         let outcome = through_registry(&mut context, None, None, None);
         match outcome {
             CallOutcome::Return(answer) if !abi::syscall::is_error_status(answer) => {
-                arch::serial::write_str("protofire: process ");
-                arch::serial::write_u32(crate::scheduler::current_pid().unwrap_or(0));
-                arch::serial::write_str(" asked ");
-                arch::serial::write_str(if number == SyscallNumber::Fallocate as usize {
+                crate::process::diag::write_str("protofire: process ");
+                crate::process::diag::write_u32(crate::scheduler::current_pid().unwrap_or(0));
+                crate::process::diag::write_str(" asked ");
+                crate::process::diag::write_str(if number == SyscallNumber::Fallocate as usize {
                     "for a hole in descriptor "
                 } else if number == SyscallNumber::GetFileFlags as usize {
                     "for the flags of descriptor "
                 } else {
                     "to change the flags of descriptor "
                 });
-                arch::serial::write_u32(call.arguments[0] as u32);
-                arch::serial::write_str(", answered ");
-                arch::serial::write_u32(answer as u32);
-                arch::serial::write_str("\n");
+                crate::process::diag::write_u32(call.arguments[0] as u32);
+                crate::process::diag::write_str(", answered ");
+                crate::process::diag::write_u32(answer as u32);
+                crate::process::diag::write_str("\n");
             }
             _ => {
                 // A refusal is reported too, and with the same words: a punch
                 // the volume does not implement and a punch that happened are
                 // the two outcomes a reader of this log has to tell apart, and
                 // the answer's encoding is what does it.
-                arch::serial::write_str("protofire: process ");
-                arch::serial::write_u32(crate::scheduler::current_pid().unwrap_or(0));
-                arch::serial::write_str(" was refused a call on descriptor ");
-                arch::serial::write_u32(call.arguments[0] as u32);
-                arch::serial::write_str("\n");
+                crate::process::diag::write_str("protofire: process ");
+                crate::process::diag::write_u32(crate::scheduler::current_pid().unwrap_or(0));
+                crate::process::diag::write_str(" was refused a call on descriptor ");
+                crate::process::diag::write_u32(call.arguments[0] as u32);
+                crate::process::diag::write_str("\n");
             }
         }
         return Some(outcome);
@@ -486,9 +486,9 @@ pub(super) fn serve_streams(
         //
         // The program's number is the one value it passes, and it is what makes
         // two programs distinguishable in one log.
-        arch::serial::write_str("program ");
-        arch::serial::write_u32(call.arguments[1] as u32);
-        arch::serial::write_str(" says hello\n");
+        crate::process::diag::write_str("program ");
+        crate::process::diag::write_u32(call.arguments[1] as u32);
+        crate::process::diag::write_str(" says hello\n");
 
         // A `Write` does **not** switch.  The first version did, and the bug
         // was invisible in the log and fatal underneath: `advance` replaced the
@@ -579,7 +579,7 @@ fn read_console_queue(
                 // The caller that wants the line passes one; the serial one
                 // passes none.
                 if !deadline_line.is_empty() {
-                    arch::serial::write_str(deadline_line);
+                    crate::process::diag::write_str(deadline_line);
                 }
                 return CallOutcome::Return(0);
             }
@@ -619,7 +619,7 @@ fn read_console_queue(
         // typed byte printed `serial parked a reader on its byte` and the
         // line they typed arrived at the shell in pieces.
         if !parked_line.is_empty() {
-            arch::serial::write_str(parked_line);
+            crate::process::diag::write_str(parked_line);
         }
         if !crate::scheduler::has_selectable() {
             crate::scheduler::idle_until_woken();

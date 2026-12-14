@@ -54,11 +54,11 @@ pub(super) fn serve_writes(
                     // would leave a reader or a waiter asleep through the
                     // write.
                     let keyed = crate::epoll::notify(pipe.key());
-                    arch::serial::write_str("protofire: a local write woke ");
-                    arch::serial::write_u32(woken as u32);
-                    arch::serial::write_str(" blocked and ");
-                    arch::serial::write_u32(keyed as u32);
-                    arch::serial::write_str(" keyed task(s)\n");
+                    crate::process::diag::write_str("protofire: a local write woke ");
+                    crate::process::diag::write_u32(woken as u32);
+                    crate::process::diag::write_str(" blocked and ");
+                    crate::process::diag::write_u32(keyed as u32);
+                    crate::process::diag::write_str(" keyed task(s)\n");
                     if woken + keyed > 0 {
                         // SAFETY: the boot's own IPI path, installed before
                         // any program ran.
@@ -200,11 +200,11 @@ pub(super) fn serve_writes(
                     // it, 2 of 100 runs found the reader awake when the
                     // write landed and failed a boot that did everything
                     // right.
-                    arch::serial::write_str("protofire: a write woke ");
-                    arch::serial::write_u32(woken as u32);
-                    arch::serial::write_str(" blocked and ");
-                    arch::serial::write_u32(keyed as u32);
-                    arch::serial::write_str(" keyed task(s)\n");
+                    crate::process::diag::write_str("protofire: a write woke ");
+                    crate::process::diag::write_u32(woken as u32);
+                    crate::process::diag::write_str(" blocked and ");
+                    crate::process::diag::write_u32(keyed as u32);
+                    crate::process::diag::write_str(" keyed task(s)\n");
                     if woken + keyed > 0 {
                         // The task that woke may be held by another CPU,
                         // and that CPU is parked in a wait whose own clock

@@ -424,13 +424,19 @@ pub enum SyscallNumber {
     /// newline; a prompt and an echo are not lines, so this writes each byte
     /// to the serial port immediately.  RFC 0038 is the decision.
     WriteConsole = 205,
+    /// set_diagnostic_quiet, a program's own per-call lines (#206).
+    ///
+    /// The console is the kernel's log and the per-call lines are the boot's
+    /// evidence; a program that is a person's terminal turns them off for its
+    /// own pid.  RFC 0040 is the decision.
+    SetDiagnosticQuiet = 206,
 }
 
 /// How many syscall numbers this build serves.
 ///
 /// The dispatch table is sized by it and a program's `SYSCALL_COUNT` must not
 /// exceed it, so it is public: it is the number both sides agree on.
-pub const PUBLIC_SYSCALL_COUNT: u32 = SyscallNumber::WriteConsole as u32 + 1;
+pub const PUBLIC_SYSCALL_COUNT: u32 = SyscallNumber::SetDiagnosticQuiet as u32 + 1;
 
 #[cfg(test)]
 mod tests {
@@ -445,7 +451,10 @@ mod tests {
     /// nothing in the build says why.
     #[test]
     fn the_public_range_ends_at_the_last_number() {
-        assert_eq!(PUBLIC_SYSCALL_COUNT, SyscallNumber::WriteConsole as u32 + 1);
+        assert_eq!(
+            PUBLIC_SYSCALL_COUNT,
+            SyscallNumber::SetDiagnosticQuiet as u32 + 1
+        );
         // The last number this build serves, pinned so that appending one is a
         // deliberate edit here rather than a count that moved on its own.  The
         // service numbers are the tail, and nothing about where they sit makes
@@ -460,6 +469,7 @@ mod tests {
         assert_eq!(SyscallNumber::ThreadSpawn as u32, 203);
         assert_eq!(SyscallNumber::ReadSerial as u32, 204);
         assert_eq!(SyscallNumber::WriteConsole as u32, 205);
+        assert_eq!(SyscallNumber::SetDiagnosticQuiet as u32, 206);
     }
 
     /// A number, once assigned, never moves.

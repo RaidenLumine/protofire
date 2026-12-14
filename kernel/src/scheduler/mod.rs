@@ -2077,6 +2077,46 @@ pub fn is_ancestor_of(ancestor: u32, descendant: u32) -> bool {
     })
 }
 
+/// Which programs turned their own per-call diagnostics off (RFC 0040).
+///
+/// One bit per pid, and a pid past the mask is answered `false` rather than
+/// aliased onto another program's bit: a wrong answer here would silence
+/// someone else's boot evidence, which is the opposite of what the call is.
+static DIAGNOSTIC_QUIET: ::core::sync::atomic::AtomicU64 = ::core::sync::atomic::AtomicU64::new(0);
+
+/// Whether `pid` asked the kernel to keep its per-call lines to itself.
+#[cfg_attr(not(target_os = "none"), allow(dead_code))]
+pub(crate) fn diagnostics_quiet_for(pid: u32) -> bool {
+    pid < 64 && (DIAGNOSTIC_QUIET.load(::core::sync::atomic::Ordering::Acquire) >> pid) & 1 == 1
+}
+
+/// Set or clear `pid`'s bit, answering whether the pid fit the mask.
+#[cfg_attr(not(target_os = "none"), allow(dead_code))]
+pub(crate) fn set_diagnostics_quiet_for(pid: u32, quiet: bool) -> bool {
+    if pid >= 64 {
+        return false;
+    }
+    let bit = 1u64 << pid;
+    if quiet {
+        DIAGNOSTIC_QUIET.fetch_or(bit, ::core::sync::atomic::Ordering::AcqRel);
+    } else {
+        DIAGNOSTIC_QUIET.fetch_and(!bit, ::core::sync::atomic::Ordering::AcqRel);
+    }
+    true
+}
+
+/// Whether the running program asked for quiet diagnostics.
+#[cfg_attr(not(target_os = "none"), allow(dead_code))]
+pub(crate) fn diagnostics_quiet() -> bool {
+    current_pid().is_some_and(diagnostics_quiet_for)
+}
+
+/// Set or clear the running program's bit, answering whether it did.
+#[cfg_attr(not(target_os = "none"), allow(dead_code))]
+pub(crate) fn set_diagnostics_quiet(quiet: bool) -> bool {
+    current_pid().is_some_and(|pid| set_diagnostics_quiet_for(pid, quiet))
+}
+
 /// The boot's own pid, for the scheduler calls that run before any program.
 pub fn current_pid() -> Option<u32> {
     let cpu = this_cpu();
