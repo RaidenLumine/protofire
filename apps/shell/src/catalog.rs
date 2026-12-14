@@ -103,6 +103,30 @@ pub static USAGES: &[Usage] = &[
         summary: "the lines a file holds",
     },
     Usage {
+        usage: "sort <path>",
+        summary: "a file's lines in order",
+    },
+    Usage {
+        usage: "uniq <path>",
+        summary: "a file's lines without repeats",
+    },
+    Usage {
+        usage: "hexdump <path>",
+        summary: "a file's bytes in hex",
+    },
+    Usage {
+        usage: "ps",
+        summary: "the processes",
+    },
+    Usage {
+        usage: "kill <pid>",
+        summary: "send a process a signal",
+    },
+    Usage {
+        usage: "dmesg",
+        summary: "the kernel's log",
+    },
+    Usage {
         usage: "sleep <seconds>",
         summary: "wait for a while",
     },

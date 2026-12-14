@@ -43,6 +43,8 @@ use user_abi::OPEN_READ;
 #[cfg(target_os = "none")]
 use user_abi::OPEN_WRITE_CREATE;
 #[cfg(target_os = "none")]
+use user_abi::SEEK_END;
+#[cfg(target_os = "none")]
 use user_abi::SIGUSR1;
 #[cfg(target_os = "none")]
 use user_abi::insist;
@@ -66,6 +68,8 @@ use user_abi::sys_read;
 use user_abi::sys_read_console_within;
 #[cfg(target_os = "none")]
 use user_abi::sys_read_serial;
+#[cfg(target_os = "none")]
+use user_abi::sys_seek;
 #[cfg(target_os = "none")]
 use user_abi::sys_send_signal;
 #[cfg(target_os = "none")]
@@ -676,7 +680,15 @@ fn open_for_write(path: &[u8], append: bool) -> Option<usize> {
     if user_abi::is_error(descriptor) {
         return None;
     }
-    if !append {
+    if append {
+        // `>>` appends: the descriptor opens at zero and the position has to
+        // move to the end before the first write, or the append writes over
+        // the start of the file (measured: four echoes left one line).
+        if user_abi::is_error(sys_seek(descriptor, 0, SEEK_END)) {
+            insist(sys_close(descriptor));
+            return None;
+        }
+    } else {
         let _ = sys_set_length(descriptor, 0);
     }
     Some(descriptor)

@@ -29,11 +29,15 @@ use user_abi::sys_current_dir;
 use user_abi::sys_env_count;
 use user_abi::sys_env_value;
 use user_abi::sys_exit;
+use user_abi::sys_kernel_log;
+use user_abi::sys_kernel_log_size;
+use user_abi::sys_list_processes;
 use user_abi::sys_open;
 use user_abi::sys_read;
 use user_abi::sys_read_dir;
 use user_abi::sys_remove_path_at;
 use user_abi::sys_rename_at;
+use user_abi::sys_send_signal;
 use user_abi::sys_set_current_dir;
 use user_abi::sys_sleep;
 use user_abi::sys_stat;
@@ -51,8 +55,12 @@ type Handler = fn(&[&[u8]], usize) -> bool;
 
 static HANDLERS: &[Handler] = &[
     help, exit, echo, pwd, cd, env, true_, false_, ls, cat, mkdir, rm, touch, mv, cp, stat, head,
-    tail, wc, grep, sleep, test,
+    tail, wc, grep, sort, uniq, hexdump, ps, kill, dmesg, sleep, test,
 ];
+
+// A handler without a row in the catalog is a command `help` never prints,
+// and a row without a handler is a name the dispatch cannot run.
+const _: () = assert!(HANDLERS.len() == crate::catalog::USAGES.len());
 
 /// The longest path a command hands the kernel.
 const PATH_BYTES: usize = 256;
@@ -511,6 +519,223 @@ fn grep(argv: &[&[u8]], _input: usize) -> bool {
         }
     }
     worked
+}
+
+/// Split a text's lines into spans, up to the fixed table's size.
+///
+/// Answers the spans and how many lines; a file with more lines than the
+/// table holds is answered with the first table's worth, which is what a
+/// fixed-buffer shell can honestly sort.
+fn lines_of(text: &Text, spans: &mut [(u16, u16); 48]) -> usize {
+    let bytes = text.slice();
+    let mut count = 0usize;
+    let mut at = 0usize;
+    while at < bytes.len() && count < spans.len() {
+        let end = bytes[at..]
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map_or(bytes.len(), |offset| at + offset);
+        spans[count] = (at as u16, end as u16);
+        count += 1;
+        at = if end < bytes.len() {
+            end + 1
+        } else {
+            bytes.len()
+        };
+    }
+    count
+}
+
+/// `sort`: a file's lines in ascending byte order.
+fn sort(argv: &[&[u8]], _input: usize) -> bool {
+    let Some(path) = argv.get(1) else {
+        arch_write(b"shell: sort needs a file\n");
+        return false;
+    };
+    let Some(text) = read_text(path) else {
+        return false;
+    };
+    let mut spans = [(0u16, 0u16); 48];
+    let count = lines_of(&text, &mut spans);
+    let bytes = text.slice();
+    for index in 1..count {
+        let mut at = index;
+        while at > 0 {
+            let left = &bytes[spans[at - 1].0 as usize..spans[at - 1].1 as usize];
+            let right = &bytes[spans[at].0 as usize..spans[at].1 as usize];
+            if left <= right {
+                break;
+            }
+            spans.swap(at - 1, at);
+            at -= 1;
+        }
+    }
+    for span in &spans[..count] {
+        arch_write(&bytes[span.0 as usize..span.1 as usize]);
+        arch_write(b"\n");
+    }
+    true
+}
+
+/// `uniq`: a file's lines with adjacent repeats dropped.
+fn uniq(argv: &[&[u8]], _input: usize) -> bool {
+    let Some(path) = argv.get(1) else {
+        arch_write(b"shell: uniq needs a file\n");
+        return false;
+    };
+    let Some(text) = read_text(path) else {
+        return false;
+    };
+    let bytes = text.slice();
+    let mut previous: Option<(usize, usize)> = None;
+    let mut at = 0usize;
+    while at < bytes.len() {
+        let end = bytes[at..]
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map_or(bytes.len(), |offset| at + offset);
+        let current = &bytes[at..end];
+        let same = previous.is_some_and(|(start, stop)| &bytes[start..stop] == current);
+        if !same {
+            arch_write(current);
+            arch_write(b"\n");
+        }
+        previous = Some((at, end));
+        at = if end < bytes.len() {
+            end + 1
+        } else {
+            bytes.len()
+        };
+    }
+    true
+}
+
+/// `hexdump`: a file's bytes, sixteen to a line.
+fn hexdump(argv: &[&[u8]], _input: usize) -> bool {
+    let Some(path) = argv.get(1) else {
+        arch_write(b"shell: hexdump needs a file\n");
+        return false;
+    };
+    let Some(text) = read_text(path) else {
+        return false;
+    };
+    let bytes = text.slice();
+    let mut at = 0usize;
+    while at < bytes.len() {
+        let take = (bytes.len() - at).min(16);
+        let mut row = [b' '; 80];
+        const DIGITS: &[u8; 16] = b"0123456789abcdef";
+        let offset = at;
+        row[0] = DIGITS[(offset >> 12) & 0xF];
+        row[1] = DIGITS[(offset >> 8) & 0xF];
+        row[2] = DIGITS[(offset >> 4) & 0xF];
+        row[3] = DIGITS[offset & 0xF];
+        row[4] = b':';
+        row[5] = b' ';
+        let mut cursor = 6;
+        for index in 0..take {
+            let byte = bytes[at + index];
+            row[cursor] = DIGITS[(byte >> 4) as usize];
+            row[cursor + 1] = DIGITS[(byte & 0xF) as usize];
+            row[cursor + 2] = b' ';
+            cursor += 3;
+        }
+        while cursor < 6 + 16 * 3 {
+            row[cursor] = b' ';
+            cursor += 1;
+        }
+        row[cursor] = b' ';
+        cursor += 1;
+        for index in 0..take {
+            let byte = bytes[at + index];
+            row[cursor] = if byte.is_ascii_graphic() || byte == b' ' {
+                byte
+            } else {
+                b'.'
+            };
+            cursor += 1;
+        }
+        row[cursor] = b'\n';
+        arch_write(&row[..=cursor]);
+        at += take;
+    }
+    true
+}
+
+/// `ps`: the process table, one record to a line.
+fn ps(_argv: &[&[u8]], _input: usize) -> bool {
+    let mut buffer = [0u8; 80 * 8];
+    let count = sys_list_processes(&mut buffer);
+    if user_abi::is_error(count) {
+        arch_write(b"shell: cannot list processes\n");
+        return false;
+    }
+    arch_write(b"pid parent state status\n");
+    for index in 0..count.min(buffer.len() / 80) {
+        let record = &buffer[index * 80..index * 80 + 80];
+        let word = |at: usize| {
+            let mut bytes = [0u8; 8];
+            bytes.copy_from_slice(&record[at..at + 8]);
+            usize::from_le_bytes(bytes)
+        };
+        write_u32(word(0) as u32);
+        arch_write(b" ");
+        write_u32(word(8) as u32);
+        arch_write(b" ");
+        arch_write(match word(16) {
+            0 => b"runnable".as_slice(),
+            1 => b"sleeping".as_slice(),
+            2 => b"blocked".as_slice(),
+            3 => b"waiting".as_slice(),
+            4 => b"finished".as_slice(),
+            _ => b"unknown".as_slice(),
+        });
+        arch_write(b" ");
+        write_u32(word(32) as u32);
+        arch_write(b"\n");
+    }
+    true
+}
+
+/// `kill`: ask the kernel to send a process a termination signal.
+fn kill(argv: &[&[u8]], _input: usize) -> bool {
+    let Some(pid) = argv
+        .get(1)
+        .and_then(|bytes| crate::catalog::parse_usize(bytes))
+    else {
+        arch_write(b"shell: kill needs a pid\n");
+        return false;
+    };
+    // SIGTERM is 15 in the ABI's signal table; a number and not a re-export
+    // because the shell names only the one signal it sends.
+    let answer = sys_send_signal(pid, 15, 0);
+    if user_abi::is_error(answer) {
+        arch_write(b"shell: cannot signal ");
+        write_u32(pid as u32);
+        arch_write(b"\n");
+        return false;
+    }
+    true
+}
+
+/// `dmesg`: the tail of the kernel's log ring.
+fn dmesg(_argv: &[&[u8]], _input: usize) -> bool {
+    let size = sys_kernel_log_size();
+    if user_abi::is_error(size) {
+        arch_write(b"shell: cannot read the kernel log\n");
+        return false;
+    }
+    let mut offset = size.saturating_sub(1024);
+    let mut chunk = [0u8; 256];
+    while offset < size {
+        let read = sys_kernel_log(offset, &mut chunk);
+        if user_abi::is_error(read) || read == 0 {
+            break;
+        }
+        arch_write(&chunk[..read]);
+        offset += read;
+    }
+    true
 }
 
 /// `sleep`: wait the given number of seconds.
