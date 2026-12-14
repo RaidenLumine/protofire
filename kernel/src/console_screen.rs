@@ -203,12 +203,19 @@ fn sink(byte: u8) {
         let Some(grid) = (*GRID.get()).as_mut() else {
             return;
         };
+        let before = grid.cursor().1;
         grid.put(byte);
         if byte != b'\n' {
             return;
         }
         let mut surface = screen;
-        grid.repaint(&mut surface, FOREGROUND, BACKGROUND);
+        // The row this newline ended, unless the newline scrolled the grid:
+        // a scroll moves every row up, so only a full repaint is right.
+        if grid.cursor().1 > before {
+            grid.repaint_row(&mut surface, before, FOREGROUND, BACKGROUND);
+        } else {
+            grid.repaint(&mut surface, FOREGROUND, BACKGROUND);
+        }
     }
 }
 

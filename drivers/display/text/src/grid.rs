@@ -202,6 +202,33 @@ impl Grid {
         self.row = self.rows.saturating_sub(1);
     }
 
+    /// Paint one row of the grid into `surface`.
+    ///
+    /// A console repaints when a line ends, and repainting the whole screen
+    /// for each of ten short lines is ten screens of pixels for ten rows of
+    /// text.  The row that ended is the only one that changed; `repaint` stays
+    /// for the cases that move every row, which a scroll does.
+    pub fn repaint_row(
+        &self,
+        surface: &mut dyn CellSurface,
+        row: usize,
+        foreground: u32,
+        background: u32,
+    ) {
+        if row >= self.rows {
+            return;
+        }
+        for column in 0..self.columns.min(surface.columns()) {
+            surface.paint(
+                column,
+                row,
+                self.cells[row * self.columns + column],
+                foreground,
+                background,
+            );
+        }
+    }
+
     /// Paint every cell of the grid into `surface`.
     ///
     /// The whole screen, not a delta: a caller repainting after something else
@@ -497,6 +524,25 @@ mod tests {
         // The last write advanced the cursor off the last cell, which scrolls the
         // filled row up: the newest text is the first row and the last is blank.
         assert_eq!(grid.row_text(0).as_deref(), Some("ijkl"));
+    }
+
+    /// A row repaint touches that row and no other.
+    ///
+    /// The console repaints the row a newline ended instead of the screen, and
+    /// a paint of the wrong row would leave the line that changed unpainted
+    /// while redrawing one that did not.
+    #[test]
+    fn a_row_repaint_paints_only_that_row() {
+        let mut grid = Grid::new(4, 3);
+        grid.write(b"abcd\nefgh");
+        let mut surface = Recording::new(4, 3);
+        grid.repaint_row(&mut surface, 1, 0, 0);
+
+        assert_eq!(surface.painted.len(), 4, "four columns of one row");
+        assert!(
+            surface.painted.iter().all(|(_, row, ..)| *row == 1),
+            "nothing outside row 1"
+        );
     }
 
     /// A byte with no glyph still takes a cell.
