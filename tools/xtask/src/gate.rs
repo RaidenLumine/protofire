@@ -50,6 +50,7 @@ use anyhow::bail;
 use crate::build::LOAD_SMP;
 use crate::build::run;
 use crate::build::run_load;
+use crate::build::run_shell_scripted;
 use crate::machine::Machine;
 
 use cases::check_cases;
@@ -294,6 +295,83 @@ pub(crate) fn check_load(machine: Machine, profile: &str, timeout: u64) -> Resul
     }
 }
 
+/// The echo argument the gate types, and a word the shell never prints by
+/// itself.  Its answer is therefore evidence that a key reached the guest.
+const SHELL_TOKEN: &str = "protofire-shell-gate";
+
+/// What a shell log is missing, one entry per unmet row.
+///
+/// A function of the log alone, so a unit test can take away one row and
+/// check that this gate names it, without booting anything.
+fn shell_failures(log: &str) -> Vec<String> {
+    // Prefixes, not whole lines.  Measured on x86_64: a keyboard report was
+    // written into the serial log between `pwd`'s answer and its newline, so
+    // the line read `/[hid  ] keyboard report: ...` and an exact match on `/`
+    // failed a session that had answered correctly.  The guest's writer is
+    // not atomic across tasks; this gate is about the answer arriving, not
+    // about the writer's framing.  Each prefix below is a string the boot
+    // prints nowhere else at the start of a line.
+    let prefixes = [
+        ("the ready line", "protofire: interactive shell ready"),
+        ("the help answer", "help           this list"),
+        ("the echo answer", SHELL_TOKEN),
+        ("the working directory", "/"),
+        ("every program exited", "protofire: every program exited"),
+        (
+            "the address spaces were reaped",
+            "protofire: address spaces reaped",
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (what, prefix) in prefixes {
+        if let Err(problem) = expect_line_prefix(log, prefix) {
+            failures.push(format!("{what}: {problem}"));
+        }
+    }
+    failures
+}
+
+/// Boot the shell as the first program, type a fixed script, and assert what
+/// the guest printed.
+///
+/// This checks the deterministic half of RFC 0036: the interactive image puts
+/// the shell at `INIT_PATH`, the resident branch prints its ready line instead
+/// of doing the spawned shell's signal handshake, the keyboard bridge reaches
+/// the guest, and `exit` ends the machine cleanly.  It does not claim to test
+/// a person's experience at a terminal -- the keys and the timing are fixed
+/// here, and the human session stays a `run`, not a gate.
+///
+/// The token is not a word the shell prints on its own.  A line that contains
+/// it can only have come from `echo`, so a log that passed the other rows but
+/// lost the keyboard cannot pass this one by accident.
+pub(crate) fn check_shell(machine: Machine, profile: &str, timeout: u64) -> Result<()> {
+    let script = format!("help\necho {SHELL_TOKEN}\npwd\nexit\n");
+    let boot = run_shell_scripted(machine, profile, &script, timeout)?;
+    let failures = shell_failures(&boot.log);
+    if !failures.is_empty() {
+        let mut message = format!(
+            "check-shell failed for {} ({}):\n",
+            machine.label(),
+            machine.triple()
+        );
+        for failure in failures {
+            let _ = writeln!(message, "  {failure}");
+        }
+        let _ = writeln!(message, "  serial log ({} bytes):", boot.log.len());
+        for line in boot.log.lines() {
+            let _ = writeln!(message, "    {line}");
+        }
+        bail!("{message}");
+    }
+
+    println!(
+        "check-shell passed: {} ({}) ready, help, echo, pwd, exit",
+        machine.label(),
+        machine.triple()
+    );
+    Ok(())
+}
+
 /// Whether a serial log contains a line, exactly.
 ///
 /// The comparison is against whole lines with trailing carriage returns
@@ -395,9 +473,11 @@ mod tests {
     //! These are why this tool is Rust.  In a shell the failure path of a gate
     //! is the one nobody runs; here it is a function call.
 
+    use crate::gate::SHELL_TOKEN;
     use crate::gate::expect_count_in_range;
     use crate::gate::expect_line;
     use crate::gate::expect_line_prefix;
+    use crate::gate::shell_failures;
     use crate::machine::Machine;
 
     // `BANNER` is the line a boot prints, built from the same manifest field
@@ -409,6 +489,42 @@ mod tests {
         env!("CARGO_PKG_VERSION"),
         ": entered via pvh, console up, stage 1"
     );
+
+    /// The log a passing interactive session prints, reduced to the rows the
+    /// gate asserts.  The `pwd` answer carries a keyboard report on its line,
+    /// the interleaving a real boot was measured to produce: an exact match
+    /// on `/` failed a session that had answered correctly.
+    fn shell_log() -> String {
+        format!(
+            "protofire: interactive shell ready\r\n\
+             help           this list\r\n\
+             {SHELL_TOKEN}\r\n\
+             /[hid  ] keyboard report: modifiers=0x00 keys=[08,00,00,00,00,00]\r\n\
+             protofire: every program exited, 4 exit(s)\r\n\
+             protofire: address spaces reaped 4, 131072 frame(s) free\r\n"
+        )
+    }
+
+    #[test]
+    fn a_complete_interactive_log_has_no_failure() {
+        assert!(shell_failures(&shell_log()).is_empty());
+    }
+
+    #[test]
+    fn a_missing_echo_answer_is_named() {
+        let log = shell_log().replace(&format!("{SHELL_TOKEN}\r\n"), "");
+        let failures = shell_failures(&log);
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(failures[0].contains("the echo answer"), "{failures:?}");
+    }
+
+    #[test]
+    fn a_shell_that_never_exits_is_named() {
+        let log = shell_log().replace("protofire: every program exited, 4 exit(s)\r\n", "");
+        let failures = shell_failures(&log);
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(failures[0].contains("every program exited"), "{failures:?}");
+    }
 
     /// The line the boot prints is found when it is there.
     #[test]

@@ -38,6 +38,7 @@
 #   VERIFY_NO_BOOT=1 sh scripts/verify.sh p3   # the floor without an image
 #   VERIFY_NO_JUDGES=1 sh scripts/verify.sh p3 # the floor without a foreign judge
 #   VERIFY_NO_LOAD=1 sh scripts/verify.sh p3   # the floor without the load boot
+#   VERIFY_NO_SHELL=1 sh scripts/verify.sh p3  # the floor without the shell boot
 
 set -eu
 
@@ -92,6 +93,12 @@ NO_JUDGES="${VERIFY_NO_JUDGES:-0}"
 # which a runner may not spare.  The p3 line it prints names the decline, so a
 # green gate that never ran a load is not read as one that did.
 NO_LOAD="${VERIFY_NO_LOAD:-0}"
+
+# The interactive shell boot needs the same QEMU and keyboard as the load
+# boot, so a runner declines it the same way.  A local p3 runs it: unlike the
+# other boot steps it asserts a person-facing path, and a gate that never ran
+# it could call a broken shell implemented.
+NO_SHELL="${VERIFY_NO_SHELL:-0}"
 
 step() {
     printf '==> verify[%s]: %s\n' "$VERIFY_TIER" "$1"
@@ -383,6 +390,22 @@ run_p3() {
                 --timeout 180 \
                 || fail "the load cases did not pass on $machine"
         done
+    fi
+
+    # The interactive shell boot: the shell at the first-program path, a fixed
+    # script typed through the same keyboard bridge a person uses, and the
+    # guest's own answers as the evidence.  Only x86_64 has that keyboard, so
+    # this is one boot rather than a fan-out.  `VERIFY_NO_SHELL` declines it
+    # for the same host reason as the load boot and says so in the log.
+    if [ "$NO_SHELL" = "1" ]; then
+        step "interactive shell boot declined (VERIFY_NO_SHELL=1)"
+        printf 'verify[%s]: interactive shell boot declined (VERIFY_NO_SHELL=1), this run typed no keys\n' \
+            "$VERIFY_TIER"
+    else
+        step "cargo xtask check-shell --machine x86_64"
+        cargo run --offline --quiet -p xtask -- check-shell --machine x86_64 \
+            --timeout 120 \
+            || fail "the interactive shell did not pass on x86_64"
     fi
 
     # The foreign judges: one per format, each mounting a volume the format's

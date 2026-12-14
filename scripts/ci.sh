@@ -12,10 +12,10 @@
 #
 # ## What it runs, and what it leaves out
 #
-# `VERIFY_NO_BOOT=1 VERIFY_NO_LOAD=1 VERIFY_NO_JUDGES=1 sh scripts/verify.sh
-# p3`, which is the release floor with the image step, the load boot and the
-# foreign judges declined, plus `scripts/check-commits.sh` over the pull
-# request's commits.  The boot is left out because a runner is not this tree's
+# `VERIFY_NO_BOOT=1 VERIFY_NO_LOAD=1 VERIFY_NO_SHELL=1 VERIFY_NO_JUDGES=1 sh
+# scripts/verify.sh p3`, which is the release floor with the image step, both
+# extra boots and the foreign judges declined, plus `scripts/check-commits.sh`
+# over the pull request's commits.  The boot is left out because a runner is not this tree's
 # development host: it may have no `qemu` installed, no `/dev/kvm`, and no
 # budget for a TCG boot of four machine descriptions.  A tier that failed for
 # a reason the tree cannot fix is a tier people stop reading.
@@ -40,6 +40,12 @@
 # installed`, after every static check and judge it could run had passed.
 # A local p3 still runs it.
 #
+# The **interactive shell boot** is declined by `VERIFY_NO_SHELL=1` for the
+# same host reason: it boots a machine, waits for the guest's keyboard and
+# types at it, and none of that belongs on a runner with no QEMU.  The gate
+# itself is in p3, so a development host still checks that the shell is
+# reached and answers.
+#
 # ## The range
 #
 # `scripts/check-commits.sh` chooses its own range: `origin/master..HEAD` when
@@ -54,10 +60,10 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
-printf '==> ci: sh scripts/verify.sh p3 (boot, load boot and judges declined)\n'
-VERIFY_NO_BOOT=1 VERIFY_NO_LOAD=1 VERIFY_NO_JUDGES=1 sh scripts/verify.sh p3
+printf '==> ci: sh scripts/verify.sh p3 (boot, both extra boots and judges declined)\n'
+VERIFY_NO_BOOT=1 VERIFY_NO_LOAD=1 VERIFY_NO_SHELL=1 VERIFY_NO_JUDGES=1 sh scripts/verify.sh p3
 
 printf '==> ci: sh scripts/check-commits.sh\n'
 sh scripts/check-commits.sh
 
-printf 'ci: passed (the boot, load boot and judges were declined; run `sh scripts/verify.sh p3` on the development host)\n'
+printf 'ci: passed (the boot, both extra boots and judges were declined; run `sh scripts/verify.sh p3` on the development host)\n'

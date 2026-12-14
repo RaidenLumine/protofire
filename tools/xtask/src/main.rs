@@ -40,6 +40,7 @@ use crate::build::run;
 use crate::build::run_shell;
 use crate::gate::check;
 use crate::gate::check_load;
+use crate::gate::check_shell;
 use crate::hotplug::hotplug;
 use crate::machine::Machine;
 
@@ -112,6 +113,19 @@ enum Commands {
         #[arg(long, default_value_t = 180)]
         timeout: u64,
     },
+    /// Boot the interactive shell, type a fixed script, and check its answers.
+    ///
+    /// The same image and keyboard as `shell`, with a fixed script and a
+    /// deadline so a gate cannot hang on a shell that never reached `exit`.
+    /// Only x86_64 has the keyboard this needs.
+    CheckShell {
+        #[arg(long, value_enum, default_value = "x86_64")]
+        machine: Machine,
+        #[arg(long, default_value = "debug")]
+        profile: String,
+        #[arg(long, default_value_t = 120)]
+        timeout: u64,
+    },
     /// Boot one machine, unplug its USB stick and plug it back.
     ///
     /// Its own command rather than a step of `check`, and the reason is
@@ -162,6 +176,11 @@ fn main() -> Result<()> {
             profile,
             timeout,
         } => check_load(machine, &profile, timeout),
+        Commands::CheckShell {
+            machine,
+            profile,
+            timeout,
+        } => check_shell(machine, &profile, timeout),
         Commands::Hotplug {
             machine,
             profile,
