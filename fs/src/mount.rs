@@ -383,11 +383,12 @@ impl MountTable {
         let (filesystem, relative) = self.resolve_locked(&mounts, &path)?;
         let mut at = 0;
         // Every index in the ABI starts the walk again, so there is no cursor
-        // to keep. There is still no reason to read past the index asked
-        // for: the mounts are appended after the real entries, and an index
-        // already answered by one of them cannot be affected by a later
-        // directory entry.
-        while entries.len() <= index {
+        // to keep, and the whole listing is read before it is answered: a
+        // directory that named its entries in storage order made `ls` print
+        // them in that order, which is not the order a person reads.  The
+        // answer is the name order, which is also what the previous tree's
+        // `ls` printed.
+        loop {
             match filesystem.read_dir(&relative, at) {
                 Ok(entry) => {
                     if names.insert(entry.name.clone()) {
@@ -406,11 +407,9 @@ impl MountTable {
             }
         }
 
-        // One entry per mount whose parent is exactly here, needed only when
-        // the real entries did not already answer this index.
-        if entries.len() > index {
-            return entries.into_iter().nth(index).ok_or(Error::NotFound);
-        }
+        // One entry per mount whose parent is exactly here, after the real
+        // entries and before the sort, so a mount's name and a directory's
+        // own name stand in one order.
         for mount in mounts.iter() {
             let Some(name) = child_name(&path, &mount.path) else {
                 continue;
@@ -425,6 +424,7 @@ impl MountTable {
             ));
         }
 
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
         entries.into_iter().nth(index).ok_or(Error::NotFound)
     }
 
