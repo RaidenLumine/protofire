@@ -1,6 +1,6 @@
 //! tools/xtask/src/main.rs
 //!
-//! The command line, and the three things it can ask for.
+//! The command line, and the things it can ask for.
 //!
 //! ## The files
 //!
@@ -9,6 +9,7 @@
 //! | [`mod@machine`] | the triple, the emulator, the arguments that describe a machine |
 //! | [`mod@build`] | building an image and booting it |
 //! | [`mod@gate`] | what a boot must print, and the matchers that decide it |
+//! | [`mod@keys`] | typed characters to QEMU key names for the shell bridge |
 //! | this file | the CLI and the dispatch |
 //!
 //! The split is by subject, and the subject that made it necessary is the
@@ -26,6 +27,7 @@
 mod build;
 mod gate;
 mod hotplug;
+mod keys;
 mod machine;
 
 use std::path::PathBuf;
@@ -35,6 +37,7 @@ use clap::Parser;
 
 use crate::build::build;
 use crate::build::run;
+use crate::build::run_shell;
 use crate::gate::check;
 use crate::gate::check_load;
 use crate::hotplug::hotplug;
@@ -76,6 +79,16 @@ enum Commands {
         /// Keep the serial log at this path instead of a temporary file.
         #[arg(long)]
         log: Option<PathBuf>,
+    },
+    /// Boot the shell as the first program and connect it to this terminal.
+    ///
+    /// Only x86_64 has a keyboard the guest reads.  The session ends on the
+    /// shell's `exit` or on this terminal's EOF; there is no gate deadline.
+    Shell {
+        #[arg(long, value_enum, default_value = "x86_64")]
+        machine: Machine,
+        #[arg(long, default_value = "debug")]
+        profile: String,
     },
     /// Boot one machine's image and require its first console line.
     Check {
@@ -133,6 +146,10 @@ fn main() -> Result<()> {
             // a second time would show the whole boot twice.  `check` is the
             // command that asserts; this one shows.
             run(machine, &profile, timeout, log.as_deref(), true)?;
+            Ok(())
+        }
+        Commands::Shell { machine, profile } => {
+            run_shell(machine, &profile)?;
             Ok(())
         }
         Commands::Check {

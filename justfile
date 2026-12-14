@@ -68,6 +68,10 @@ clippy:
 run-x86_64:
     cargo run --offline --quiet -p xtask -- run --machine x86_64
 
+# Boot x86_64 with the shell as its first program and type from this terminal.
+shell-x86_64:
+    cargo run --offline --quiet -p xtask -- shell --machine x86_64
+
 # Boot the x86_64 image and require its first console line.
 check-x86_64:
     cargo run --offline --quiet -p xtask -- check --machine x86_64

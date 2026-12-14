@@ -2197,6 +2197,20 @@ first batch write the shared page. With the old offsets `check-load
 offsets it named `fork-wait: fail answer`. The restored tree reported 4 of 4
 on x86_64, aarch64, riscv64 and riscv64-aia.
 
+## The interactive shell boot
+
+`cargo run --offline --quiet -p xtask -- shell --machine x86_64`, spelled
+`just shell-x86_64`, builds an image with the shell at the kernel's
+first-program path and gives the terminal to it. The shell sees a zero parent,
+skips the self-check shell's signal handshake, reads keys with no deadline and
+stays until `exit` or the host's EOF. The shipped boot, `init`, the supervisor
+and every gate row are unchanged: this mode has a `run` and no `check`, and no
+clock that ends a session while a person is still typing.
+
+Only x86_64 offers it. The guest reads the PS/2 keyboard on the xHCI
+controller the other machines do not have, so asking for a shell on one of
+them is refused before an image is built.
+
 ## The IPv6 side of the network
 
 IPv6 landed as a second address family on the same card, and the boot proves

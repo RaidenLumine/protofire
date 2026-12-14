@@ -122,18 +122,25 @@ pub(crate) enum BootMode {
     Normal,
     /// The load boot: the load program at `INIT_PATH`, four CPUs.
     Load,
+    /// The interactive boot: the shell at `INIT_PATH`, two CPUs.  No scripted
+    /// keys and no gate rows; a person drives it through the host's stdin.
+    Interactive,
 }
 
 impl BootMode {
     fn smp(self) -> u8 {
         match self {
-            Self::Normal => 2,
+            Self::Normal | Self::Interactive => 2,
             Self::Load => LOAD_SMP,
         }
     }
 
     fn is_load(self) -> bool {
         matches!(self, Self::Load)
+    }
+
+    fn is_interactive(self) -> bool {
+        matches!(self, Self::Interactive)
     }
 }
 
@@ -260,6 +267,24 @@ pub(crate) fn run(
 /// else about the boot, including the deadline rule, is `run`'s.
 pub(crate) fn run_load(machine: Machine, profile: &str, timeout: u64) -> Result<Boot> {
     run_inner(machine, profile, timeout, None, None, BootMode::Load, false)
+}
+
+/// Boot the shell as the machine's first program and give the terminal to a
+/// person.
+///
+/// There is no deadline: a shell session ends when its `exit` command ends the
+/// process or when the host's stdin reaches EOF.  `run_inner` still streams
+/// the serial log, and quits QMP when the guest reports that its programs are
+/// gone, so neither path leaves a machine behind.  Machines without a keyboard
+/// are refused here rather than started with no way to type into them.
+pub(crate) fn run_shell(machine: Machine, profile: &str) -> Result<Boot> {
+    if !machine.has_xhci() {
+        bail!(
+            "{} has no keyboard, so it cannot run an interactive shell",
+            machine.triple()
+        );
+    }
+    run_inner(machine, profile, 0, None, None, BootMode::Interactive, true)
 }
 
 /// Boot a machine, and run `during` once a chosen line appears in its log.
@@ -442,7 +467,14 @@ fn run_inner(
     } else {
         None
     };
-    let first = load.as_ref().unwrap_or(&init);
+    // The interactive image puts the shell where `init` or `load` would be.
+    // Its parent is then zero, which is the shell's own signal to stay: the
+    // shipped image still starts `init`, and no other program changes.
+    let first = if mode.is_interactive() {
+        &shell
+    } else {
+        load.as_ref().unwrap_or(&init)
+    };
     let volume_entries = [
         fs::pyrofs::ImageEntry {
             path: GREETING_PATH,
@@ -621,7 +653,58 @@ fn run_inner(
         });
     }
 
-    if machine.has_xhci() {
+    if machine.has_xhci() && mode.is_interactive() {
+        // SAFETY: irrelevant -- this is a host side, not a guest one.
+        let mut stdin = child.stdin.take().expect("the monitor's stdin");
+        // The guest's shell is the first program and says so in the log
+        // before its first prompt.  Wait for that line: keys sent before
+        // the keyboard driver is up would be lost, and a person who types
+        // at a blank terminal would think the session had not started.
+        let log_for_ready = log_path.clone();
+        let qmp_for_eof = qmp_path.clone();
+        std::thread::spawn(move || {
+            let mut ready = false;
+            for _ in 0..600 {
+                if std::fs::read_to_string(&log_for_ready)
+                    .map(|text| text.contains("protofire: interactive shell ready"))
+                    .unwrap_or(false)
+                {
+                    ready = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            if !ready {
+                // No shell reached the prompt; there is nothing to type
+                // at.  Quitting here leaves no machine waiting for keys
+                // nobody can send.
+                quit_over_qmp(&qmp_for_eof);
+                return;
+            }
+            let host_stdin = std::io::stdin();
+            let mut host_stdin = host_stdin.lock();
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match std::io::BufRead::read_line(&mut host_stdin, &mut line) {
+                    Ok(0) => {
+                        // Ctrl-D: the person is done, whether or not the
+                        // guest's shell has seen an `exit` command.
+                        quit_over_qmp(&qmp_for_eof);
+                        break;
+                    }
+                    Ok(_) => {
+                        let keys = crate::keys::key_names(&line);
+                        type_keys(&mut stdin, &keys);
+                    }
+                    Err(_) => {
+                        quit_over_qmp(&qmp_for_eof);
+                        break;
+                    }
+                }
+            }
+        });
+    } else if machine.has_xhci() {
         // SAFETY: irrelevant -- this is a host side, not a guest one.
         let mut stdin = child.stdin.take().expect("the monitor's stdin");
         let log_for_keys = log_path.clone();
@@ -921,6 +1004,7 @@ fn run_inner(
     // early, a crash, a bad image, is noticed without waiting the whole
     // budget.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout);
+    let interactive = mode.is_interactive();
     // Bytes already shown on stdout, when a person is watching.  QEMU appends
     // to the serial file, so an offset is enough to emit each new run of bytes
     // once.  Reading the whole file every tick is fine: a boot writes tens of
@@ -943,6 +1027,18 @@ fn run_inner(
             }
             shown = bytes.len();
         }
+        // An interactive session has no clock: `exit` in the guest ends its
+        // shell, and the kernel's last row says the address spaces are gone.
+        // Quit through QMP there rather than leaving QEMU halted for a
+        // deadline that a person is not waiting for.
+        if interactive
+            && std::fs::read_to_string(&log_path)
+                .map(|text| text.contains("protofire: address spaces reaped"))
+                .unwrap_or(false)
+        {
+            quit_and_wait(&mut child, &qmp_path);
+            break;
+        }
         if let Some(status) = child.try_wait().context("waiting for qemu")? {
             // A non-zero status is QEMU refusing the image.  That is a real
             // failure and the log is empty, which the caller would otherwise
@@ -956,32 +1052,9 @@ fn run_inner(
             }
             break;
         }
-        if std::time::Instant::now() >= deadline {
+        if !interactive && std::time::Instant::now() >= deadline {
             // The expected path: the kernel halted and QEMU is still running.
-            //
-            // Quit through the monitor rather than killing outright, and the
-            // difference is not politeness: `kill` sends SIGKILL, and QEMU's
-            // WAV backend writes its samples from a buffer it flushes on a
-            // clean exit.  A killed QEMU leaves a file with a correct header
-            // and zero frames, which reads exactly like a driver that played
-            // nothing -- measured, and it is the reason this branch is a
-            // request rather than a signal.  A machine with no monitor socket
-            // has no audio and nothing that needs the flush.
-            quit_over_qmp(&qmp_path);
-            // The quit is asynchronous; a short wait lets QEMU finish its own
-            // exit path before anything reads the files it wrote.
-            for _ in 0..100 {
-                if child.try_wait().ok().flatten().is_some() {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-            if child.try_wait().ok().flatten().is_none() {
-                // Still running after two seconds: fall back to the kill, so
-                // a machine whose monitor did not answer cannot hang the gate.
-                let _ = child.kill();
-            }
-            let _ = child.wait();
+            quit_and_wait(&mut child, &qmp_path);
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -1267,6 +1340,26 @@ fn screendump(qmp_path: &std::path::Path, path: &std::path::Path) {
         path.display()
     );
     let _ = stream.read(&mut reply);
+}
+
+/// Quit QMP and wait for the process before this caller removes its files.
+///
+/// A `quit` is a request, not a signal: the emulator closes the backends it
+/// opened and flushes their buffers before it leaves.  `kill` would leave a
+/// WAV with a correct header and no samples, which reads like a driver that
+/// played nothing.  The wait is short and ends in a kill only when the monitor
+/// did not answer, so a machine cannot hold the gate or an interactive session
+/// open for ever.
+fn quit_and_wait(child: &mut std::process::Child, qmp_path: &std::path::Path) {
+    quit_over_qmp(qmp_path);
+    for _ in 0..100 {
+        if child.try_wait().ok().flatten().is_some() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Ask QEMU to exit through its monitor, so its own exit path runs.
