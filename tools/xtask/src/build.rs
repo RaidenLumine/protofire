@@ -193,7 +193,7 @@ fn build_program(machine: Machine, package: &str) -> Result<Vec<u8>> {
     {
         bail!("cargo build failed for {} on {}", package, machine.triple());
     }
-    let elf = PathBuf::from("target")
+    let elf = target_dir()
         .join(machine.triple())
         .join(INIT_PROFILE)
         .join(package);
@@ -201,9 +201,22 @@ fn build_program(machine: Machine, package: &str) -> Result<Vec<u8>> {
         .with_context(|| format!("reading the built {} at {}", package, elf.display()))
 }
 
+/// Where cargo put the target tree, which is not always `target/`.
+///
+/// A caller that sets `CARGO_TARGET_DIR` puts every build there, and this
+/// tree's own verification sets it to keep a stale `target/doc` out of the
+/// way.  Reading it here is what keeps the image and programs this tool boots
+/// the ones cargo just built: the two disagreed once, and the gate booted the
+/// previous build or failed on a file that existed where cargo did not put it.
+fn target_dir() -> PathBuf {
+    std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("target"))
+}
+
 /// Where cargo puts the image for a target and profile.
 fn image_path(machine: Machine, profile: &str) -> PathBuf {
-    PathBuf::from("target")
+    target_dir()
         .join(machine.triple())
         .join(profile)
         .join("bootloader")
