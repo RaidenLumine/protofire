@@ -313,12 +313,9 @@ fn run_shell_inner(
     script: Option<&str>,
     timeout: u64,
 ) -> Result<Boot> {
-    if !machine.has_xhci() {
-        bail!(
-            "{} has no keyboard, so it cannot run an interactive shell",
-            machine.triple()
-        );
-    }
+    // No keyboard check: the terminal is the serial line, and every machine
+    // this tree boots has one.  The xHCI keyboard is what the old sendkey
+    // bridge needed, and the interactive path stopped using it.
     run_inner(
         machine,
         profile,
@@ -369,7 +366,7 @@ fn run_inner(
     log: Option<&Path>,
     hotplug_after: Option<&str>,
     mode: BootMode,
-    mut follow: bool,
+    follow: bool,
     shell_script: Option<&str>,
 ) -> Result<Boot> {
     build(machine, profile)?;
@@ -597,7 +594,7 @@ fn run_inner(
     // The socket is opened for the keyboard's key and the screen's screendump,
     // and now for the tone's file as well.  A machine is given it when it has
     // any of the three things that need it.
-    if machine.has_xhci() || machine.has_gpu() || machine.has_audio() {
+    if machine.has_xhci() || machine.has_gpu() || machine.has_audio() || mode.is_interactive() {
         let _ = std::fs::remove_file(&qmp_path);
         command.arg("-qmp");
         command.arg(format!(
@@ -627,29 +624,135 @@ fn run_inner(
         .args(&machine_arguments)
         .arg("-kernel")
         .arg(&image)
-        .args(["-display", "none", "-no-reboot", "-no-shutdown"])
-        .arg("-serial")
-        .arg(format!("file:{}", log_path.display()))
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .args(["-display", "none", "-no-reboot", "-no-shutdown"]);
 
-    // The keyboard's report, typed by the **monitor**: a gate that waited for
-    // a human to press a key would never run twice the same way, and the
-    // monitor's `sendkey` is what makes a key arrive on a machine nobody is
-    // touching.  The monitor rides stdio (the serial console rides its file),
-    // the keys are sent once the boot is well past the program exercise that
-    // reads the console -- a report still in the queue then would be bytes
-    // that exercise's `ReadConsole` check did not expect -- and the two keys
-    // are `a` then `b`, so a reader can tell the reports apart.  A machine
-    // with no keyboard is not given a monitor at all.
-    if machine.has_xhci() {
-        command.args(["-monitor", "stdio"]);
-        command.stdin(Stdio::piped());
+    if mode.is_interactive() {
+        // The terminal is the serial port, the way xv6's `-nographic` and the
+        // previous tree's `make run` made it: QEMU's stdio character device
+        // puts a terminal in raw mode and carries the person's bytes to the
+        // guest's UART.  The monitor cannot ride stdio beside it, so the QMP
+        // socket is the only channel left and it is the one that quits.
+        //
+        // `-nographic` is what puts the host terminal in raw mode, so a
+        // keystroke reaches the guest without waiting for Enter and the host
+        // does not echo it twice, and it leaves Ctrl-A X as a way out of a
+        // session whose guest stopped answering.  `-monitor none` keeps the
+        // monitor it would otherwise mux onto the line off it: the serial
+        // port owns stdio here, and the QMP socket is the quit channel.
+        //
+        // stdout is piped rather than inherited: this process has to see the
+        // guest's last line to know the session ended, and it tees the same
+        // bytes back to the terminal so a person sees them once.
+        command.args(["-nographic", "-monitor", "none"]);
+        command.arg("-serial").arg("stdio");
+        command.stdout(Stdio::piped());
+        if shell_script.is_some() {
+            // The gate writes its script and keeps the pipe open.
+            command.stdin(Stdio::piped());
+        } else {
+            // A person's terminal.  QEMU reads it directly, so this process
+            // never sits between the keyboard and the guest.
+            command.stdin(Stdio::inherit());
+        }
+        command.stderr(Stdio::inherit());
+    } else {
+        command
+            .arg("-serial")
+            .arg(format!("file:{}", log_path.display()))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+
+        // The keyboard's report, typed by the **monitor**: a gate that waited
+        // for a human to press a key would never run twice the same way, and
+        // the monitor's `sendkey` is what makes a key arrive on a machine
+        // nobody is touching.  The monitor rides stdio (the serial console
+        // rides its file), the keys are sent once the boot is well past the
+        // program exercise that reads the console -- a report still in the
+        // queue then would be bytes that exercise's `ReadConsole` check did
+        // not expect -- and the two keys are `a` then `b`, so a reader can
+        // tell the reports apart.  A machine with no keyboard is not given a
+        // monitor at all.
+        if machine.has_xhci() {
+            command.args(["-monitor", "stdio"]);
+            command.stdin(Stdio::piped());
+        }
     }
 
     let mut child = command
         .spawn()
         .with_context(|| format!("starting {}", machine.qemu()))?;
+
+    // The terminal's two halves, when this boot has one.
+    //
+    // QEMU writes the serial output to its stdout, and this process has to
+    // read it twice: once to show it to the person and once to append it to the
+    // log the loop watches.  A reader thread does both and ends at QEMU's
+    // end-of-file, so the log is complete when the thread is joined.
+    let terminal_reader = if mode.is_interactive() {
+        let mut qemu_stdout = child.stdout.take().expect("the serial port's stdout");
+        let path = log_path.clone();
+        let echo = follow;
+        Some(std::thread::spawn(move || {
+            use std::io::Read;
+            use std::io::Write;
+            let _ = std::fs::remove_file(&path);
+            let mut log = std::fs::File::create(&path).ok();
+            let mut screen = std::io::stdout().lock();
+            let mut chunk = [0u8; 4096];
+            loop {
+                match qemu_stdout.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(read) => {
+                        if let Some(log) = log.as_mut() {
+                            let _ = log.write_all(&chunk[..read]);
+                            let _ = log.flush();
+                        }
+                        if echo {
+                            // A terminal closed under the boot is not a boot
+                            // failure; the file keeps the whole log either way.
+                            if screen.write_all(&chunk[..read]).is_err() {
+                                return;
+                            }
+                            let _ = screen.flush();
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        }))
+    } else {
+        None
+    };
+
+    // The gate's script, written to the serial line once the shell says it is
+    // ready.  The pipe stays open: closing QEMU's stdin would look to the
+    // character device like the terminal going away, and this boot ends on the
+    // guest's own `exit`, not on an end-of-file.
+    if let Some(script) = shell_script.map(str::to_owned) {
+        let mut stdin = child.stdin.take().expect("the serial port's stdin");
+        let log_for_ready = log_path.clone();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            for _ in 0..600 {
+                if std::fs::read_to_string(&log_for_ready)
+                    .map(|text| text.contains("protofire: interactive shell ready"))
+                    .unwrap_or(false)
+                {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            for line in script.lines() {
+                let _ = writeln!(stdin, "{line}");
+                let _ = stdin.flush();
+                // The guest's receiver is a 16-byte FIFO.  A line at a time
+                // with a gap is the pace it drains at, and a script is short
+                // enough that the gap is not the gate's cost.
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            std::mem::forget(stdin);
+        });
+    }
 
     // The screen, read from the device rather than from the guest.
     //
@@ -703,75 +806,7 @@ fn run_inner(
         });
     }
 
-    if machine.has_xhci() && mode.is_interactive() {
-        // SAFETY: irrelevant -- this is a host side, not a guest one.
-        let mut stdin = child.stdin.take().expect("the monitor's stdin");
-        // The guest's shell is the first program and says so in the log
-        // before its first prompt.  Wait for that line: keys sent before
-        // the keyboard driver is up would be lost, and a person who types
-        // at a blank terminal would think the session had not started.
-        let log_for_ready = log_path.clone();
-        let qmp_for_eof = qmp_path.clone();
-        // Own the script before the thread: the caller's buffer does not
-        // outlive this function, and the thread may still be typing when the
-        // main loop decides the boot is over.
-        let script_owned = shell_script.map(str::to_owned);
-        std::thread::spawn(move || {
-            let mut ready = false;
-            for _ in 0..600 {
-                if std::fs::read_to_string(&log_for_ready)
-                    .map(|text| text.contains("protofire: interactive shell ready"))
-                    .unwrap_or(false)
-                {
-                    ready = true;
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-            if !ready {
-                // No shell reached the prompt; there is nothing to type
-                // at.  Quitting here leaves no machine waiting for keys
-                // nobody can send.
-                quit_over_qmp(&qmp_for_eof);
-                return;
-            }
-            if let Some(script) = script_owned {
-                // The gate's keys are known in advance.  Send them in order
-                // and leave the monitor open: the main loop ends a scripted
-                // boot on the guest's last line or on the deadline, and both
-                // quit over the separate QMP socket.  EOF on the monitor's
-                // stdin is not a signal to end this boot.
-                for line in script.lines() {
-                    let keys = crate::keys::key_names(&format!("{line}\n"));
-                    type_keys(&mut stdin, &keys);
-                }
-                std::mem::forget(stdin);
-            } else {
-                let host_stdin = std::io::stdin();
-                let mut host_stdin = host_stdin.lock();
-                let mut line = String::new();
-                loop {
-                    line.clear();
-                    match std::io::BufRead::read_line(&mut host_stdin, &mut line) {
-                        Ok(0) => {
-                            // Ctrl-D: the person is done, whether or not the
-                            // guest's shell has seen an `exit` command.
-                            quit_over_qmp(&qmp_for_eof);
-                            break;
-                        }
-                        Ok(_) => {
-                            let keys = crate::keys::key_names(&line);
-                            type_keys(&mut stdin, &keys);
-                        }
-                        Err(_) => {
-                            quit_over_qmp(&qmp_for_eof);
-                            break;
-                        }
-                    }
-                }
-            }
-        });
-    } else if machine.has_xhci() {
+    if machine.has_xhci() && !mode.is_interactive() {
         // SAFETY: irrelevant -- this is a host side, not a guest one.
         let mut stdin = child.stdin.take().expect("the monitor's stdin");
         let log_for_keys = log_path.clone();
@@ -1072,9 +1107,13 @@ fn run_inner(
     // budget.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout);
     let interactive = mode.is_interactive();
-    // A person's shell has no clock: it ends on `exit` or EOF.  A scripted
-    // shell is a gate and must end, so the deadline applies to it even though
-    // it is the same interactive boot.
+    // The terminal reader thread above streams an interactive boot's output,
+    // and the loop below shows a serial file's new bytes.  Following both would
+    // show every line twice, so the file path is off for the terminal.
+    let mut follow = follow && !interactive;
+    // A person's shell has no clock: it ends on `exit`.  A scripted shell is a
+    // gate and must end, so the deadline applies to it even though it is the
+    // same interactive boot.
     let bounded = !interactive || shell_script.is_some();
     // Bytes already shown on stdout, when a person is watching.  QEMU appends
     // to the serial file, so an offset is enough to emit each new run of bytes
@@ -1129,6 +1168,12 @@ fn run_inner(
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    // The terminal reader ends at QEMU's end-of-file, and joining it is what
+    // makes the log complete before this function reads it back.
+    if let Some(reader) = terminal_reader {
+        let _ = reader.join();
     }
 
     let text = std::fs::read_to_string(&log_path)

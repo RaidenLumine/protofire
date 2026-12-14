@@ -9,7 +9,6 @@
 //! | [`mod@machine`] | the triple, the emulator, the arguments that describe a machine |
 //! | [`mod@build`] | building an image and booting it |
 //! | [`mod@gate`] | what a boot must print, and the matchers that decide it |
-//! | [`mod@keys`] | typed characters to QEMU key names for the shell bridge |
 //! | this file | the CLI and the dispatch |
 //!
 //! The split is by subject, and the subject that made it necessary is the
@@ -27,7 +26,6 @@
 mod build;
 mod gate;
 mod hotplug;
-mod keys;
 mod machine;
 
 use std::path::PathBuf;
@@ -83,8 +81,9 @@ enum Commands {
     },
     /// Boot the shell as the first program and connect it to this terminal.
     ///
-    /// Only x86_64 has a keyboard the guest reads.  The session ends on the
-    /// shell's `exit` or on this terminal's EOF; there is no gate deadline.
+    /// The terminal is QEMU's serial port: the guest reads the line's bytes
+    /// with `ReadSerial`, and every machine this tree boots has a UART.  The
+    /// session ends on the shell's `exit`; there is no gate deadline.
     Shell {
         #[arg(long, value_enum, default_value = "x86_64")]
         machine: Machine,
@@ -115,9 +114,8 @@ enum Commands {
     },
     /// Boot the interactive shell, type a fixed script, and check its answers.
     ///
-    /// The same image and keyboard as `shell`, with a fixed script and a
-    /// deadline so a gate cannot hang on a shell that never reached `exit`.
-    /// Only x86_64 has the keyboard this needs.
+    /// The same image and serial terminal as `shell`, with a fixed script and
+    /// a deadline so a gate cannot hang on a shell that never reached `exit`.
     CheckShell {
         #[arg(long, value_enum, default_value = "x86_64")]
         machine: Machine,

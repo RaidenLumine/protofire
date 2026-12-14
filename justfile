@@ -64,13 +64,14 @@ test:
 clippy:
     cargo clippy --offline --workspace --all-targets -- -D warnings
 
-# Boot the x86_64 image and keep its serial output.
+# Boot x86_64 and type at its shell.  The terminal is the serial line, the way
+# `make qemu` in xv6 and the old tree's `make run` made it.
 run-x86_64:
-    cargo run --offline --quiet -p xtask -- run --machine x86_64
-
-# Boot x86_64 with the shell as its first program and type from this terminal.
-shell-x86_64:
     cargo run --offline --quiet -p xtask -- shell --machine x86_64
+
+# Boot the x86_64 image and keep its serial output, without a terminal.
+boot-x86_64:
+    cargo run --offline --quiet -p xtask -- run --machine x86_64
 
 # Boot the x86_64 image and require its first console line.
 check-x86_64:
@@ -81,26 +82,40 @@ check-x86_64:
 hotplug:
     cargo run --offline --quiet -p xtask -- hotplug --machine x86_64
 
-# Boot the aarch64 image (through QEMU's -kernel path) and keep its serial
-# output.
+# Boot aarch64 and type at its shell, over the serial line.
 run-aarch64:
+    cargo run --offline --quiet -p xtask -- shell --machine aarch64
+
+# Boot the aarch64 image (through QEMU's -kernel path) and keep its serial
+# output, without a terminal.
+boot-aarch64:
     cargo run --offline --quiet -p xtask -- run --machine aarch64
 
 # Boot the aarch64 image and require its console lines.
 check-aarch64:
     cargo run --offline --quiet -p xtask -- check --machine aarch64
 
-# Boot the riscv64 image (through OpenSBI) and keep its serial output.
+# Boot riscv64 and type at its shell, over the serial line.
 run-riscv64:
+    cargo run --offline --quiet -p xtask -- shell --machine riscv64
+
+# Boot the riscv64 image (through OpenSBI) and keep its serial output, without
+# a terminal.
+boot-riscv64:
     cargo run --offline --quiet -p xtask -- run --machine riscv64
 
 # Boot the riscv64 image and require its console lines.
 check-riscv64:
     cargo run --offline --quiet -p xtask -- check --machine riscv64
 
-# Boot the riscv64 image on the AIA machine — the same image, on a tree that
-# names an APLIC and an IMSIC — and require the lines only that machine prints.
+# Boot the AIA machine and type at its shell: the same image, on a tree that
+# names an APLIC and an IMSIC.
 run-riscv64-aia:
+    cargo run --offline --quiet -p xtask -- shell --machine riscv64-aia
+
+# Boot the riscv64 image on the AIA machine and keep its serial output,
+# without a terminal.
+boot-riscv64-aia:
     cargo run --offline --quiet -p xtask -- run --machine riscv64-aia
 
 # Boot the riscv64 image on the AIA machine and require the lines only that

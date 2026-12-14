@@ -393,19 +393,21 @@ run_p3() {
     fi
 
     # The interactive shell boot: the shell at the first-program path, a fixed
-    # script typed through the same keyboard bridge a person uses, and the
-    # guest's own answers as the evidence.  Only x86_64 has that keyboard, so
-    # this is one boot rather than a fan-out.  `VERIFY_NO_SHELL` declines it
-    # for the same host reason as the load boot and says so in the log.
+    # script written to its serial line, and the guest's own answers as the
+    # evidence.  The terminal is the UART, which every image has, so this is
+    # one boot per machine rather than x86_64's keyboard alone.  `VERIFY_NO_SHELL`
+    # declines it for the same host reason as the load boot and says so.
     if [ "$NO_SHELL" = "1" ]; then
         step "interactive shell boot declined (VERIFY_NO_SHELL=1)"
         printf 'verify[%s]: interactive shell boot declined (VERIFY_NO_SHELL=1), this run typed no keys\n' \
             "$VERIFY_TIER"
     else
-        step "cargo xtask check-shell --machine x86_64"
-        cargo run --offline --quiet -p xtask -- check-shell --machine x86_64 \
-            --timeout 120 \
-            || fail "the interactive shell did not pass on x86_64"
+        for machine in $BOOTABLE_MACHINES; do
+            step "cargo xtask check-shell --machine $machine"
+            cargo run --offline --quiet -p xtask -- check-shell --machine "$machine" \
+                --timeout 120 \
+                || fail "the interactive shell did not pass on $machine"
+        done
     fi
 
     # The foreign judges: one per format, each mounting a volume the format's
