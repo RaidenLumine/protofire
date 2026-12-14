@@ -99,6 +99,10 @@ impl Error {
 pub struct Parsed {
     /// The command, dequoted, as a range into the words buffer.
     pub command: core::ops::Range<usize>,
+    /// Where the command segment ends in the line: the first operator's
+    /// position, or the line's length.  A caller that tokenizes the segment
+    /// into arguments needs the same boundary the parser used.
+    pub command_end: usize,
     /// The argument, dequoted, as a range into the words buffer.
     pub argument: core::ops::Range<usize>,
     /// The output path, dequoted, as a range into the path buffer.  Empty when
@@ -267,6 +271,7 @@ pub fn parse(line: &[u8], words: &mut [u8], path: &mut [u8]) -> Result<Parsed, E
 
     Ok(Parsed {
         command: 0..command_length,
+        command_end: command_segment_end,
         argument: command_length..argument_end,
         output: output.clone().map_or(0..0, |(range, _)| range),
         appending: output.is_some_and(|(_, appends)| appends),
@@ -343,6 +348,77 @@ fn push(out: &mut [u8], at: usize, byte: u8) -> Result<usize, Error> {
     }
     out[at] = byte;
     Ok(at + 1)
+}
+
+/// The most words one command line can name.
+///
+/// A fixed array because this shell has no allocator: a command that wanted
+/// more than eight arguments is a command whose line the parser refuses
+/// rather than one that silently loses its tail.
+pub const MAX_ARGV: usize = 8;
+
+/// Split a command segment into words, preserving quoted spaces.
+///
+/// The dequoted buffer is the caller's, and the answer is spans into it, so a
+/// word is a slice of bytes the line did not have to copy twice.  A quoted run
+/// is one word even when it holds spaces, which is the difference between
+/// `echo "a b"` and `echo a b`: the first names one argument and the second
+/// names two.
+///
+/// Spaces and tabs separate; a quote starts a run that ends at the matching
+/// quote and never at the line's end.  An empty quoted run is a word with no
+/// bytes, because `""` is an argument and not the absence of one.
+pub fn tokenize(
+    segment: &[u8],
+    out: &mut [u8],
+) -> Result<([core::ops::Range<usize>; MAX_ARGV], usize), Error> {
+    let mut spans: [core::ops::Range<usize>; MAX_ARGV] = core::array::from_fn(|_| 0..0);
+    let mut argc = 0usize;
+    let mut written = 0usize;
+    let mut at = 0usize;
+    let mut in_word = false;
+    while at < segment.len() {
+        match segment[at] {
+            b' ' | b'\t' => {
+                in_word = false;
+                at += 1;
+            }
+            b'"' => {
+                if !in_word {
+                    if argc == MAX_ARGV {
+                        return Err(Error::TooLong);
+                    }
+                    spans[argc] = written..written;
+                    argc += 1;
+                    in_word = true;
+                }
+                at += 1;
+                while at < segment.len() && segment[at] != b'"' {
+                    written = push(out, written, segment[at])?;
+                    at += 1;
+                }
+                if at >= segment.len() {
+                    return Err(Error::Unterminated);
+                }
+                at += 1;
+                spans[argc - 1].end = written;
+            }
+            byte => {
+                if !in_word {
+                    if argc == MAX_ARGV {
+                        return Err(Error::TooLong);
+                    }
+                    spans[argc] = written..written;
+                    argc += 1;
+                    in_word = true;
+                }
+                written = push(out, written, byte)?;
+                at += 1;
+                spans[argc - 1].end = written;
+            }
+        }
+    }
+    Ok((spans, argc))
 }
 
 #[cfg(test)]
@@ -630,6 +706,42 @@ mod tests {
         assert_eq!(split_pipe(b"echo hi |").err(), Some(Error::EmptyPipe));
         // A second `|` is a chain this shell does not run.
         assert_eq!(split_pipe(b"a | b | c").err(), Some(Error::PipeChain));
+    }
+
+    /// A command segment becomes words, with a quoted run one word.
+    #[test]
+    fn tokenize_keeps_a_quoted_run_one_word() {
+        let mut out = [0u8; WORDS_BYTES];
+        let (spans, argc) = super::tokenize(b"echo \"a b\" c", &mut out).expect("closed");
+        assert_eq!(argc, 3);
+        assert_eq!(&out[spans[0].clone()], b"echo");
+        assert_eq!(&out[spans[1].clone()], b"a b");
+        assert_eq!(&out[spans[2].clone()], b"c");
+
+        let (spans, argc) = super::tokenize(b"cp \"/a b\" \"/c d\"", &mut out).expect("closed");
+        assert_eq!(argc, 3);
+        assert_eq!(&out[spans[1].clone()], b"/a b");
+        assert_eq!(&out[spans[2].clone()], b"/c d");
+    }
+
+    /// A quoted empty run is one argument with no bytes.
+    #[test]
+    fn tokenize_counts_an_empty_quoted_word() {
+        let mut out = [0u8; WORDS_BYTES];
+        let (spans, argc) = super::tokenize(b"echo \"\" x", &mut out).expect("closed");
+        assert_eq!(argc, 3);
+        assert!(spans[1].is_empty());
+        assert_eq!(&out[spans[2].clone()], b"x");
+    }
+
+    /// An unterminated quote in a segment is refused by the tokenizer too.
+    #[test]
+    fn tokenize_refuses_an_unterminated_quote() {
+        let mut out = [0u8; WORDS_BYTES];
+        assert_eq!(
+            super::tokenize(b"echo \"a", &mut out).err(),
+            Some(Error::Unterminated)
+        );
     }
 
     /// The parse borrows nothing, which is what lets a caller reuse one buffer

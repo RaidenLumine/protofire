@@ -28,6 +28,9 @@
 // `core` and an array, and a test of it needs nothing either.
 #![cfg_attr(target_os = "none", no_std)]
 
+pub mod catalog;
+#[cfg(target_os = "none")]
+pub mod commands;
 pub mod history;
 pub mod line;
 pub mod terminal;
@@ -50,12 +53,6 @@ use user_abi::sys_arg_value;
 #[cfg(target_os = "none")]
 use user_abi::sys_close;
 #[cfg(target_os = "none")]
-use user_abi::sys_current_dir;
-#[cfg(target_os = "none")]
-use user_abi::sys_env_count;
-#[cfg(target_os = "none")]
-use user_abi::sys_env_value;
-#[cfg(target_os = "none")]
 use user_abi::sys_exit;
 #[cfg(target_os = "none")]
 use user_abi::sys_get_ppid;
@@ -67,8 +64,6 @@ use user_abi::sys_pipe;
 use user_abi::sys_read;
 #[cfg(target_os = "none")]
 use user_abi::sys_read_console_within;
-#[cfg(target_os = "none")]
-use user_abi::sys_read_dir;
 #[cfg(target_os = "none")]
 use user_abi::sys_read_serial;
 #[cfg(target_os = "none")]
@@ -119,25 +114,6 @@ const LINE_BYTES: usize = 96;
 /// A path buffer, including its NUL terminator.
 #[cfg(target_os = "none")]
 const PATH_BYTES: usize = 256;
-
-/// A directory entry's record, which is the ABI's four words plus the name.
-#[cfg(target_os = "none")]
-const ENTRY_BYTES: usize = 64;
-
-/// One read of a file, in bytes.
-#[cfg(target_os = "none")]
-const CHUNK_BYTES: usize = 128;
-
-/// What `help` prints.
-#[cfg(target_os = "none")]
-const HELP_TEXT: &[u8] = b"help           this list\n\
-echo <text>    print the text\n\
-env            the environment, one record to a line\n\
-pwd            the current directory\n\
-ls [path]      list a directory\n\
-cat <path>     print a file\n\
-up or down     the line before, the line after\n\
-ctrl-u         forget this line\nexit           leave the shell\n";
 
 /// What a panic does in a program with no unwinder: stop.
 #[cfg(target_os = "none")]
@@ -430,9 +406,7 @@ fn run_commands(first: Option<u8>) {
             // program's buffer and not the driver's queue: the kernel's byte
             // for backspace and the one for `Delete` are different keys.
             0x08 => {
-                if filled > 0 {
-                    filled -= 1;
-                }
+                filled = filled.saturating_sub(1);
             }
             // A key with no character, which is every break code and every key
             // the table above does not name.
@@ -455,28 +429,88 @@ fn run_commands(first: Option<u8>) {
     }
 }
 
-/// Split one line into a command and its argument, and run the command.
+/// Run every command a line carries, in order, applying `;`, `&&` and `||`.
 ///
-/// The syntax is [`crate::line`]'s and not this function's: the split is a
-/// language, the language has tests that run on the host, and this function is
-/// what a machine does with what those tests prove.  The two buffers are here
-/// because a `no_std` program has no allocator, and one line's lifetime is one
-/// iteration of the command loop.
+/// The line is split at its unquoted separators before any command parses it:
+/// a `;` runs both sides, a `&&` runs its right only after a success, and a
+/// `||` only after a failure.  A single `|` is a pipe, not a separator, and a
+/// `||` is consumed as one two-byte operator before the pipe scanner sees it.
 #[cfg(target_os = "none")]
-fn run_line(line: &[u8]) {
-    if line.is_empty() {
-        return;
+fn run_line(line: &[u8]) -> bool {
+    let mut at = 0usize;
+    let mut status = true;
+    let mut gate = 0u8;
+    loop {
+        let (end, separator, skip) = next_separator(&line[at..]);
+        let segment = &line[at..at + end];
+        let runs = match gate {
+            1 => status,
+            2 => !status,
+            _ => true,
+        };
+        if !segment.is_empty() && runs {
+            status = run_segment(segment);
+        }
+        let Some(separator) = separator else {
+            return status;
+        };
+        gate = separator;
+        at += end + skip;
+        if at >= line.len() {
+            return status;
+        }
     }
-    // A pipe splits the line in two before anything parses it: each side is its
-    // own command line, with one descriptor between them and no redirection of
-    // its own, which is a limit the parse refuses rather than guesses around.
+}
+
+/// Where the next top-level `;`, `&&` or `||` sits, and which it is.
+///
+/// Answers `(end, gate, skip)`: the segment before it, the gate the next
+/// segment runs under (1 success, 2 failure, 0 always), and how many bytes to
+/// pass the separator.  A `|` that is not doubled and every operator a quote
+/// hides are characters, which is why the scan follows quoted runs whole.
+#[cfg(target_os = "none")]
+fn next_separator(line: &[u8]) -> (usize, Option<u8>, usize) {
+    let mut at = 0usize;
+    while at < line.len() {
+        if line[at] == b'"' {
+            at += 1;
+            while at < line.len() && line[at] != b'"' {
+                at += 1;
+            }
+            at += 1;
+            continue;
+        }
+        if line[at] == b';' {
+            return (at, Some(0), 1);
+        }
+        if line[at] == b'&' && at + 1 < line.len() && line[at + 1] == b'&' {
+            return (at, Some(1), 2);
+        }
+        if line[at] == b'|' && at + 1 < line.len() && line[at + 1] == b'|' {
+            return (at, Some(2), 2);
+        }
+        at += 1;
+    }
+    (line.len(), None, line.len())
+}
+
+/// Run one command line: a pipe, or one command with its redirections.
+///
+/// The parse names the command segment, which the tokenizer then splits into
+/// words; the two buffers are one line's and reused, because a `no_std`
+/// program has no allocator.  The redirections are opened before the command
+/// runs, so a path the filesystem refuses is a line that runs nothing.
+#[cfg(target_os = "none")]
+fn run_segment(line: &[u8]) -> bool {
+    if line.is_empty() {
+        return true;
+    }
     if let Ok(Some((left_line, right_line))) = crate::line::split_pipe(line) {
-        run_pipe(left_line, right_line);
-        return;
+        return run_pipe(left_line, right_line);
     } else if let Err(error) = crate::line::split_pipe(line) {
         arch_write(error.message());
         arch_write(b"\n");
-        return;
+        return false;
     }
 
     let mut words = [0u8; crate::line::WORDS_BYTES];
@@ -486,16 +520,22 @@ fn run_line(line: &[u8]) {
         Err(error) => {
             arch_write(error.message());
             arch_write(b"\n");
-            return;
+            return false;
         }
     };
-    let command = &words[parsed.command.clone()];
-    let argument = &words[parsed.argument.clone()];
+    let (spans, argc) = match crate::line::tokenize(&line[..parsed.command_end], &mut words) {
+        Ok(answer) => answer,
+        Err(error) => {
+            arch_write(error.message());
+            arch_write(b"\n");
+            return false;
+        }
+    };
+    let mut argv: [&[u8]; crate::line::MAX_ARGV] = [&[]; crate::line::MAX_ARGV];
+    for index in 0..argc {
+        argv[index] = &words[spans[index].clone()];
+    }
 
-    // The redirections' descriptors are opened before the command runs, so a
-    // path the filesystem refuses is a line that runs nothing rather than one
-    // that runs and then finds nowhere to write.  The paths are the parser's,
-    // already dequoted, which is what makes `> "/tmp/a b"` open the file `a b`.
     let opened = if parsed.output.is_empty() {
         SINK_CONSOLE
     } else {
@@ -505,14 +545,10 @@ fn run_line(line: &[u8]) {
                 arch_write(b"shell: cannot write ");
                 arch_write(&path[parsed.output]);
                 arch_write(b"\n");
-                return;
+                return false;
             }
         }
     };
-    // The input is the other half of the same idea: `<` names where a command
-    // that reads reads from, and a path the filesystem refuses is a line that
-    // runs nothing.  An output already opened is closed on the way out, which
-    // is why this branch returns through the same tail.
     let mut input = NO_INPUT;
     let mut refused = false;
     if !parsed.input.is_empty() {
@@ -537,16 +573,12 @@ fn run_line(line: &[u8]) {
             if opened != SINK_CONSOLE {
                 insist(sys_close(opened));
             }
-            return;
+            return false;
         }
     }
 
     SINK.store(opened, core::sync::atomic::Ordering::Release);
-    run_command(command, argument, input);
-
-    // The console is where the next line's output goes, and a descriptor the
-    // redirections opened is closed here: a shell that left one open would leak
-    // one per line, and this program never exits until it is asked to.
+    let worked = commands::dispatch(&argv[..argc], input);
     SINK.store(SINK_CONSOLE, core::sync::atomic::Ordering::Release);
     if opened != SINK_CONSOLE {
         insist(sys_close(opened));
@@ -554,87 +586,13 @@ fn run_line(line: &[u8]) {
     if input != NO_INPUT {
         insist(sys_close(input));
     }
-}
-
-/// Run one command, its output already in [`SINK`] and its input already open.
-///
-/// The dispatch is its own function because a pipe runs it twice: the left
-/// command with the pipe's write end as its sink, the right one with the read
-/// end as its input.  A command that reads and finds nothing there has the
-/// same answer as one whose file was empty, which is the whole of what a pipe
-/// changes.
-#[cfg(target_os = "none")]
-fn run_command(command: &[u8], argument: &[u8], input: usize) {
-    if command.is_empty() {
-        // A line that named only a redirection has nothing to run, and saying
-        // so would be a message with a hole where the command's name belongs.
-    } else if command == b"help" {
-        arch_write(HELP_TEXT);
-    } else if command == b"echo" {
-        arch_write(argument);
-        arch_write(b"\n");
-    } else if command == b"env" {
-        // The records the kernel wrote into this program's exec block, one to
-        // a line.  A record the call refused to name is a count the answer
-        // cannot back, so the walk stops there rather than printing fewer
-        // records than the count named.
-        let count = insist(sys_env_count());
-        // The index is the loop's bound and nothing else: `sys_env_value` walks
-        // the records with its own cursor, so the count is what this needs and
-        // the value is not read.
-        for _index in 0..count {
-            let mut record = [0u8; LINE_BYTES];
-            let written = insist(sys_env_value(&mut record));
-            if written == 0 {
-                break;
-            }
-            arch_write(&record[..written.min(record.len())]);
-            arch_write(b"\n");
-        }
-    } else if command == b"pwd" {
-        // The directory `AT_FDCWD` resolves against, which is the task's own
-        // and moves with `SetCurrentDir`.
-        let mut buffer = [0u8; PATH_BYTES];
-        let written = insist(sys_current_dir(&mut buffer));
-        if written > 0 {
-            arch_write(&buffer[..written.min(buffer.len())]);
-            arch_write(b"\n");
-        }
-    } else if command == b"ls" {
-        list_directory(argument);
-    } else if command == b"cat" {
-        if argument.is_empty() && input != NO_INPUT {
-            // No file named, and an input to read: the command's bytes come
-            // from where the line pointed, `<` or a pipe, which is the whole
-            // of what an input is.  The ending newline is the one `print_file`
-            // writes, and for the same reason: an input that does not end in
-            // one would glue the next prompt onto its last line.
-            copy_input(input);
-            arch_write(b"\n");
-        } else {
-            print_file(argument);
-        }
-    } else if command == b"exit" {
-        sys_exit(0);
-    } else {
-        arch_write(b"shell: no such command: ");
-        arch_write(command);
-        arch_write(b"\n");
-    }
+    worked
 }
 
 /// Run a line that named a `|`: the left command's output becomes the right
-/// command's input, through a pipe the kernel makes.
-///
-/// The two commands run in this task, one after the other, which is what makes
-/// the closing order the whole mechanism: the write end is closed **before**
-/// the right command reads, because a reader sees end-of-file only when every
-/// writer is gone, and a shell that read first would park on its own pipe for
-/// ever.  A left command whose output outgrows the kernel's ring would park
-/// with no reader; this shell's commands answer in bytes, not pages, and the
-/// limit is the ring's and not this function's.
+/// command's input.
 #[cfg(target_os = "none")]
-fn run_pipe(left_line: &[u8], right_line: &[u8]) {
+fn run_pipe(left_line: &[u8], right_line: &[u8]) -> bool {
     let mut left_words = [0u8; crate::line::WORDS_BYTES];
     let mut left_path = [0u8; PATH_BYTES];
     let mut right_words = [0u8; crate::line::WORDS_BYTES];
@@ -647,19 +605,42 @@ fn run_pipe(left_line: &[u8], right_line: &[u8]) {
         (Err(error), _) | (_, Err(error)) => {
             arch_write(error.message());
             arch_write(b"\n");
-            return;
+            return false;
         }
     };
-    // A side that named a redirection is a command with somewhere else to
-    // write or read, and the pipe would be a second somewhere.  Refused, so a
-    // line that meant one thing is never read as two.
     if !left.output.is_empty()
         || !left.input.is_empty()
         || !right.output.is_empty()
         || !right.input.is_empty()
     {
         arch_write(b"shell: a pipe carries a command, and a redirection names another\n");
-        return;
+        return false;
+    }
+    let (left_spans, left_argc) =
+        match crate::line::tokenize(&left_line[..left.command_end], &mut left_words) {
+            Ok(answer) => answer,
+            Err(error) => {
+                arch_write(error.message());
+                arch_write(b"\n");
+                return false;
+            }
+        };
+    let (right_spans, right_argc) =
+        match crate::line::tokenize(&right_line[..right.command_end], &mut right_words) {
+            Ok(answer) => answer,
+            Err(error) => {
+                arch_write(error.message());
+                arch_write(b"\n");
+                return false;
+            }
+        };
+    let mut left_argv: [&[u8]; crate::line::MAX_ARGV] = [&[]; crate::line::MAX_ARGV];
+    let mut right_argv: [&[u8]; crate::line::MAX_ARGV] = [&[]; crate::line::MAX_ARGV];
+    for index in 0..left_argc {
+        left_argv[index] = &left_words[left_spans[index].clone()];
+    }
+    for index in 0..right_argc {
+        right_argv[index] = &right_words[right_spans[index].clone()];
     }
 
     let both = insist(sys_pipe());
@@ -667,29 +648,16 @@ fn run_pipe(left_line: &[u8], right_line: &[u8]) {
     let write_end = both >> 16;
 
     SINK.store(write_end, core::sync::atomic::Ordering::Release);
-    run_command(
-        &left_words[left.command.clone()],
-        &left_words[left.argument.clone()],
-        NO_INPUT,
-    );
+    commands::dispatch(&left_argv[..left_argc], NO_INPUT);
     SINK.store(SINK_CONSOLE, core::sync::atomic::Ordering::Release);
-    // The write end goes before the read: this is the order that turns "no
-    // bytes yet" into "no bytes ever" once the buffer drains.
     insist(sys_close(write_end));
 
-    run_command(
-        &right_words[right.command.clone()],
-        &right_words[right.argument.clone()],
-        read_end,
-    );
+    let worked = commands::dispatch(&right_argv[..right_argc], read_end);
     insist(sys_close(read_end));
+    worked
 }
 
 /// Open a path for a redirection, answering the descriptor.
-///
-/// `>` truncates and `>>` does not, which is the one difference between them:
-/// the create flag is the same, and a truncation is `SetLength(0)` on the
-/// descriptor it just opened.
 #[cfg(target_os = "none")]
 fn open_for_write(path: &[u8], append: bool) -> Option<usize> {
     let mut name = [0u8; PATH_BYTES];
@@ -706,109 +674,6 @@ fn open_for_write(path: &[u8], append: bool) -> Option<usize> {
         let _ = sys_set_length(descriptor, 0);
     }
     Some(descriptor)
-}
-
-/// List the entries of a directory, or of the current one when none is named.
-#[cfg(target_os = "none")]
-fn list_directory(path: &[u8]) {
-    // A path the kernel reads is NUL-terminated, and the caller's words are
-    // not: the copy is what gives the kernel the terminator without asking the
-    // caller to type one.
-    let mut name = [0u8; PATH_BYTES];
-    let wanted: &[u8] = if path.is_empty() { b"." } else { path };
-    if wanted.len() >= name.len() {
-        arch_write(b"shell: path too long\n");
-        return;
-    }
-    name[..wanted.len()].copy_from_slice(wanted);
-    name[wanted.len()] = 0;
-
-    let mut entry = [0u8; ENTRY_BYTES];
-    let mut index = 0usize;
-    loop {
-        let written = sys_read_dir(name.as_ptr() as usize, index, &mut entry);
-        if user_abi::is_error(written) {
-            // The end of a listing is `NotFound`, which is the ABI's way of
-            // saying "no more entries" and not a failure.  `insist` here read
-            // that as one and exited the shell 200 at the end of every `ls`,
-            // measured: the prompt never came back and the boot's status line
-            // reported `1 -> 200`.
-            if user_abi::decode_error(written) == Some(user_abi::Error::NotFound) {
-                return;
-            }
-            arch_write(b"shell: cannot list ");
-            arch_write(path);
-            arch_write(b"\n");
-            return;
-        }
-        if written == 0 {
-            return;
-        }
-        let (offset, length) = entry_name(&entry);
-        if offset + length > written {
-            arch_write(b"shell: malformed entry\n");
-            return;
-        }
-        arch_write(&entry[offset..offset + length]);
-        arch_write(b"\n");
-        index += 1;
-    }
-}
-
-/// Print a file's bytes, or say why it could not be read.
-#[cfg(target_os = "none")]
-fn print_file(path: &[u8]) {
-    if path.is_empty() {
-        arch_write(b"shell: cat needs a file\n");
-        return;
-    }
-    let mut name = [0u8; PATH_BYTES];
-    if path.len() >= name.len() {
-        arch_write(b"shell: path too long\n");
-        return;
-    }
-    name[..path.len()].copy_from_slice(path);
-    name[path.len()] = 0;
-
-    let opened = sys_open(name.as_ptr() as usize, OPEN_READ);
-    if user_abi::is_error(opened) {
-        arch_write(b"shell: cannot open ");
-        arch_write(path);
-        arch_write(b"\n");
-        return;
-    }
-    copy_input(opened);
-    insist(sys_close(opened));
-    arch_write(b"\n");
-}
-
-/// Copy an already-opened input to the output, to its end.
-///
-/// `cat` is the one command that reads, and its bytes come from wherever the
-/// line pointed: a named file here, an input redirection's descriptor there.
-/// The loop is shared because the two are the same read once the descriptor
-/// exists, and a second loop would be a second place for a short read to hide.
-#[cfg(target_os = "none")]
-fn copy_input(descriptor: usize) {
-    let mut chunk = [0u8; CHUNK_BYTES];
-    loop {
-        let read = insist(sys_read(descriptor, &mut chunk));
-        if read == 0 {
-            return;
-        }
-        arch_write(&chunk[..read]);
-    }
-}
-
-/// The name a directory entry's record names: `(offset, length)` into the
-/// buffer.
-#[cfg(target_os = "none")]
-fn entry_name(entry: &[u8; ENTRY_BYTES]) -> (usize, usize) {
-    let mut offset = [0u8; 8];
-    let mut length = [0u8; 8];
-    offset.copy_from_slice(&entry[16..24]);
-    length.copy_from_slice(&entry[24..32]);
-    (usize::from_le_bytes(offset), usize::from_le_bytes(length))
 }
 
 /// PS/2 Set 1 make codes to the character they type, for the keys this shell
@@ -919,7 +784,7 @@ fn shift_of(plain: u8) -> u8 {
 
 /// A program's line to the kernel's own log, through `WriteDebug`.
 #[cfg(target_os = "none")]
-fn arch_write(bytes: &[u8]) {
+pub(crate) fn arch_write(bytes: &[u8]) {
     write_to(SINK.load(core::sync::atomic::Ordering::Acquire), bytes);
 }
 
