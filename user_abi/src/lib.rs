@@ -1592,6 +1592,24 @@ pub fn sys_env_value(buffer: &mut [u8]) -> usize {
     )
 }
 
+/// `env_value(index, buffer)`: one environment record by its index.
+///
+/// The index-aware twin of [`sys_env_value`], which always asks for the first:
+/// a shell listing the environment needs record `index`, and the kernel's
+/// handler has taken an index all along.
+#[cfg(target_os = "none")]
+pub fn sys_env_value_at(index: usize, buffer: &mut [u8]) -> usize {
+    syscall6(
+        SYS_ENV_VALUE,
+        index,
+        buffer.as_mut_ptr() as usize,
+        buffer.len(),
+        0,
+        0,
+        0,
+    )
+}
+
 /// `kernel_log(offset, buffer)`: the kernel's log, from `offset` on.
 ///
 /// The answer is how many bytes were copied, and an offset at the end answers

@@ -284,8 +284,12 @@ fn run_serial_shell() {
             &mut line,
             &mut history,
             || {
-                let read = insist(sys_read_serial(&mut byte));
-                if read == 0 { None } else { Some(byte[0]) }
+                let read = sys_read_serial(&mut byte);
+                if user_abi::is_error(read) || read == 0 {
+                    None
+                } else {
+                    Some(byte[0])
+                }
             },
             arch_write,
         );
@@ -345,8 +349,12 @@ fn run_commands(first: Option<u8>) {
             Some(byte) => byte,
             None => {
                 let mut one = [0u8; 1];
-                let read = insist(sys_read_console_within(&mut one, IDLE_US));
-                if read == 0 {
+                // A console read that answers an error is a console this shell
+                // cannot read, which ends the session cleanly rather than with
+                // `insist`'s 200: the spawned shell's status is the greeting's
+                // length, and 200 failed init's check.
+                let read = sys_read_console_within(&mut one, IDLE_US);
+                if user_abi::is_error(read) || read == 0 {
                     // The spawned shell has a one-second budget: a boot whose
                     // reader has no key left returns here rather than waiting
                     // for ever, which is what makes two shells on one keyboard

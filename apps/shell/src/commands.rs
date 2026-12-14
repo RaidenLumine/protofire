@@ -27,7 +27,7 @@ use user_abi::sys_close;
 use user_abi::sys_create_dir_at;
 use user_abi::sys_current_dir;
 use user_abi::sys_env_count;
-use user_abi::sys_env_value;
+use user_abi::sys_env_value_at;
 use user_abi::sys_exit;
 use user_abi::sys_kernel_log;
 use user_abi::sys_kernel_log_size;
@@ -169,11 +169,16 @@ fn cd(argv: &[&[u8]], _input: usize) -> bool {
 }
 
 /// `env`: the environment this process was started with.
+///
+/// A record buffer of 96 bytes, not the path's 256: the kernel refuses a
+/// record longer than its own image-path bound, and a 256-byte buffer was
+/// measured as `InvalidArgument` and an `insist` exit 200, which failed the
+/// spawned shell's check.
 fn env(_argv: &[&[u8]], _input: usize) -> bool {
     let count = insist(sys_env_count());
-    for _ in 0..count {
-        let mut record = [0u8; PATH_BYTES];
-        let written = insist(sys_env_value(&mut record));
+    for index in 0..count {
+        let mut record = [0u8; 96];
+        let written = insist(sys_env_value_at(index, &mut record));
         if written == 0 {
             break;
         }
