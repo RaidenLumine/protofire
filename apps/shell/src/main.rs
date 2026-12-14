@@ -69,6 +69,8 @@ use user_abi::sys_read_serial;
 #[cfg(target_os = "none")]
 use user_abi::sys_send_signal;
 #[cfg(target_os = "none")]
+use user_abi::sys_set_diagnostic_quiet;
+#[cfg(target_os = "none")]
 use user_abi::sys_set_length;
 #[cfg(target_os = "none")]
 use user_abi::sys_set_signal_handler;
@@ -132,6 +134,10 @@ fn main() {}
 #[cfg(target_os = "none")]
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
+    // This program is a person's terminal, not the boot's check: the kernel's
+    // per-call lines are the boot's evidence and land between a prompt and
+    // its answer, so this pid turns them off before its first call (RFC 0040).
+    insist(sys_set_diagnostic_quiet(true));
     let mut buffer = [0u8; BUFFER_LEN];
     let descriptor = insist(sys_open(GREETING_PATH.as_ptr() as usize, OPEN_READ));
     let read = insist(sys_read(descriptor, &mut buffer));
