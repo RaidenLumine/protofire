@@ -1,6 +1,6 @@
 # RFC 0038: Write a terminal directly, not through the log
 
-- **Status:** Accepted
+- **Status:** Implemented
 - **Author(s):** Raiden Lumine <2557597107@qq.com>
 - **Date:** 2026-12-14
 - **Supersedes:** none

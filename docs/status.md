@@ -2207,11 +2207,13 @@ reads the bytes with `ReadSerial`, which the kernel serves from a queue its
 deferred poll fills from the UART. The shell sees a zero parent, skips the
 self-check shell's signal handshake, and stays until `exit`.
 
-The resident shell waits until the boot's own exercise is reaped and then
-clears the screen, so the first prompt is not under two hundred lines of pipe
-and fault reports: the log file keeps them, and `just boot-<machine>` shows
-them without a terminal.  A session looks like a terminal, because the
-program owns the echo and the editing (RFC 0037):
+The resident shell sleeps two hundred milliseconds so the boot's last two
+lines land above the erase, clears the screen, and then writes its prompt with
+`WriteConsole`: a line of its own, not the kernel log's line, so the `$ ` and
+each echoed byte appear as they are typed rather than with the Enter that ends
+the line (RFC 0038).  The log file keeps every boot line, and
+`just boot-<machine>` shows them without a terminal.  A session looks like a
+terminal, because the program owns the echo and the editing (RFC 0037):
 
 ```
 protofire: interactive shell ready
