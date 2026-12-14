@@ -9,25 +9,27 @@
 //! terminal's **input** and a pipe for its output, because this process has to
 //! read the guest's last line to know the session ended (the output is teed
 //! back to the terminal).  With stdout a pipe, QEMU leaves the terminal in its
-//! canonical mode: measured, a person's keystrokes arrived one line at a time,
-//! after Enter, and the echo they saw was the shell's, behind the line they
-//! had already finished typing.  So the mode is this process's job.
+//! canonical mode: a keystroke would wait for Enter and the shell would never
+//! see the byte that is still in the host's line discipline.
 //!
 //! ## Why `stty`
 //!
-//! `no_std` does not reach this crate and a terminal's settings are
-//! `termios`, which `std` does not expose.  `stty` is the host's own control
-//! for them, present wherever a serial console is: this runs it with this
+//! `std` does not expose a terminal's `termios`, and this crate takes no
+//! dependency to reach it.  `stty` is the host's own control for those
+//! settings, present wherever a serial console is: this runs it with this
 //! process's stdin, saves the settings it prints, and puts them back on drop.
-//! A host without `stty` is answered with no guard and a canonical terminal,
-//! which is the behaviour every build had before this module existed.
+//! A host without `stty`, or one whose stdin is not a terminal, is answered
+//! with no guard and the mode it already had.
 //!
 //! ## What raw means here
 //!
-//! `raw` is the mode the terminal has to be in for one keystroke to be one
-//! byte: no line buffering, no signal keys, no host editing.  `-echo` is the
-//! other half: the guest writes the character back, and a host that echoed it
-//! too would show every keystroke twice.
+//! No line buffering, no host editing, no echo, no signal keys: one keystroke
+//! is one byte for the guest, and the guest writes the character back.  The
+//! settings are named one flag at a time rather than as `raw`, because a
+//! `stty` that does not implement the bundled name would fail silently and
+//! leave the terminal canonical; after they are set the result is **read
+//! back**, and a terminal that stayed canonical says so on stderr rather than
+//! leaving a person to wonder why their typing is invisible.
 
 /// The terminal's settings, restored when this guard drops.
 pub(crate) struct Terminal {
@@ -37,12 +39,26 @@ pub(crate) struct Terminal {
 impl Terminal {
     /// Put this process's terminal in raw mode, answering its restorer.
     pub(crate) fn raw() -> Self {
-        let saved = stty(&["-g"]);
-        if saved.is_none() {
+        let Some(saved) = stty(&["-g"]) else {
+            eprintln!(
+                "xtask: stdin is not a terminal this process can read settings from; \
+                 typing will arrive a line at a time"
+            );
             return Self { saved: None };
+        };
+        let _ = stty(&[
+            "-icanon", "-echo", "-isig", "-ixon", "-icrnl", "-opost", "min", "1", "time", "0",
+        ]);
+        if !canonical_off() {
+            // A `stty` that grouped the flags itself under `raw` but not the
+            // individual names, or one that ignored them: try the name the
+            // host documents, and read the result back either way.
+            let _ = stty(&["raw", "-echo"]);
         }
-        let _ = stty(&["raw", "-echo"]);
-        Self { saved }
+        if !canonical_off() {
+            eprintln!("xtask: the terminal stayed canonical; typing will arrive a line at a time");
+        }
+        Self { saved: Some(saved) }
     }
 }
 
@@ -52,6 +68,13 @@ impl Drop for Terminal {
             let _ = stty(&[saved]);
         }
     }
+}
+
+/// Whether the settings read back as canonical with no echo.
+fn canonical_off() -> bool {
+    stty(&["-a"])
+        .map(|all| all.contains("-icanon") && all.contains("-echo"))
+        .unwrap_or(false)
 }
 
 /// Run `stty` on this process's stdin, answering its stdout when it succeeds.
