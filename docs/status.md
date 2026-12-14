@@ -2199,17 +2199,39 @@ on x86_64, aarch64, riscv64 and riscv64-aia.
 
 ## The interactive shell boot
 
-`cargo run --offline --quiet -p xtask -- shell --machine x86_64`, spelled
-`just shell-x86_64`, builds an image with the shell at the kernel's
-first-program path and gives the terminal to it. The shell sees a zero parent,
-skips the self-check shell's signal handshake, reads keys with no deadline and
-stays until `exit` or the host's EOF. The shipped boot, `init`, the supervisor
-and every gate row are unchanged. The person's `run` has no clock that ends a
-session while they are still typing; the gate's boot does have a deadline.
+`just run-x86_64`, spelled `cargo run --offline --quiet -p xtask -- shell
+--machine x86_64`, builds an image with the shell at the kernel's
+first-program path and gives the terminal to it. The terminal is **QEMU's
+serial port**: `-serial stdio` puts this terminal in raw mode, and the guest
+reads the bytes with `ReadSerial`, which the kernel serves from a queue its
+deferred poll fills from the UART. The shell sees a zero parent, skips the
+self-check shell's signal handshake, and stays until `exit`.
+
+The resident shell waits until the boot's own exercise is reaped and then
+clears the screen, so the first prompt is not under two hundred lines of pipe
+and fault reports: the log file keeps them, and `just boot-<machine>` shows
+them without a terminal.  A session looks like a terminal, because the
+program owns the echo and the editing (RFC 0037):
+
+```
+protofire: interactive shell ready
+$ help
+help           this list
+echo <text>    print the text
+$ echo hello
+hello
+$ exit
+protofire: address spaces reaped 4, 131072 frame(s) free
+```
+
+The shipped boot, `init`, the supervisor and every gate row are unchanged: the
+spawned shell keeps `ReadConsole`, the PS/2 scancodes and its one-second idle
+budget. `just boot-<machine>` is the old log-streaming `run`, without a
+terminal.
 
 The gate is `cargo run --offline --quiet -p xtask -- check-shell --machine
-x86_64`, a step of p3 that boots that same image and types a fixed script
-through the same keyboard bridge:
+<m>`, one step of p3 per bootable machine. It writes its script to the serial
+line after the ready line:
 
 ```
 check-shell passed: x86_64 (x86_64-unknown-none) ready, help, echo, pwd, exit
@@ -2218,13 +2240,14 @@ check-shell passed: x86_64 (x86_64-unknown-none) ready, help, echo, pwd, exit
 It requires the ready line, the guest's own answer to each command and the
 kernel's `every program exited` and `address spaces reaped` rows. The token
 `echo` prints is chosen so the shell cannot print it on its own, which makes
-the line evidence that a key actually reached the guest. It does not claim to
-test a person's terminal: the keys and their timing are fixed. A runner can
-decline this boot with `VERIFY_NO_SHELL=1`, printed as a decline in the p3 log.
+the line evidence that a byte reached the guest. It does not claim to test a
+person's terminal: the keys and their timing are fixed. A runner can decline
+this boot with `VERIFY_NO_SHELL=1`, printed as a decline in the p3 log.
 
-Only x86_64 offers it. The guest reads the PS/2 keyboard on the xHCI
-controller the other machines do not have, so asking for a shell on one of
-them is refused before an image is built.
+Every machine with an image offers it, because every machine has a UART. QEMU
+carries the terminal's bytes to that UART, and the receive path is the
+machine's own: COM1's line status bit on x86_64, the PL011's `RXFE` bit on
+aarch64, and the 16550's line status bit on riscv64.
 
 ## The IPv6 side of the network
 

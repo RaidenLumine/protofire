@@ -1,6 +1,6 @@
 # RFC 0037: Attach the interactive shell to the serial line
 
-- **Status:** Accepted
+- **Status:** Implemented
 - **Author(s):** Raiden Lumine <2557597107@qq.com>
 - **Date:** 2026-12-14
 - **Supersedes:** none
@@ -97,7 +97,7 @@ calls `ReadSerial`, the poll is a no-op, so the shipped boot's console reads
 do not gain a wait they never had.
 
 `ReadSerial(buffer, length, timeout_us)` is appended as syscall number 204 and
-served beside `ReadConsole` in `process/io/streams.rs`.  Its three arguments
+served beside `ReadConsole` in `kernel/src/process/io/streams.rs`.  Its three arguments
 and its park-and-deadline behaviour are `ReadConsole`'s; what differs is the
 queue and the fact that the answer is the terminal's **characters**, not a
 keyboard's scancodes.  `ReadConsole` is not renumbered, reshaped or reread.

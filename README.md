@@ -47,7 +47,8 @@ pacman -S qemu-system-x86 qemu-system-arm qemu-system-misc
 
 ```sh
 just build-x86_64     # the image, into target/x86_64-unknown-none/debug/bootloader
-just run-x86_64       # boot it and keep the serial output
+just run-x86_64       # boot it and type at its shell, over the serial line
+just boot-x86_64      # boot it and keep the serial output, without a terminal
 just check-x86_64     # boot it and require what it prints
 ```
 
@@ -86,8 +87,9 @@ an IMSIC instead of a PLIC.  `p2` adds five checks: architecture fan-out,
 layering, per-crate test counts, and repository integrity in both directions.
 `p3` adds clippy in every configuration, including every declared feature, a
 load boot on four CPUs that checks four named cases with a watchdog each, an
-interactive shell boot that types a fixed script and checks the guest's answers,
-and the foreign judges that mount volumes made by the formats' own tools.
+interactive shell boot per image that writes a fixed script to its serial line
+and checks the guest's answers, and the foreign judges that mount volumes made
+by the formats' own tools.
 
 A census is a ratchet: it records a number, refuses growth, and refuses a
 baseline row that no longer describes the tree.  Meeting one by recording a new

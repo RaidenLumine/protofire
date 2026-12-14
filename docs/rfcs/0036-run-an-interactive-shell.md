@@ -5,6 +5,12 @@
 - **Date:** 2026-12-14
 - **Supersedes:** none
 
+**Superseded in part by [RFC 0037](0037-attach-the-interactive-shell-to-the-serial-line.md).**
+The boot mode, the resident shell and the gate rows stand.  RFC 0037 replaces
+the monitor `sendkey` bridge with the serial line, so `just run-<machine>` is
+the recipe now and `just boot-<machine>` is the log-streaming boot this
+document's `run` used to be.
+
 ## Summary
 
 Add a fourth boot mode whose first program is the shell itself, talking to a
