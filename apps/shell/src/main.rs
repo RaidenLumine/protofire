@@ -65,6 +65,8 @@ use user_abi::sys_pipe;
 #[cfg(target_os = "none")]
 use user_abi::sys_read;
 #[cfg(target_os = "none")]
+use user_abi::sys_read_console;
+#[cfg(target_os = "none")]
 use user_abi::sys_read_console_within;
 #[cfg(target_os = "none")]
 use user_abi::sys_read_dir;
@@ -163,20 +165,32 @@ pub extern "C" fn _start() -> ! {
         sys_exit(1);
     }
 
-    // The signal, in both directions.  First this process arms its own
-    // handler, the address is its own code, and the contract is the fault
-    // handler's: the record arrives in the argument registers, and the way
-    // out is `ReturnFromException(resume, value)`.  Then it tells the
-    // parent it is ready, and spins for the delivery, which the kernel
-    // makes at the next install of this context, the first tick after the
-    // parent's send, not the send itself, because a context mid-flight on
-    // another CPU is the kernel's to leave alone.
-    let handler = signal_handler as *const () as usize;
-    insist(sys_set_signal_handler(SIGUSR1, 1, handler));
+    // The parent tells the two entries apart.  Started by `init`, this
+    // process has a parent that answers the signal handshake, and the
+    // greeting's read length is the exit status it reports.  Started as the
+    // boot's own program it has no parent to answer, so the handshake would
+    // spin for ever: this is the resident shell, and a line says so before
+    // the first prompt so a reader of the log and the host's key bridge can
+    // both tell which shell they are looking at.
     let parent = insist(sys_get_ppid());
-    insist(sys_send_signal(parent, SIGUSR1, 0x5348));
-    while DELIVERED.load(core::sync::atomic::Ordering::Acquire) == 0 {
-        core::hint::spin_loop();
+    let resident = parent == 0;
+    if resident {
+        arch_write(b"protofire: interactive shell ready\n");
+    } else {
+        // The signal, in both directions.  First this process arms its own
+        // handler, the address is its own code, and the contract is the fault
+        // handler's: the record arrives in the argument registers, and the way
+        // out is `ReturnFromException(resume, value)`.  Then it tells the
+        // parent it is ready, and spins for the delivery, which the kernel
+        // makes at the next install of this context, the first tick after the
+        // parent's send, not the send itself, because a context mid-flight on
+        // another CPU is the kernel's to leave alone.
+        let handler = signal_handler as *const () as usize;
+        insist(sys_set_signal_handler(SIGUSR1, 1, handler));
+        insist(sys_send_signal(parent, SIGUSR1, 0x5348));
+        while DELIVERED.load(core::sync::atomic::Ordering::Acquire) == 0 {
+            core::hint::spin_loop();
+        }
     }
 
     // One keystroke, read the way a shell reads one: the call **parks** until
@@ -196,7 +210,14 @@ pub extern "C" fn _start() -> ! {
     // prints both, because the pair is the evidence: the byte proves a key
     // reached ring 3, and the character proves the table in user space read it.
     let mut key = [0u8; 1];
-    let typed = insist(sys_read_console_within(&mut key, ONE_SECOND_US));
+    let typed = if resident {
+        // The resident shell reads with no deadline.  A person typing at a
+        // terminal is slower than any budget, and parking is the only way to
+        // leave the session open between commands without spinning.
+        insist(sys_read_console(&mut key))
+    } else {
+        insist(sys_read_console_within(&mut key, ONE_SECOND_US))
+    };
     if typed == 1 {
         let character = scancode_to_ascii(key[0]);
         arch_write(b"protofire: shell read console byte ");
@@ -236,7 +257,7 @@ pub extern "C" fn _start() -> ! {
     // ends, and the loop exits without running anything: a shell on a
     // console-less machine prints its prompt and stops, which is the honest
     // behaviour rather than a hang.
-    run_commands(if typed == 1 { Some(key[0]) } else { None });
+    run_commands(if typed == 1 { Some(key[0]) } else { None }, resident);
 
     sys_exit(read)
 }
@@ -259,7 +280,7 @@ const PROMPT: &[u8] = b"$ \n";
 /// evidence and the shell's own first keystroke from being two reads of one
 /// key.
 #[cfg(target_os = "none")]
-fn run_commands(first: Option<u8>) {
+fn run_commands(first: Option<u8>, resident: bool) {
     let mut line = [0u8; LINE_BYTES];
     let mut filled = 0usize;
     let mut pending = first;
@@ -284,11 +305,21 @@ fn run_commands(first: Option<u8>) {
             Some(byte) => byte,
             None => {
                 let mut one = [0u8; 1];
-                if insist(sys_read_console_within(&mut one, IDLE_US)) == 0 {
-                    // Nothing typed within the idle window.  A boot whose
+                let read = if resident {
+                    insist(sys_read_console(&mut one))
+                } else {
+                    insist(sys_read_console_within(&mut one, IDLE_US))
+                };
+                if read == 0 {
+                    // The spawned shell has a one-second budget: a boot whose
                     // reader has no key left returns here rather than waiting
                     // for ever, which is what makes two shells on one keyboard
-                    // safe.
+                    // safe.  The resident shell has no such budget, so a zero
+                    // means the machine has no keyboard to read at all and the
+                    // session cannot be the one it was started to be.
+                    if resident {
+                        sys_exit(1);
+                    }
                     return;
                 }
                 one[0]
