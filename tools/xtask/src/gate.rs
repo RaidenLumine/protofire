@@ -299,6 +299,16 @@ pub(crate) fn check_load(machine: Machine, profile: &str, timeout: u64) -> Resul
 /// itself.  Its answer is therefore evidence that a key reached the guest.
 const SHELL_TOKEN: &str = "protofire-shell-gate";
 
+/// The file the interactive gate makes, lists and reads.
+const SHELL_ECHO: &str = "protofire-shell-gate-echo";
+
+/// The file the interactive gate makes, lists and reads.
+const SHELL_FILE: &str = "protofire-shell-file";
+
+/// What it writes into that file: the token plus a suffix, so a `cat` line is
+/// not the same bytes the earlier `echo` printed.
+const SHELL_CONTENT: &str = "protofire-shell-gate-content";
+
 /// What a shell log is missing, one entry per unmet row.
 ///
 /// A function of the log alone, so a unit test can take away one row and
@@ -313,8 +323,11 @@ fn shell_failures(log: &str) -> Vec<String> {
     // prints nowhere else at the start of a line.
     let prefixes = [
         ("the ready line", "protofire: interactive shell ready"),
-        ("the help answer", "help           this list"),
-        ("the echo answer", SHELL_TOKEN),
+        ("the help answer", "help                this list"),
+        ("the echo answer", SHELL_ECHO),
+        ("the cat answer", SHELL_CONTENT),
+        ("the listing answer", SHELL_FILE),
+        ("the wc answer", "1 1 "),
         ("the working directory", "/"),
         ("every program exited", "protofire: every program exited"),
         (
@@ -345,7 +358,19 @@ fn shell_failures(log: &str) -> Vec<String> {
 /// it can only have come from `echo`, so a log that passed the other rows but
 /// lost the keyboard cannot pass this one by accident.
 pub(crate) fn check_shell(machine: Machine, profile: &str, timeout: u64) -> Result<()> {
-    let script = format!("help\necho {SHELL_TOKEN}\npwd\nexit\n");
+    let script = format!(
+        "help\n\
+         echo {SHELL_ECHO}\n\
+         pwd\n\
+         mkdir /tmp/shell-gate\n\
+         echo {SHELL_CONTENT} > /tmp/shell-gate/{SHELL_FILE}\n\
+         cat /tmp/shell-gate/{SHELL_FILE}\n\
+         ls /tmp/shell-gate\n\
+         grep {SHELL_TOKEN} /tmp/shell-gate/{SHELL_FILE}\n\
+         wc /tmp/shell-gate/{SHELL_FILE}\n\
+         rm /tmp/shell-gate/{SHELL_FILE}\n\
+         exit\n"
+    );
     let boot = run_shell_scripted(machine, profile, &script, timeout)?;
     let failures = shell_failures(&boot.log);
     if !failures.is_empty() {
@@ -365,7 +390,7 @@ pub(crate) fn check_shell(machine: Machine, profile: &str, timeout: u64) -> Resu
     }
 
     println!(
-        "check-shell passed: {} ({}) ready, help, echo, pwd, exit",
+        "check-shell passed: {} ({}) ready, help, echo, cat, ls, grep, wc, pwd, exit",
         machine.label(),
         machine.triple()
     );
@@ -473,7 +498,9 @@ mod tests {
     //! These are why this tool is Rust.  In a shell the failure path of a gate
     //! is the one nobody runs; here it is a function call.
 
-    use crate::gate::SHELL_TOKEN;
+    use crate::gate::SHELL_CONTENT;
+    use crate::gate::SHELL_ECHO;
+    use crate::gate::SHELL_FILE;
     use crate::gate::expect_count_in_range;
     use crate::gate::expect_line;
     use crate::gate::expect_line_prefix;
@@ -495,10 +522,15 @@ mod tests {
     /// the interleaving a real boot was measured to produce: an exact match
     /// on `/` failed a session that had answered correctly.
     fn shell_log() -> String {
+        // The wc answer is the content's length plus its newline.
+        const SHELL_CONTENT_LEN: usize = SHELL_CONTENT.len() + 1;
         format!(
             "protofire: interactive shell ready\r\n\
-             help           this list\r\n\
-             {SHELL_TOKEN}\r\n\
+             help                this list\r\n\
+             {SHELL_ECHO}\r\n\
+             {SHELL_CONTENT}\r\n\
+             {SHELL_FILE}\r\n\
+             1 1 {SHELL_CONTENT_LEN} /tmp/shell-gate/{SHELL_FILE}\r\n\
              /[hid  ] keyboard report: modifiers=0x00 keys=[08,00,00,00,00,00]\r\n\
              protofire: every program exited, 4 exit(s)\r\n\
              protofire: address spaces reaped 4, 131072 frame(s) free\r\n"
@@ -512,7 +544,7 @@ mod tests {
 
     #[test]
     fn a_missing_echo_answer_is_named() {
-        let log = shell_log().replace(&format!("{SHELL_TOKEN}\r\n"), "");
+        let log = shell_log().replace(&format!("{SHELL_ECHO}\r\n"), "");
         let failures = shell_failures(&log);
         assert_eq!(failures.len(), 1, "{failures:?}");
         assert!(failures[0].contains("the echo answer"), "{failures:?}");

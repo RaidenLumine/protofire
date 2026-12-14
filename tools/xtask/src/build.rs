@@ -767,11 +767,17 @@ fn run_inner(
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
             for line in script.lines() {
-                let _ = writeln!(stdin, "{line}");
-                let _ = stdin.flush();
-                // The guest's receiver is a 16-byte FIFO.  A line at a time
-                // with a gap is the pace it drains at, and a script is short
-                // enough that the gap is not the gate's cost.
+                // The guest's receiver is a 16-byte FIFO and a line can be
+                // longer than it.  A line written in one call was measured to
+                // lose its tail: the gate's `echo ... > /tmp/...` opened
+                // nothing because the path never arrived.  Eight-byte chunks
+                // with a gap are the pace a FIFO of that size drains at.
+                let bytes = format!("{line}\n");
+                for chunk in bytes.as_bytes().chunks(8) {
+                    let _ = stdin.write_all(chunk);
+                    let _ = stdin.flush();
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
             std::mem::forget(stdin);
