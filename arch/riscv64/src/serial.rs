@@ -223,6 +223,23 @@ pub fn write_byte(byte: u8) {
     mirror(byte);
 }
 
+/// Take one byte the terminal sent, or `None` when none has arrived.
+///
+/// The 16550's line status register bit 0 is "data ready"; the data register
+/// is read only when it is set, for the reason the other two machines give: an
+/// empty read returns the last byte, which a program would receive as a key.
+#[cfg(target_os = "none")]
+pub fn try_read_byte() -> Option<u8> {
+    // SAFETY: UART_BASE is the register block `init` programmed.
+    let ready = unsafe { read_reg(UART_BASE + LSR) & 0x01 != 0 };
+    if !ready {
+        return None;
+    }
+    // SAFETY: the status register said a byte is waiting, and reading the data
+    // register is what removes it.
+    Some(unsafe { read_reg(UART_BASE + DATA) })
+}
+
 #[cfg(not(target_os = "none"))]
 pub fn write_byte(byte: u8) {
     // The newline expansion is here too, and that is the point of the arm: a
@@ -256,6 +273,15 @@ pub fn host_console_take() -> alloc::vec::Vec<u8> {
 /// build of the kernel is a typecheck rather than a boot.
 #[cfg(not(target_os = "none"))]
 pub fn init() {}
+
+/// A host has no UART to read, so nothing ever arrives.
+///
+/// Target-only in the kernel, but a host build of a crate that names it has to
+/// compile.
+#[cfg(not(target_os = "none"))]
+pub fn try_read_byte() -> Option<u8> {
+    None
+}
 
 /// A boot line is not one call.  `protofire: cpu 1 id 1, ticking, 1 ipi(s)`
 /// is eight calls to `write_str`, `write_u32` and `write_hex`, and a lock

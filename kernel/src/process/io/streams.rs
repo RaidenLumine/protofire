@@ -157,27 +157,17 @@ pub(super) fn serve_streams(
     if number == SyscallNumber::ReadConsole as usize {
         // `ReadConsole(buffer, length)`: the bytes a reader typed.
         //
-        // This is a **blocking** read when the queue is empty.  It used to
-        // answer zero and return, on the argument that a machine with no
-        // keyboard had nothing to give; once two keyboards existed that answer
-        // became a program spinning a core, because a shell has no other way to
-        // wait for a key.  Parking here is the pipe's and the event counter's
-        // shape: the queue's own key names the wait, and the producer wakes it.
+        // What a program gets is the bytes the driver put there, unchanged:
+        // a PS/2 scancode from the USB keyboard and an evdev code from the
+        // virtio one are different numbers for the same key, and a
+        // translation here would be this kernel choosing a keyboard layout on
+        // behalf of every program.  A program that wants characters carries
+        // its own table, which is where a layout decision belongs.
         //
-        // What a program gets is the bytes the driver put there, unchanged.
-        // The kernel does not interpret them: a PS/2 scancode from the USB
-        // keyboard and an evdev code from the virtio one are different numbers
-        // for the same key, and a translation in here would be this kernel
-        // choosing a keyboard layout on behalf of every program.  A program
-        // that wants characters carries its own table, which is where a layout
-        // decision belongs.
+        // The park and the deadline are `read_console_queue`'s; the queue is
+        // the difference from `ReadSerial`, whose bytes are the terminal's.
         let buffer = call.arguments[0];
         let length = call.arguments[1];
-        // The timeout, in microseconds, where zero waits for ever.  Without it
-        // a reader has no way to say "wait a little and then tell me nothing
-        // came", which is a shape every console is read in: a shell waiting for
-        // a line blocks, and one that wants to check a flag between keys polls.
-        // A caller that asks for a byte and gets none has to be able to return.
         let timeout_us = call.arguments[2];
         if length == 0 {
             return Some(CallOutcome::Return(0));
@@ -187,124 +177,54 @@ pub(super) fn serve_streams(
                 abi::Error::InvalidArgument,
             )));
         }
-        // A machine with no keyboard has no key coming, so the answer is zero
-        // and it is immediate.  This is the difference between "nothing typed"
-        // and "nothing can be typed", and only the machine can draw it: parking
-        // here would wait for an event no device on this machine can raise, and
-        // the caller's deadline would be a guess about a schedule it cannot
-        // see.
+        return Some(read_console_queue(
+            frame,
+            buffer,
+            length,
+            timeout_us,
+            crate::xhci::KeyboardQueue::present(),
+            crate::xhci::KeyboardQueue::key(),
+            crate::xhci::KeyboardQueue::take,
+            "protofire: console parked a reader on its key\n",
+            "protofire: console read answered nothing on its deadline\n",
+        ));
+    }
+    if number == SyscallNumber::ReadSerial as usize {
+        // `ReadSerial(buffer, length, timeout)`: the characters a terminal
+        // sent, which is the serial line's queue and not a keyboard's.
         //
-        // The queue is drained first, because a byte already in it came from a
-        // keyboard that has since gone away, and dropping it would lose a key
-        // the program was told about.
-        if !crate::xhci::KeyboardQueue::present() {
-            let mut read = 0usize;
-            // SAFETY: the range was admitted writable above for `length` bytes,
-            // and `read` never passes it.
-            unsafe {
-                let destination = core::slice::from_raw_parts_mut(buffer as *mut u8, length);
-                while read < length {
-                    match crate::xhci::KeyboardQueue::take() {
-                        Some(byte) => {
-                            destination[read] = byte;
-                            read += 1;
-                        }
-                        None => break,
-                    }
-                }
-            }
-            return Some(CallOutcome::Return(read));
+        // The first call is what switches the UART poll on: the shipped boot
+        // never asks for a terminal, and its console reads must keep the
+        // answer they had.  The poll runs before the drain so a byte already
+        // in the device's FIFO is in the queue before this call parks on an
+        // empty one.
+        let buffer = call.arguments[0];
+        let length = call.arguments[1];
+        let timeout_us = call.arguments[2];
+        if length == 0 {
+            return Some(CallOutcome::Return(0));
         }
-        // The deadline, and the re-entry's problem with it.
-        //
-        // A wait is the rewinding kind: parking stores the frame with its
-        // resume point moved back to this call, and the wake re-executes it.  A
-        // *relative* timeout recomputed on that second pass is a **new** wait,
-        // so a reader asking for one second would park for one second, wake,
-        // compute one more, and never see its deadline expire.  Measured: the
-        // command loop this serves spun park/wake/park until the boot's window
-        // ran out.
-        //
-        // So the first entry converts once and stores the reading; the re-entry
-        // takes it and asks whether it has passed.  That slot is `Task`'s, the
-        // same one the epoll wait and the futex use, and `docs/status.md`
-        // records the measurement that made it necessary.
-        let stored = crate::scheduler::take_wait_deadline();
-        let deadline = match stored {
-            Some(until) => {
-                // The second pass: the wait that produced this re-entry is
-                // over, and what matters is whether it ended because the
-                // deadline passed or because a key arrived.  The queue is asked
-                // first, which is the whole recheck, and it answered nothing
-                // above.
-                let now = crate::scheduler::clock_now().unwrap_or(until);
-                if now >= until {
-                    crate::scheduler::clear_wait_deadline();
-                    arch::serial::write_str(
-                        "protofire: console read answered nothing on its deadline\n",
-                    );
-                    return Some(CallOutcome::Return(0));
-                }
-                Some(until)
-            }
-            None if timeout_us == 0 => None,
-            None => match crate::scheduler::deadline_in_microseconds(timeout_us as u64) {
-                Some(until) => {
-                    crate::scheduler::store_wait_deadline(until);
-                    Some(until)
-                }
-                // A build with no clock cannot honour a timeout, the answer
-                // `Sleep` gives on the same build.
-                None => {
-                    return Some(CallOutcome::Return(abi::syscall::encode_error(
-                        abi::Error::NotImplemented,
-                    )));
-                }
-            },
-        };
-        let key = crate::xhci::KeyboardQueue::key();
-        // The question runs inside the scheduler's lock, so a key cannot arrive
-        // between the answer and the park.  The wait is the **rewinding** kind:
-        // when the wake fires the task re-enters this call, and the second time
-        // the queue has the byte, or the deadline has passed and the answer is
-        // zero.  Taking the first byte here and the rest after is deliberate:
-        // one byte is a keystroke, and a caller asking for more than the queue
-        // holds gets what is there rather than a wait for the rest of a buffer
-        // nobody promised to fill.
-        let Some(first) = crate::scheduler::block_on_object(key, deadline, frame, || {
-            crate::xhci::KeyboardQueue::take()
-        }) else {
-            // Parked, and the pipe's shape from here: **switch without
-            // saving**.  `advance` would save the frame it is given over the
-            // rewound copy `block_on_object` made, and the wake would resume
-            // the program after the call instead of at it, which is a read that
-            // never completes.
-            arch::serial::write_str("protofire: console parked a reader on its key\n");
-            if !crate::scheduler::has_selectable() {
-                crate::scheduler::idle_until_woken();
-            }
-            return Some(crate::scheduler::switch_without_saving(frame));
-        };
-        // The wait is answered, so the slot it used is cleared: a later wait in
-        // this same task must not take a deadline that belonged to this one.
-        crate::scheduler::clear_wait_deadline();
-        // SAFETY: the range was admitted writable above for `length` bytes, and
-        // `read` never passes it.
-        unsafe {
-            let destination = core::slice::from_raw_parts_mut(buffer as *mut u8, length);
-            destination[0] = first;
-            let mut read = 1usize;
-            while read < length {
-                match crate::xhci::KeyboardQueue::take() {
-                    Some(byte) => {
-                        destination[read] = byte;
-                        read += 1;
-                    }
-                    None => break,
-                }
-            }
-            return Some(CallOutcome::Return(read));
+        if !crate::address_space::user_range(buffer, length, true) {
+            return Some(CallOutcome::Return(abi::syscall::encode_error(
+                abi::Error::InvalidArgument,
+            )));
         }
+        crate::serial_input::enable();
+        crate::serial_input::poll();
+        return Some(read_console_queue(
+            frame,
+            buffer,
+            length,
+            timeout_us,
+            true,
+            crate::serial_input::key(),
+            crate::serial_input::take,
+            // No lines: this call is a terminal's, and the two diagnostics
+            // `ReadConsole` prints exist to prove a boot's scripted key.  A
+            // terminal's silence is not evidence a gate reads.
+            "",
+            "",
+        ));
     }
     if number == SyscallNumber::Write as usize
         && crate::syscall::table::event_at(call.arguments[0], caller).is_some()
@@ -563,4 +483,146 @@ pub(super) fn serve_streams(
     }
 
     None
+}
+
+/// The blocking read a character queue answers.
+///
+/// `ReadConsole` and `ReadSerial` are the same call over two queues, so the
+/// part that took a measurement to get right is written once.  The caller
+/// validates the buffer, chooses the queue and names the two lines a log
+/// reader uses to tell a parked reader from a deadline.
+///
+/// The timeout is in microseconds, and zero waits for ever.  A wait is the
+/// **rewinding** kind: parking stores the frame with its resume point moved
+/// back to this call, and the wake re-executes it.  A relative timeout
+/// recomputed on that second pass is a new wait, so the first entry converts
+/// once and stores the reading; the re-entry takes it and asks whether it has
+/// passed.  That slot is `Task`'s, the same one the epoll wait and the futex
+/// use, and `docs/status.md` records the measurement that made it necessary.
+// Nine inputs, and each is a fact two queues do not share: the window, the
+// queue's presence rule, its key, its byte, and the two lines a log reader
+// uses to tell a park from a deadline.  Bundling them would let a caller name
+// the wrong queue's line by leaving one out.
+#[allow(clippy::too_many_arguments)]
+fn read_console_queue(
+    frame: &mut arch::Context,
+    buffer: usize,
+    length: usize,
+    timeout_us: usize,
+    present: bool,
+    key: crate::scheduler::task::WaitKey,
+    take: fn() -> Option<u8>,
+    parked_line: &str,
+    deadline_line: &str,
+) -> arch::CallOutcome {
+    use arch::CallOutcome;
+    // A machine with no keyboard has no key coming, so the answer is zero and
+    // it is immediate.  This is the difference between "nothing typed" and
+    // "nothing can be typed", and only the machine can draw it: parking here
+    // would wait for an event no device on this machine can raise, and the
+    // caller's deadline would be a guess about a schedule it cannot see.
+    //
+    // The queue is drained first, because a byte already in it came from a
+    // keyboard that has since gone away, and dropping it would lose a key the
+    // program was told about.
+    if !present {
+        let mut read = 0usize;
+        // SAFETY: the range was admitted writable by the caller for `length`
+        // bytes, and `read` never passes it.
+        unsafe {
+            let destination = core::slice::from_raw_parts_mut(buffer as *mut u8, length);
+            while read < length {
+                match take() {
+                    Some(byte) => {
+                        destination[read] = byte;
+                        read += 1;
+                    }
+                    None => break,
+                }
+            }
+        }
+        return CallOutcome::Return(read);
+    }
+    let stored = crate::scheduler::take_wait_deadline();
+    let deadline = match stored {
+        Some(until) => {
+            // The second pass: the wait that produced this re-entry is over,
+            // and what matters is whether it ended because the deadline
+            // passed or because a byte arrived.  The queue is asked first,
+            // which is the whole recheck, and it answered nothing above.
+            let now = crate::scheduler::clock_now().unwrap_or(until);
+            if now >= until {
+                crate::scheduler::clear_wait_deadline();
+                // A terminal's reader is not the boot's evidence, and a line
+                // per expired read would land between a person's keystrokes.
+                // The caller that wants the line passes one; the serial one
+                // passes none.
+                if !deadline_line.is_empty() {
+                    arch::serial::write_str(deadline_line);
+                }
+                return CallOutcome::Return(0);
+            }
+            Some(until)
+        }
+        None if timeout_us == 0 => None,
+        None => match crate::scheduler::deadline_in_microseconds(timeout_us as u64) {
+            Some(until) => {
+                crate::scheduler::store_wait_deadline(until);
+                Some(until)
+            }
+            // A build with no clock cannot honour a timeout, the answer
+            // `Sleep` gives on the same build.
+            None => {
+                return CallOutcome::Return(abi::syscall::encode_error(abi::Error::NotImplemented));
+            }
+        },
+    };
+    // The question runs inside the scheduler's lock, so a byte cannot arrive
+    // between the answer and the park.  The wait is the rewinding kind: when
+    // the wake fires the task re-enters this call, and the second time the
+    // queue has the byte, or the deadline has passed and the answer is zero.
+    // Taking the first byte here and the rest after is deliberate: one byte
+    // is a keystroke, and a caller asking for more than the queue holds gets
+    // what is there rather than a wait for the rest of a buffer nobody
+    // promised to fill.
+    let Some(first) = crate::scheduler::block_on_object(key, deadline, frame, take) else {
+        // Parked, and the pipe's shape from here: **switch without saving**.
+        // `advance` would save the frame it is given over the rewound copy
+        // `block_on_object` made, and the wake would resume the program after
+        // the call instead of at it, which is a read that never completes.
+        //
+        // The line is the boot's evidence for the keyboard path and is
+        // **absent** for the serial one: a terminal parks once per keystroke,
+        // and a diagnostic between the prompt and the echo it belongs to
+        // makes the session unreadable.  Measured on a person's boot: every
+        // typed byte printed `serial parked a reader on its byte` and the
+        // line they typed arrived at the shell in pieces.
+        if !parked_line.is_empty() {
+            arch::serial::write_str(parked_line);
+        }
+        if !crate::scheduler::has_selectable() {
+            crate::scheduler::idle_until_woken();
+        }
+        return crate::scheduler::switch_without_saving(frame);
+    };
+    // The wait is answered, so the slot it used is cleared: a later wait in
+    // this same task must not take a deadline that belonged to this one.
+    crate::scheduler::clear_wait_deadline();
+    // SAFETY: the range was admitted writable by the caller for `length` bytes,
+    // and `read` never passes it.
+    unsafe {
+        let destination = core::slice::from_raw_parts_mut(buffer as *mut u8, length);
+        destination[0] = first;
+        let mut read = 1usize;
+        while read < length {
+            match take() {
+                Some(byte) => {
+                    destination[read] = byte;
+                    read += 1;
+                }
+                None => break,
+            }
+        }
+        CallOutcome::Return(read)
+    }
 }

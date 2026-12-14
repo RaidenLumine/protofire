@@ -410,13 +410,21 @@ pub enum SyscallNumber {
     /// the two, `GetPid` keeps answering the process, and this number is what
     /// a listing reports and a join will name.
     ThreadSpawn = 203,
+    /// read_serial, the bytes a terminal sent on the serial line (#204).
+    ///
+    /// The three words are `ReadConsole`'s: a buffer, its length and a
+    /// deadline in microseconds, zero meaning wait for ever.  What differs is
+    /// the source and the answer: this queue holds the terminal's characters,
+    /// not a keyboard's scancodes, so a program that wants to translate them
+    /// carries its own table.  RFC 0037 is the decision.
+    ReadSerial = 204,
 }
 
 /// How many syscall numbers this build serves.
 ///
 /// The dispatch table is sized by it and a program's `SYSCALL_COUNT` must not
 /// exceed it, so it is public: it is the number both sides agree on.
-pub const PUBLIC_SYSCALL_COUNT: u32 = SyscallNumber::ThreadSpawn as u32 + 1;
+pub const PUBLIC_SYSCALL_COUNT: u32 = SyscallNumber::ReadSerial as u32 + 1;
 
 #[cfg(test)]
 mod tests {
@@ -431,7 +439,7 @@ mod tests {
     /// nothing in the build says why.
     #[test]
     fn the_public_range_ends_at_the_last_number() {
-        assert_eq!(PUBLIC_SYSCALL_COUNT, SyscallNumber::ThreadSpawn as u32 + 1);
+        assert_eq!(PUBLIC_SYSCALL_COUNT, SyscallNumber::ReadSerial as u32 + 1);
         // The last number this build serves, pinned so that appending one is a
         // deliberate edit here rather than a count that moved on its own.  The
         // service numbers are the tail, and nothing about where they sit makes
@@ -444,6 +452,7 @@ mod tests {
         assert_eq!(SyscallNumber::ReceiveHandle as u32, 201);
         assert_eq!(SyscallNumber::ServiceSubmitBytes as u32, 202);
         assert_eq!(SyscallNumber::ThreadSpawn as u32, 203);
+        assert_eq!(SyscallNumber::ReadSerial as u32, 204);
     }
 
     /// A number, once assigned, never moves.

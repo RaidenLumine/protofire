@@ -145,6 +145,10 @@ pub fn run() {
             // so it has to run on the tick -- see `interrupts::handle`.
             crate::xhci::poll();
             crate::virtio_input::poll();
+            // The terminal's line.  A program that reads `ReadSerial` is what
+            // switched it on, and until then this is one atomic load: the
+            // poll's own module says why the receive interrupt is not enabled.
+            crate::serial_input::poll();
         }
     }
 }

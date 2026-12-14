@@ -229,6 +229,26 @@ pub fn write_byte(byte: u8) {
     mirror(byte);
 }
 
+/// Take one byte the terminal sent, or `None` when none has arrived.
+///
+/// The PL011's flag register bit 4 is `RXFE`, "receive FIFO empty".  The data
+/// register is read only when that bit is clear, for the reason the 16550's
+/// arm gives: an empty read returns a stale byte, and a program would receive
+/// a keystroke nobody typed.
+#[cfg(target_os = "none")]
+pub fn try_read_byte() -> Option<u8> {
+    let base = uart_base();
+    // SAFETY: `base` is the register block `init` programmed, and the flag
+    // register is read-only.
+    let flags = unsafe { read_reg(base + FR) };
+    if flags & (1 << 4) != 0 {
+        return None;
+    }
+    // SAFETY: the flag register said a byte is waiting, and reading the data
+    // register is what removes it.
+    Some(unsafe { read_reg(base + DR) as u8 })
+}
+
 #[cfg(not(target_os = "none"))]
 pub fn write_byte(byte: u8) {
     // The newline expansion is here too, and that is the point of the arm: a
@@ -262,6 +282,15 @@ pub fn host_console_take() -> alloc::vec::Vec<u8> {
 /// build of the kernel is a typecheck rather than a boot.
 #[cfg(not(target_os = "none"))]
 pub fn init() {}
+
+/// A host has no UART to read, so nothing ever arrives.
+///
+/// Target-only in the kernel, but a host build of a crate that names it has to
+/// compile.
+#[cfg(not(target_os = "none"))]
+pub fn try_read_byte() -> Option<u8> {
+    None
+}
 
 /// Write a string, one byte at a time.
 ///

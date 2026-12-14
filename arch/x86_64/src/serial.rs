@@ -117,6 +117,27 @@ pub fn write_byte(byte: u8) {
     mirror(byte);
 }
 
+/// Take one byte the terminal sent, or `None` when none has arrived.
+///
+/// Line status register bit 0 is "data ready".  The data register is read
+/// **only** when that bit is set: a read of an empty receiver returns whatever
+/// the last byte left, which a program would receive as a keystroke nobody
+/// typed.  Nothing here enables the receive interrupt, so the caller polls;
+/// `kernel/src/serial_input.rs` says where and why.
+#[cfg(target_os = "none")]
+pub fn try_read_byte() -> Option<u8> {
+    // SAFETY: COM1 is the port `init` programmed, `inb`'s contract is that
+    // the port exists, and the status read is how a 16550 answers "a byte is
+    // waiting".
+    let ready = unsafe { inb(COM1 + LSR) & 0x01 != 0 };
+    if !ready {
+        return None;
+    }
+    // SAFETY: the status register said a byte is waiting, and reading the
+    // data register is what removes it from the receiver.
+    Some(unsafe { inb(COM1) })
+}
+
 /// A second sink for every byte this console writes.
 ///
 /// The kernel installs one so the screen shows what the serial port shows,
@@ -226,6 +247,15 @@ pub fn host_console_take() -> alloc::vec::Vec<u8> {
 /// build of the kernel is a typecheck rather than a boot.
 #[cfg(not(target_os = "none"))]
 pub fn init() {}
+
+/// A host has no UART to read, so nothing ever arrives.
+///
+/// The kernel's serial poll is target-only, but a host build of a crate that
+/// names this function has to compile to typecheck the code above it.
+#[cfg(not(target_os = "none"))]
+pub fn try_read_byte() -> Option<u8> {
+    None
+}
 
 /// A boot line is not one call.  `protofire: cpu 1 id 1, ticking, 1 ipi(s)`
 /// is eight calls to `write_str`, `write_u32` and `write_hex`, and a lock

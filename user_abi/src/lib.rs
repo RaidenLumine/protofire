@@ -62,6 +62,8 @@ pub const SYS_LIST_BLOCK_DEVICES: usize = SyscallNumber::ListBlockDevices as usi
 pub const SYS_SYNC: usize = SyscallNumber::Sync as usize;
 /// `ReadConsole`, one line of input, which this machine cannot yet supply.
 pub const SYS_READ_CONSOLE: usize = SyscallNumber::ReadConsole as usize;
+/// `ReadSerial`, the characters the terminal sent down the serial line.
+pub const SYS_READ_SERIAL: usize = SyscallNumber::ReadSerial as usize;
 /// `Read`, from a descriptor.
 pub const SYS_READ: usize = SyscallNumber::Read as usize;
 /// `Write`, to a file or a pipe.
@@ -783,6 +785,35 @@ pub fn sys_read_console(buffer: &mut [u8]) -> usize {
 pub fn sys_read_console_within(buffer: &mut [u8], timeout_us: usize) -> usize {
     syscall6(
         SYS_READ_CONSOLE,
+        buffer.as_mut_ptr() as usize,
+        buffer.len(),
+        timeout_us,
+        0,
+        0,
+        0,
+    )
+}
+
+/// `read_serial(buffer)`: wait for a terminal byte, with no deadline.
+///
+/// The shape [`sys_read_console`] has, over the serial queue instead of the
+/// keyboard one: a shell reading a line parks here.  The bytes are the
+/// terminal's characters, not a keyboard's scancodes, so the program that
+/// wants a line carries the editing and the layout.
+#[cfg(target_os = "none")]
+pub fn sys_read_serial(buffer: &mut [u8]) -> usize {
+    sys_read_serial_within(buffer, 0)
+}
+
+/// `read_serial(buffer, timeout)`: wait at most `timeout_us` microseconds.
+///
+/// A `timeout_us` of **zero** waits for ever, the same convention
+/// [`sys_read_console_within`] has.  Zero as the answer means the deadline
+/// passed with nothing sent.
+#[cfg(target_os = "none")]
+pub fn sys_read_serial_within(buffer: &mut [u8], timeout_us: usize) -> usize {
+    syscall6(
+        SYS_READ_SERIAL,
         buffer.as_mut_ptr() as usize,
         buffer.len(),
         timeout_us,

@@ -91,6 +91,7 @@ pub mod procfs;
 pub mod programs;
 pub mod random;
 pub mod scheduler;
+pub mod serial_input;
 pub mod service;
 pub mod servicefs;
 pub mod shm;
