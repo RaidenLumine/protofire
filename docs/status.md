@@ -2204,8 +2204,23 @@ on x86_64, aarch64, riscv64 and riscv64-aia.
 first-program path and gives the terminal to it. The shell sees a zero parent,
 skips the self-check shell's signal handshake, reads keys with no deadline and
 stays until `exit` or the host's EOF. The shipped boot, `init`, the supervisor
-and every gate row are unchanged: this mode has a `run` and no `check`, and no
-clock that ends a session while a person is still typing.
+and every gate row are unchanged. The person's `run` has no clock that ends a
+session while they are still typing; the gate's boot does have a deadline.
+
+The gate is `cargo run --offline --quiet -p xtask -- check-shell --machine
+x86_64`, a step of p3 that boots that same image and types a fixed script
+through the same keyboard bridge:
+
+```
+check-shell passed: x86_64 (x86_64-unknown-none) ready, help, echo, pwd, exit
+```
+
+It requires the ready line, the guest's own answer to each command and the
+kernel's `every program exited` and `address spaces reaped` rows. The token
+`echo` prints is chosen so the shell cannot print it on its own, which makes
+the line evidence that a key actually reached the guest. It does not claim to
+test a person's terminal: the keys and their timing are fixed. A runner can
+decline this boot with `VERIFY_NO_SHELL=1`, printed as a decline in the p3 log.
 
 Only x86_64 offers it. The guest reads the PS/2 keyboard on the xHCI
 controller the other machines do not have, so asking for a shell on one of

@@ -85,8 +85,9 @@ Three architectures, four images: the second riscv64 image names an APLIC and
 an IMSIC instead of a PLIC.  `p2` adds five checks: architecture fan-out,
 layering, per-crate test counts, and repository integrity in both directions.
 `p3` adds clippy in every configuration, including every declared feature, a
-load boot on four CPUs that checks four named cases with a watchdog each, and
-the foreign judges that mount volumes made by the formats' own tools.
+load boot on four CPUs that checks four named cases with a watchdog each, an
+interactive shell boot that types a fixed script and checks the guest's answers,
+and the foreign judges that mount volumes made by the formats' own tools.
 
 A census is a ratchet: it records a number, refuses growth, and refuses a
 baseline row that no longer describes the tree.  Meeting one by recording a new

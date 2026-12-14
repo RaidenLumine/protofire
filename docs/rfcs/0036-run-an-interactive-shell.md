@@ -81,9 +81,11 @@ Add `BootMode::Interactive` beside `Normal` and `Load` in
 a shell does not need the load program's four.  Neither `init` nor
 `service_manager` runs in this mode; the image still contains them, built by
 the same code, but nothing spawns them.  `xtask check` and `xtask check-load`
-keep their modes and their expected rows unchanged; the interactive mode has
-a `run` only, not a `check`, because its point is a person reading and typing
-rather than a fixed set of lines.
+keep their modes and their expected rows unchanged.  The interactive mode has
+two commands: `xtask shell` gives a person the terminal, and `xtask
+check-shell` boots the same image with a fixed script typed through the same
+bridge.  The second is a gate because the ready line, the keyboard path and
+the clean ending are determined even though a person's typing is not.
 
 ### One shell binary, two entry paths
 
@@ -165,9 +167,11 @@ session.  Nothing is installed and no file in the tree is rewritten.
 - An interactive session keeps QEMU and four disk files alive until `exit` or
   Ctrl-D.  A forgotten session holds those resources; the command has no
   gate-owned timeout by design.
-- No new gate assertion covers the interactive path, because a human's typing
-  is not reproducible.  The proof is a manual session plus unit tests of the
-  key mapping; a regression here would be found by a person, not by `p3`.
+- The gate types a fixed script, so it proves the keyboard path and the
+  guest's answers but not a person's experience at a terminal: line-buffered
+  input, the pace of typing and where the prompt appears are still only
+  observed in a manual session.  The gate does not assert anything about a
+  human's timing.
 
 ## Compatibility and migration
 
@@ -191,6 +195,13 @@ message rather than starting a session nobody can type into.
   `echo` and `pwd` from typed keys with the guest's own echo in the serial
   output, and ends on `exit` with QEMU closing cleanly and the temporary
   disks and log removed.
+- `cargo xtask check-shell --machine x86_64` is a step of `p3`.  It waits for
+  the ready line, types `help`, `echo <token>`, `pwd` and `exit`, and requires
+  the guest's own answer to each, the `every program exited` row and the
+  `address spaces reaped` row.  The token is not a word the shell prints on
+  its own, so a log that passed without the keyboard cannot pass this step.
+  `VERIFY_NO_SHELL=1` declines it for runners without QEMU and prints that it
+  declined.
 - `sh scripts/verify.sh p3` still passes: the shipped boot's `check` rows,
   `check-load`'s four cases, the foreign judges and the load CPU count are
   unchanged, which is the evidence that the new branch did not move the

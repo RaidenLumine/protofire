@@ -82,7 +82,12 @@ The tiers accumulate: each one runs everything below it and adds its own.
   walks paths, churns pages and round-trips files on four CPUs, with a begin
   and one terminal line per case and a monotonic budget from RFC 0032.  The
   gate names the case that failed rather than reporting a wall of log; a
-  caller declines it with `VERIFY_NO_LOAD=1`, printed as a decline.
+  caller declines it with `VERIFY_NO_LOAD=1`, printed as a decline.  After it
+  there is one **interactive shell boot** on x86_64: the shell is the first
+  program, a fixed script is typed through the same keyboard bridge a person
+  uses, and the guest's own answers plus its clean ending are required.  It
+  asserts the deterministic half of the interactive path, not a person's
+  terminal; a caller declines it with `VERIFY_NO_SHELL=1`, printed as a decline.
 
 The gate requires the boot for a reason no other tier can cover: every runtime
 defect this tree has had would have passed a gate that never ran an image.  It

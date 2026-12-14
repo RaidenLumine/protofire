@@ -65,11 +65,12 @@ and name the command they run.
 `.github/workflows/ci.yml` runs `scripts/ci.sh` on every pull request.  It is a
 **subset** of the gate, and it says so rather than passing quietly: a runner
 that is not this tree's development host may have no QEMU and no `/dev/kvm`, so
-CI declines the boot, the load boot and the foreign judges, and runs everything
-else.  That is `VERIFY_NO_BOOT=1 VERIFY_NO_LOAD=1 VERIFY_NO_JUDGES=1 sh
-scripts/verify.sh p3` plus `scripts/check-commits.sh` over the pull request's
-commits.  The load boot is declined because formatting its USB disk needs
-`mcopy`, which a runner does not install; the development host still runs it.
+CI declines the boot, the load boot, the interactive shell boot and the foreign
+judges, and runs everything else.  That is `VERIFY_NO_BOOT=1 VERIFY_NO_LOAD=1
+VERIFY_NO_SHELL=1 VERIFY_NO_JUDGES=1 sh scripts/verify.sh p3` plus
+`scripts/check-commits.sh` over the pull request's commits.  The load boot is
+declined because formatting its USB disk needs `mcopy`, which a runner does not
+install; the development host still runs it.
 
 Two rules follow from that shape, and both are why the workflow is work and a
 comment and nothing else:
@@ -87,6 +88,7 @@ When a boot is declined, the run says so:
 ```
 verify[p3]: boot declined (VERIFY_NO_BOOT=1), this run did not start an image
 verify[p3]: load boot declined (VERIFY_NO_LOAD=1), this run checked no cases
+verify[p3]: interactive shell boot declined (VERIFY_NO_SHELL=1), this run typed no keys
 ```
 
 Those lines are the difference between "the boot passed" and "the boot did
