@@ -9,6 +9,7 @@
 //! split is what leaves the decision half testable.
 
 use std::io::BufReader;
+use std::io::IsTerminal;
 use std::io::Write as _;
 use std::path::Path;
 use std::path::PathBuf;
@@ -677,6 +678,16 @@ fn run_inner(
             command.stdin(Stdio::piped());
         }
     }
+
+    // A person's interactive boot owns this terminal while it runs.
+    //
+    // The mode is set after the build and before the spawn: the build takes
+    // seconds, and a terminal left raw that long would swallow what was
+    // typed at it.  A gate's stdin is a pipe and is not a terminal, so the
+    // scripted path never reaches `stty` at all.
+    let _terminal =
+        (mode.is_interactive() && shell_script.is_none() && std::io::stdin().is_terminal())
+            .then(crate::terminal::Terminal::raw);
 
     let mut child = command
         .spawn()

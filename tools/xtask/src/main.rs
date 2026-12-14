@@ -9,6 +9,7 @@
 //! | [`mod@machine`] | the triple, the emulator, the arguments that describe a machine |
 //! | [`mod@build`] | building an image and booting it |
 //! | [`mod@gate`] | what a boot must print, and the matchers that decide it |
+//! | [`mod@terminal`] | the host terminal an interactive boot owns |
 //! | this file | the CLI and the dispatch |
 //!
 //! The split is by subject, and the subject that made it necessary is the
@@ -27,6 +28,7 @@ mod build;
 mod gate;
 mod hotplug;
 mod machine;
+mod terminal;
 
 use std::path::PathBuf;
 
