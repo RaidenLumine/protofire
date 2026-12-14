@@ -258,6 +258,7 @@ pub(crate) fn run(
         None,
         BootMode::Normal,
         follow,
+        None,
     )
 }
 
@@ -266,7 +267,16 @@ pub(crate) fn run(
 /// The returned log is what the per-case verdict matcher reads; everything
 /// else about the boot, including the deadline rule, is `run`'s.
 pub(crate) fn run_load(machine: Machine, profile: &str, timeout: u64) -> Result<Boot> {
-    run_inner(machine, profile, timeout, None, None, BootMode::Load, false)
+    run_inner(
+        machine,
+        profile,
+        timeout,
+        None,
+        None,
+        BootMode::Load,
+        false,
+        None,
+    )
 }
 
 /// Boot the shell as the machine's first program and give the terminal to a
@@ -278,13 +288,47 @@ pub(crate) fn run_load(machine: Machine, profile: &str, timeout: u64) -> Result<
 /// gone, so neither path leaves a machine behind.  Machines without a keyboard
 /// are refused here rather than started with no way to type into them.
 pub(crate) fn run_shell(machine: Machine, profile: &str) -> Result<Boot> {
+    run_shell_inner(machine, profile, None, 0)
+}
+
+/// Boot the same shell, but type a fixed script instead of reading a terminal.
+///
+/// The gate needs the same image, the same keyboard and the same resident
+/// shell as a person gets, with one difference: its keys are known in advance
+/// and it has to finish.  `timeout` is a real deadline here -- a shell that
+/// never sees `exit` must fail the gate rather than hold it -- while a person's
+/// `run_shell` keeps the unbounded session it had.
+pub(crate) fn run_shell_scripted(
+    machine: Machine,
+    profile: &str,
+    script: &str,
+    timeout: u64,
+) -> Result<Boot> {
+    run_shell_inner(machine, profile, Some(script), timeout)
+}
+
+fn run_shell_inner(
+    machine: Machine,
+    profile: &str,
+    script: Option<&str>,
+    timeout: u64,
+) -> Result<Boot> {
     if !machine.has_xhci() {
         bail!(
             "{} has no keyboard, so it cannot run an interactive shell",
             machine.triple()
         );
     }
-    run_inner(machine, profile, 0, None, None, BootMode::Interactive, true)
+    run_inner(
+        machine,
+        profile,
+        timeout,
+        None,
+        None,
+        BootMode::Interactive,
+        script.is_none(),
+        script,
+    )
 }
 
 /// Boot a machine, and run `during` once a chosen line appears in its log.
@@ -309,10 +353,15 @@ pub(crate) fn run_with_hotplug(
         Some(wait_for),
         BootMode::Normal,
         false,
+        None,
     )?;
     Ok(crate::hotplug::HotplugReport { log: boot.log })
 }
 
+// Eight inputs, each from a different caller's concern, and this is the one
+// place they meet.  Keeping them positional means a caller has to name every
+// one: a struct with convenient defaults could let a gate forget a deadline.
+#[allow(clippy::too_many_arguments)]
 fn run_inner(
     machine: Machine,
     profile: &str,
@@ -321,6 +370,7 @@ fn run_inner(
     hotplug_after: Option<&str>,
     mode: BootMode,
     mut follow: bool,
+    shell_script: Option<&str>,
 ) -> Result<Boot> {
     build(machine, profile)?;
 
@@ -662,6 +712,10 @@ fn run_inner(
         // at a blank terminal would think the session had not started.
         let log_for_ready = log_path.clone();
         let qmp_for_eof = qmp_path.clone();
+        // Own the script before the thread: the caller's buffer does not
+        // outlive this function, and the thread may still be typing when the
+        // main loop decides the boot is over.
+        let script_owned = shell_script.map(str::to_owned);
         std::thread::spawn(move || {
             let mut ready = false;
             for _ in 0..600 {
@@ -681,25 +735,38 @@ fn run_inner(
                 quit_over_qmp(&qmp_for_eof);
                 return;
             }
-            let host_stdin = std::io::stdin();
-            let mut host_stdin = host_stdin.lock();
-            let mut line = String::new();
-            loop {
-                line.clear();
-                match std::io::BufRead::read_line(&mut host_stdin, &mut line) {
-                    Ok(0) => {
-                        // Ctrl-D: the person is done, whether or not the
-                        // guest's shell has seen an `exit` command.
-                        quit_over_qmp(&qmp_for_eof);
-                        break;
-                    }
-                    Ok(_) => {
-                        let keys = crate::keys::key_names(&line);
-                        type_keys(&mut stdin, &keys);
-                    }
-                    Err(_) => {
-                        quit_over_qmp(&qmp_for_eof);
-                        break;
+            if let Some(script) = script_owned {
+                // The gate's keys are known in advance.  Send them in order
+                // and leave the monitor open: the main loop ends a scripted
+                // boot on the guest's last line or on the deadline, and both
+                // quit over the separate QMP socket.  EOF on the monitor's
+                // stdin is not a signal to end this boot.
+                for line in script.lines() {
+                    let keys = crate::keys::key_names(&format!("{line}\n"));
+                    type_keys(&mut stdin, &keys);
+                }
+                std::mem::forget(stdin);
+            } else {
+                let host_stdin = std::io::stdin();
+                let mut host_stdin = host_stdin.lock();
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    match std::io::BufRead::read_line(&mut host_stdin, &mut line) {
+                        Ok(0) => {
+                            // Ctrl-D: the person is done, whether or not the
+                            // guest's shell has seen an `exit` command.
+                            quit_over_qmp(&qmp_for_eof);
+                            break;
+                        }
+                        Ok(_) => {
+                            let keys = crate::keys::key_names(&line);
+                            type_keys(&mut stdin, &keys);
+                        }
+                        Err(_) => {
+                            quit_over_qmp(&qmp_for_eof);
+                            break;
+                        }
                     }
                 }
             }
@@ -1005,6 +1072,10 @@ fn run_inner(
     // budget.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout);
     let interactive = mode.is_interactive();
+    // A person's shell has no clock: it ends on `exit` or EOF.  A scripted
+    // shell is a gate and must end, so the deadline applies to it even though
+    // it is the same interactive boot.
+    let bounded = !interactive || shell_script.is_some();
     // Bytes already shown on stdout, when a person is watching.  QEMU appends
     // to the serial file, so an offset is enough to emit each new run of bytes
     // once.  Reading the whole file every tick is fine: a boot writes tens of
@@ -1027,10 +1098,10 @@ fn run_inner(
             }
             shown = bytes.len();
         }
-        // An interactive session has no clock: `exit` in the guest ends its
-        // shell, and the kernel's last row says the address spaces are gone.
-        // Quit through QMP there rather than leaving QEMU halted for a
-        // deadline that a person is not waiting for.
+        // `exit` in the guest ends its shell, and the kernel's last row says
+        // the address spaces are gone.  Quit through QMP there rather than
+        // leaving QEMU halted until a deadline, which a person at a terminal
+        // is not waiting for and a gate should not need.
         if interactive
             && std::fs::read_to_string(&log_path)
                 .map(|text| text.contains("protofire: address spaces reaped"))
@@ -1052,7 +1123,7 @@ fn run_inner(
             }
             break;
         }
-        if !interactive && std::time::Instant::now() >= deadline {
+        if bounded && std::time::Instant::now() >= deadline {
             // The expected path: the kernel halted and QEMU is still running.
             quit_and_wait(&mut child, &qmp_path);
             break;
