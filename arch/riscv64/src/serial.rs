@@ -283,6 +283,19 @@ pub fn try_read_byte() -> Option<u8> {
     None
 }
 
+/// Write bytes to the serial port **now**, without the per-CPU line buffer.
+///
+/// [`write_str`] buffers a line so a kernel line is one atomic burst; a
+/// terminal's prompt and the echo of a keystroke are not lines, and holding
+/// them until the next newline shows nothing while a person types.  A
+/// program's console output takes this path; the kernel's own lines keep
+/// theirs.
+pub fn write_console(bytes: &[u8]) {
+    for &byte in bytes {
+        write_byte(byte);
+    }
+}
+
 /// A boot line is not one call.  `protofire: cpu 1 id 1, ticking, 1 ipi(s)`
 /// is eight calls to `write_str`, `write_u32` and `write_hex`, and a lock
 /// taken per call would let a second CPU's line land between any two of them:

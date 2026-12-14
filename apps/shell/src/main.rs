@@ -40,8 +40,6 @@ use user_abi::OPEN_READ;
 #[cfg(target_os = "none")]
 use user_abi::OPEN_WRITE_CREATE;
 #[cfg(target_os = "none")]
-use user_abi::PROCESS_RECORD_SIZE;
-#[cfg(target_os = "none")]
 use user_abi::SIGUSR1;
 #[cfg(target_os = "none")]
 use user_abi::insist;
@@ -61,8 +59,6 @@ use user_abi::sys_env_value;
 use user_abi::sys_exit;
 #[cfg(target_os = "none")]
 use user_abi::sys_get_ppid;
-#[cfg(target_os = "none")]
-use user_abi::sys_list_processes;
 #[cfg(target_os = "none")]
 use user_abi::sys_open;
 #[cfg(target_os = "none")]
@@ -88,7 +84,7 @@ use user_abi::sys_sleep;
 #[cfg(target_os = "none")]
 use user_abi::sys_write;
 #[cfg(target_os = "none")]
-use user_abi::sys_write_debug;
+use user_abi::sys_write_console;
 
 /// The path the shell reads, NUL-terminated in its own `.rodata`: the same
 /// file `init` reads, which is what makes the two statuses comparable, the
@@ -235,7 +231,7 @@ pub extern "C" fn _start() -> ! {
             arch_write(b"?");
         } else {
             let byte = [character];
-            insist(sys_write_debug(&byte));
+            insist(sys_write_console(&byte));
         }
         arch_write(b"'\n");
     } else {
@@ -281,23 +277,18 @@ pub extern "C" fn _start() -> ! {
 /// park inside `ReadSerial`, not a zero.
 #[cfg(target_os = "none")]
 fn run_serial_shell() {
-    // The kernel execs the image's first program from its first task while
-    // the boot's own exercise is still finishing on other CPUs: a pipe, a
-    // fault and a reaping that print their own lines.  A person's session
-    // starts after those lines, not in the middle of them.  The exercise's
-    // three programs are the only processes beside this one, so the process
-    // list is what says they are gone; the wait is bounded so a machine that
-    // loses one still gets a prompt rather than a blank screen.
-    wait_for_the_boot_exercise();
-    // The line the gate waits for and a person reads, and then a clean
-    // screen: everything above it is the boot's log, and a terminal whose
-    // first prompt sits under two hundred lines of pipe and fault reports is
-    // a log, which is what `just boot-<m>` is for.  The ready line is written
-    // **before** the erase so it is a line of its own in the log; the escape
-    // sequence would otherwise be its first bytes and a check that reads from
-    // the line's start would not find it.  The log file keeps every line.
+    // The boot's own exercise finishes on other CPUs a moment after this
+    // program is exec'd, and its last two lines (`program ended`, `released`)
+    // would otherwise land on the prompt.  One short sleep moves them above
+    // the erase; polling the process list for them was measured to cost three
+    // hundred `listed` lines and three seconds, which is a worse silence.
+    insist(sys_sleep(200_000));
+    // The line the gate waits for and a person reads.  There is no screen
+    // erase: the console is also mirrored into the framebuffer, whose text
+    // grid does not parse an escape sequence and panicked once the clear's
+    // four bytes pushed it past its last cell.  A person scrolls their own
+    // terminal; `just boot-<m>` is the log without a prompt.
     arch_write(b"protofire: interactive shell ready\n");
-    arch_write(b"\x1b[2J\x1b[H");
     let mut line = [0u8; LINE_BYTES];
     let mut history = crate::history::History::new();
     loop {
@@ -322,26 +313,6 @@ fn run_serial_shell() {
         }
         history.remember(&line[..length]);
         run_line(&line[..length]);
-    }
-}
-
-/// Wait until the boot's own exercise programs are gone.
-///
-/// `ListProcesses` is the call that answers it: while the exercise's three
-/// programs run, the listing is four records; once they are reaped, this
-/// shell is the only one.  A ten-millisecond sleep between asks keeps the
-/// bound cheap, and three hundred of them is three seconds, far longer than
-/// the exercise takes and short enough that a machine which never settles
-/// still reaches a prompt.
-#[cfg(target_os = "none")]
-fn wait_for_the_boot_exercise() {
-    let mut records = [0u8; PROCESS_RECORD_SIZE * 8];
-    for _ in 0..300 {
-        let count = insist(sys_list_processes(&mut records));
-        if count <= 1 {
-            return;
-        }
-        insist(sys_sleep(10_000));
     }
 }
 
@@ -962,7 +933,10 @@ fn arch_write(bytes: &[u8]) {
 #[cfg(target_os = "none")]
 fn write_to(target: usize, bytes: &[u8]) {
     if target == SINK_CONSOLE {
-        let _ = sys_write_debug(bytes);
+        // The terminal's bytes, not the log's line: `WriteDebug` holds a line
+        // in the per-CPU buffer until its newline, and a prompt and an echo
+        // have none, so they would arrive with the Enter that ended the line.
+        let _ = sys_write_console(bytes);
     } else {
         let _ = sys_write(target, bytes);
     }
@@ -994,7 +968,7 @@ fn write_hex(value: u8) {
         DIGITS[(value >> 4) as usize],
         DIGITS[(value & 0xF) as usize],
     ];
-    let _ = sys_write_debug(&pair);
+    let _ = sys_write_console(&pair);
 }
 
 /// Whether the handler has run: the spin above waits for exactly this.

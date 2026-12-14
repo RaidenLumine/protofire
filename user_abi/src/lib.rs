@@ -56,6 +56,8 @@ pub const SYS_OPEN: usize = SyscallNumber::Open as usize;
 pub const SYS_EXIT: usize = SyscallNumber::Exit as usize;
 /// `WriteDebug`, a program's own bytes into the kernel's log.
 pub const SYS_WRITE_DEBUG: usize = SyscallNumber::WriteDebug as usize;
+/// `WriteConsole`, a program's bytes to the terminal as they are given.
+pub const SYS_WRITE_CONSOLE: usize = SyscallNumber::WriteConsole as usize;
 /// `ListBlockDevices`, one disk the boot found.
 pub const SYS_LIST_BLOCK_DEVICES: usize = SyscallNumber::ListBlockDevices as usize;
 /// `Sync`, every mounted filesystem flushed.
@@ -757,6 +759,24 @@ pub fn sys_write_debug(buffer: &[u8]) -> usize {
         SYS_WRITE_DEBUG,
         buffer.as_ptr() as usize,
         buffer.len(),
+        0,
+        0,
+        0,
+        0,
+    )
+}
+
+/// `write_console(bytes)`: the terminal's bytes, not the log's line.
+///
+/// `WriteDebug` buffers a line so a kernel line is atomic; a prompt and an
+/// echo have no newline until the person presses Enter, so a program that
+/// wants them seen as they are given calls this instead.
+#[cfg(target_os = "none")]
+pub fn sys_write_console(bytes: &[u8]) -> usize {
+    syscall6(
+        SYS_WRITE_CONSOLE,
+        bytes.as_ptr() as usize,
+        bytes.len(),
         0,
         0,
         0,

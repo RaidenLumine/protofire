@@ -91,6 +91,27 @@ pub(super) fn serve_streams(
         let _ = &mut context;
         return Some(CallOutcome::Return(length));
     }
+    if number == SyscallNumber::WriteConsole as usize {
+        // `WriteConsole(buffer, length)`: a program's bytes to the terminal,
+        // written as they are given.  `WriteDebug` above is the kernel log's
+        // line and is held in the per-CPU buffer until its newline, which is
+        // right for a boot line and wrong for a prompt: a `$ ` and the echo
+        // of a keystroke have no newline until Enter, and a person typing at
+        // that console saw nothing until the line ended.  RFC 0038.
+        let buffer = call.arguments[0];
+        let length = call.arguments[1];
+        if !crate::address_space::user_range(buffer, length, false) {
+            return Some(CallOutcome::Return(abi::syscall::encode_error(
+                abi::Error::InvalidArgument,
+            )));
+        }
+        // SAFETY: the range was admitted readable above for `length` bytes.
+        let source = unsafe { core::slice::from_raw_parts(buffer as *const u8, length) };
+        if let Ok(text) = core::str::from_utf8(source) {
+            arch::serial::write_console(text.as_bytes());
+        }
+        return Some(CallOutcome::Return(length));
+    }
     if number == SyscallNumber::IoUringSetup as usize
         || number == SyscallNumber::IoUringEnter as usize
     {
