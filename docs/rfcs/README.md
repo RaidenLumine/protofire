@@ -118,6 +118,7 @@ its status says which of the two happened.
 <!-- rfcs-table:start -->
 | RFC | Status | Subject |
 |-----|--------|---------|
+| [0036](0036-run-an-interactive-shell.md) | Draft | Run an interactive shell |
 | [0035](0035-pin-a-stable-toolchain-for-the-never-type.md) | Implemented | Pin a stable toolchain for the never type |
 | [0034](0034-check-the-load-boot-cpu-count.md) | Implemented | Check the load boot's online CPU count |
 | [0033](0033-allow-merges-in-the-history.md) | Implemented | Allow merges in the history |
