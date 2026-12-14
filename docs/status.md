@@ -2245,6 +2245,17 @@ the line evidence that a byte reached the guest. It does not claim to test a
 person's terminal: the keys and their timing are fixed. A runner can decline
 this boot with `VERIFY_NO_SHELL=1`, printed as a decline in the p3 log.
 
+The shell's builtins are the table in `apps/shell/src/catalog.rs`, and `help`
+prints that table: `help`, `exit`, `echo`, `pwd`, `cd`, `env`, `true`, `false`,
+`ls`, `cat`, `mkdir`, `rm`, `touch`, `mv`, `cp`, `stat`, `head`, `tail`, `wc`,
+`grep`, `sleep` and `test`.  A line carries `;`, `&&` and `||`, one `|` and one
+`<`/`>`; a quoted run is one argument, and the words reach a command as an argv.
+The gate types a workflow rather than four lines: it makes a directory, writes
+the token into a file with a redirection, reads it back with `cat`, `ls`,
+`grep` and `wc`, removes it, and exits.  The kernel's own per-call log lines
+are still interleaved with a command's output; a per-process quiet flag is the
+next interface the shell needs.
+
 Every machine with an image offers it, because every machine has a UART. QEMU
 carries the terminal's bytes to that UART, and the receive path is the
 machine's own: COM1's line status bit on x86_64, the PL011's `RXFE` bit on

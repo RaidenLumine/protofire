@@ -15,7 +15,20 @@ code, into a `shell-core` crate that is written against this tree's own
 `user_abi`, is host-testable without a machine, and keeps the terminal
 decisions RFC 0037 and RFC 0038 made.
 
-It is a plan in six phases.  Nothing here is implemented by accepting it.
+It is a plan in six phases.  Phase 1 and part of phase 2 and 4 have landed:
+
+- **Landed:** the tokenizer and argv (quotes keep a space in one argument),
+  `;`, `&&`, `||`, one pipe, `<`/`>`, the command table with `help` generated
+  from it, and `help`, `exit`, `echo`, `pwd`, `cd`, `env`, `true`, `false`,
+  `ls`, `cat`, `mkdir`, `rm`, `touch`, `mv`, `cp`, `stat`, `head`, `tail`,
+  `wc`, `grep`, `sleep`, `test`.
+- **Not landed:** control flow (`if/for/while`), aliases, `source`, `shift`,
+  `read`, `ps`, `kill`, `mount`, `df`, `du`, `find`, `sort`, `uniq`, `diff`,
+  `hexdump`, `uname`, `uptime`, `dmesg`, `sysinfo`, `history`, `clear`, and
+  the extraction of the core into its own crate.  The shell has no allocator
+  yet, so the commands that need one (`sort`, `uniq` over a whole file) are
+  written against the fixed text buffer or are still out.
+
 
 ## Motivation
 
