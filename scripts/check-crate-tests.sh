@@ -48,11 +48,15 @@
 # change to this file, which is a sentence a reader can disagree with, instead of
 # a diff nobody notices in a hundred-line move.
 #
-# `cargo test -p <name>` reports how many the harness ran, which is the only
-# number that means anything: a `#[cfg(test)]` module in a crate that does not
-# compile for the host reports zero, and that is exactly the state this gate
-# found `arch_aarch64` and `arch_riscv64` in: their whole bodies behind a
-# crate-level `cfg(target_arch)`, so their tests had never run once.
+# The census counts the tests the harness would run, without running them:
+# `cargo test -p <name> -- --list` prints each test as `<path>: test`, and
+# `--list --ignored` subtracts the tests a default run skips.  The p0 gate
+# already executes the suite with `cargo test --workspace`; running it again
+# per crate only to count the passes is minutes spent redoing the same work.
+# The number still means what it meant: a `#[cfg(test)]` module in a crate that
+# does not compile for the host lists zero tests, and that is exactly the state
+# this gate found `arch_aarch64` and `arch_riscv64` in: their whole bodies
+# behind a crate-level `cfg(target_arch)`, so their tests had never run once.
 #
 # Usage:
 #   sh scripts/check-crate-tests.sh            # check against the baseline
@@ -75,7 +79,7 @@ case "${1:-}" in
     '') ;;
     --record) mode=record ;;
     -h|--help)
-        sed -n '2,58p' "$0"
+        sed -n '2,64p' "$0"
         exit 0
         ;;
     *)
@@ -132,11 +136,16 @@ for package in metadata["packages"]:
 PY
 sort "$work/crates.txt" -o "$work/crates.txt"
 
-# How many tests the harness runs for one crate, over the whole workspace's
-# lockfile so a member is measured in the configuration it ships with.
+# How many tests the harness would run for one crate, over the whole
+# workspace's lockfile so a member is measured in the configuration it ships
+# with.  A default run skips `#[ignore]` tests, so the ignored list is
+# subtracted; both commands compile the test binary but neither runs it.
 tests_for() {
-    "$CARGO" test --offline -p "$1" 2>/dev/null \
-        | awk '/^test result:/ { for (i = 1; i <= NF; i++) if ($i == "passed;") { total += $(i - 1) } } END { print total + 0 }'
+    listed="$("$CARGO" test --offline -p "$1" -- --list 2>/dev/null \
+        | grep -c ': test$' || true)"
+    ignored="$("$CARGO" test --offline -p "$1" -- --list --ignored 2>/dev/null \
+        | grep -c ': test$' || true)"
+    printf '%s\n' "$((listed - ignored))"
 }
 
 # How many tests one module of a crate has, by the first segment of each test's
@@ -154,7 +163,9 @@ tests_for() {
 # prints every test as `<module path>::<test name>: test`, so the first segment
 # is the module the test was compiled into.  A test declared in `src/lib.rs`
 # itself has a bare name with no separator and belongs to no module, which is
-# why it is not counted here — it is already in the crate's total.
+# why it is not counted here — it is already in the crate's total.  The ignored
+# list is subtracted here too, so a module row counts what a default run
+# executes, the same way a crate row does.
 #
 # Only the modules a baseline row names are checked.  Listing every module of
 # every crate would make this gate a statement about internal structure: a
@@ -162,22 +173,13 @@ tests_for() {
 # decision the refactor's own tests should be judged on, not this one.
 modules_for() {
     "$CARGO" test --offline -p "$1" -- --list 2>/dev/null \
-        | sed -n 's/: test$//p' \
+        | sed -n 's/: test$//p' | LC_ALL=C sort >"$work/modules-all.txt"
+    "$CARGO" test --offline -p "$1" -- --list --ignored 2>/dev/null \
+        | sed -n 's/: test$//p' | LC_ALL=C sort >"$work/modules-ignored.txt"
+    LC_ALL=C comm -23 "$work/modules-all.txt" "$work/modules-ignored.txt" \
         | awk -F'::' 'NF > 1 { count[$1]++ } END { for (name in count) print name, count[name] }' \
         | sort
 }
-
-census() {
-    while read -r name lines relative; do
-        count="$(tests_for "$name")"
-        printf '%s %s %s %s\n' "$name" "$lines" "$count" "$relative"
-        modules_for "$name" | while read -r module module_tests; do
-            printf '%s::%s - %s %s\n' "$name" "$module" "$module_tests" "$relative"
-        done
-    done <"$work/crates.txt"
-}
-
-census >"$work/census.txt"
 
 # The module rows the baseline already names.
 #
@@ -185,8 +187,23 @@ census >"$work/census.txt"
 # record writes, and the only ones the check holds to: naming a module is a
 # deliberate act, so a module that arrives later is recorded by adding its row
 # by hand, not by re-recording and inheriting whatever the tree happened to
-# have.
+# have.  It is read before the census so only the crate whose modules are
+# watched pays for a module listing.
 awk '$1 ~ /::/ { print $1 }' "$BASELINE" 2>/dev/null | sort >"$work/modules.txt" || true
+
+census() {
+    while read -r name lines relative; do
+        count="$(tests_for "$name")"
+        printf '%s %s %s %s\n' "$name" "$lines" "$count" "$relative"
+        if awk -v crate="$name" 'index($1, crate "::") == 1 { found = 1 } END { exit !found }' "$work/modules.txt"; then
+            modules_for "$name" | while read -r module module_tests; do
+                printf '%s::%s - %s %s\n' "$name" "$module" "$module_tests" "$relative"
+            done
+        fi
+    done <"$work/crates.txt"
+}
+
+census >"$work/census.txt"
 
 if [ "$mode" = "record" ]; then
     next="$work/baseline.new"

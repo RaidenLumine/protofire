@@ -39,6 +39,7 @@
 #   VERIFY_NO_JUDGES=1 sh scripts/verify.sh p3 # the floor without a foreign judge
 #   VERIFY_NO_LOAD=1 sh scripts/verify.sh p3   # the floor without the load boot
 #   VERIFY_NO_SHELL=1 sh scripts/verify.sh p3  # the floor without the shell boot
+#   VERIFY_TIMING=1 sh scripts/verify.sh p3    # print elapsed seconds at each step
 
 set -eu
 
@@ -100,12 +101,30 @@ NO_LOAD="${VERIFY_NO_LOAD:-0}"
 # it could call a broken shell implemented.
 NO_SHELL="${VERIFY_NO_SHELL:-0}"
 
+# Optional timing: every step line names how many seconds have passed since the
+# run started, so the gap between adjacent lines is the previous step's cost.
+# The default output stays byte-for-byte what a log reader already expects.
+VERIFY_STARTED="$(date +%s)"
+timing_enabled() {
+    [ "${VERIFY_TIMING:-0}" = "1" ]
+}
+
 step() {
-    printf '==> verify[%s]: %s\n' "$VERIFY_TIER" "$1"
+    if timing_enabled; then
+        elapsed=$(( $(date +%s) - VERIFY_STARTED ))
+        printf '==> verify[%s]: %s [%ss]\n' "$VERIFY_TIER" "$1" "$elapsed"
+    else
+        printf '==> verify[%s]: %s\n' "$VERIFY_TIER" "$1"
+    fi
 }
 
 fail() {
-    printf 'verify[%s] failed: %s\n' "$VERIFY_TIER" "$1" >&2
+    if timing_enabled; then
+        elapsed=$(( $(date +%s) - VERIFY_STARTED ))
+        printf 'verify[%s] failed after %ss: %s\n' "$VERIFY_TIER" "$elapsed" "$1" >&2
+    else
+        printf 'verify[%s] failed: %s\n' "$VERIFY_TIER" "$1" >&2
+    fi
     exit 1
 }
 
@@ -465,4 +484,9 @@ case "$VERIFY_TIER" in
     p3) run_p3 ;;
 esac
 
-printf 'verify[%s]: passed\n' "$VERIFY_TIER"
+if timing_enabled; then
+    elapsed=$(( $(date +%s) - VERIFY_STARTED ))
+    printf 'verify[%s]: passed in %ss\n' "$VERIFY_TIER" "$elapsed"
+else
+    printf 'verify[%s]: passed\n' "$VERIFY_TIER"
+fi
