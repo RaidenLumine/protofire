@@ -330,9 +330,10 @@ impl Transport for PciTransport {
         self.common.read16(common::QUEUE_SIZE)
     }
 
-    fn configure_queue(&self, index: u16, size: u16) {
+    fn configure_queue(&self, index: u16, size: u16) -> u16 {
         self.common.write16(common::QUEUE_SELECT, index);
         self.common.write16(common::QUEUE_SIZE, size);
+        size
     }
 
     fn set_queue_addresses(&self, index: u16, addresses: DeviceAddresses) {

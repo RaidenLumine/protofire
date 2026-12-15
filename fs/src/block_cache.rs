@@ -492,7 +492,12 @@ impl BlockCache {
             let generation = slots.next_generation();
             slots.entries[index].generation = generation;
             let entry = &slots.entries[index];
-            let ticket = self.device.submit_write(entry.lba, &entry.data)?;
+            let ticket = match self.device.submit_write(entry.lba, &entry.data) {
+                // The queue is full, with a reader's requests beside these.
+                // The next write goes out when one of these is done.
+                Err(abi::Error::Busy) if !pending.is_empty() => return Ok(()),
+                submitted => submitted?,
+            };
             attempted.push(entry.lba);
             pending.push(PendingWrite {
                 ticket,
@@ -1289,6 +1294,23 @@ mod tests {
             );
         }
         assert_eq!(cache.dirty_slots(), 0);
+    }
+
+    /// The queue is the device's, and a reader on another CPU may hold part of
+    /// it.  A flush that finds it full waits for its own writes and goes on.
+    #[test]
+    fn a_flush_goes_on_when_another_caller_holds_part_of_the_queue() {
+        let device = QueuedWriteDevice::with_blocks("shared-flush", 8, 2);
+        let cache = BlockCache::new(device.clone());
+        for lba in 0..4u64 {
+            cache.write_back(lba, &make_test_data(lba as u8)).unwrap();
+        }
+        device.pending.lock().push(u64::MAX);
+
+        cache.flush().unwrap();
+
+        assert_eq!(cache.dirty_slots(), 0);
+        assert_eq!(device.bytes_at(3), make_test_data(3));
     }
 
     #[test]

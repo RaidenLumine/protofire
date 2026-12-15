@@ -178,8 +178,17 @@ pub trait Transport: Send + Sync {
     /// written.
     fn max_queue_size(&self, index: u16) -> u16;
 
-    /// Select a queue, and tell the device how large the driver made it.
-    fn configure_queue(&self, index: u16, size: u16);
+    /// Select a queue, program the size the transport can actually support,
+    /// and return that size.
+    ///
+    /// The return matters because a transport may cap the requested size: a
+    /// legacy MMIO queue lives in one page and cannot hold more than a fixed
+    /// number of descriptors.  A driver that built its ring from the
+    /// *requested* size while the transport programmed the *capped* one would
+    /// hand out descriptor indices the device never sees, and requests past the
+    /// cap would never complete.  Returning the programmed size keeps the two
+    /// in agreement.
+    fn configure_queue(&self, index: u16, size: u16) -> u16;
 
     /// Program the three ring addresses for `index`'s queue.
     ///
@@ -352,8 +361,9 @@ mod tests {
                 self.seen.lock().unwrap().push(("size", index));
                 8
             }
-            fn configure_queue(&self, index: u16, _size: u16) {
+            fn configure_queue(&self, index: u16, size: u16) -> u16 {
                 self.seen.lock().unwrap().push(("configure", index));
+                size
             }
             fn set_queue_addresses(&self, index: u16, _addresses: DeviceAddresses) {
                 self.seen.lock().unwrap().push(("addresses", index));

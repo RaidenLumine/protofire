@@ -206,7 +206,13 @@ impl VirtioBlock {
             None => max.min(256),
         };
         let size = size.max(2);
-        transport.configure_queue(REQUEST_QUEUE, size);
+        // Build the ring from the size the transport actually programmed, not
+        // the one asked for.  A legacy MMIO queue caps at one page's worth of
+        // descriptors; constructing a larger ring would hand out indices the
+        // device never sees, and a request on one of those would never complete
+        // (seen as a block read timing out after 128 requests on the contest
+        // disk).  The transport is the single answer to how big the queue is.
+        let size = transport.configure_queue(REQUEST_QUEUE, size);
 
         let mut queue = VirtQueue::new(size as usize);
         // One value, used twice on purpose: the addresses the device is told
@@ -522,7 +528,9 @@ impl QueuedBlockDevice for VirtioBlock {
     }
 
     fn queue_depth(&self) -> u16 {
-        self.queue.lock().size() as u16
+        // In requests, which is what a caller counts: one that carries data
+        // takes three descriptors.
+        (self.queue.lock().size() / 3).max(1) as u16
     }
 
     unsafe fn submit_read(&self, lba: u64, buffer: &mut [u8]) -> Result<Ticket> {
@@ -613,6 +621,7 @@ mod tests {
     use crate::device::VirtioBlock;
     use abi::Error;
     use block::BlockDevice;
+    use block::QueuedBlockDevice;
 
     /// A transport over a byte array: the device a host test can drive.
     ///
@@ -857,9 +866,10 @@ mod tests {
             8
         }
 
-        fn configure_queue(&self, _index: u16, size: u16) {
+        fn configure_queue(&self, _index: u16, size: u16) -> u16 {
             self.selected_queue_size
                 .store(size as u64, Ordering::Relaxed);
+            size
         }
 
         fn set_queue_addresses(&self, _index: u16, addresses: DeviceAddresses) {
@@ -908,6 +918,24 @@ mod tests {
         let mut read_back = vec![0u8; SECTOR_SIZE];
         block.read_blocks(3, &mut read_back).expect("read");
         assert_eq!(read_back, pattern);
+    }
+
+    /// A caller fills the queue to the depth the driver names, so that many
+    /// requests have to fit.  The depth was once the descriptor count, and a
+    /// write takes three: a flush of more than a third of it stopped at `Busy`
+    /// with the rest of the dirty blocks never sent.
+    #[test]
+    fn as_many_writes_as_the_depth_fit_in_the_queue() {
+        let device = VirtioBlock::new(FakeDevice::new(64)).expect("bring up");
+        let data = [7_u8; 512];
+
+        for request in 0..device.queue_depth() {
+            assert!(
+                device.submit_write(request as u64 % 64, &data).is_ok(),
+                "request {request} of {} was refused",
+                device.queue_depth()
+            );
+        }
     }
 
     /// The device was told the modern interface, and the driver negotiated it.
@@ -1105,7 +1133,9 @@ mod tests {
             fn max_queue_size(&self, _index: u16) -> u16 {
                 8
             }
-            fn configure_queue(&self, _index: u16, _size: u16) {}
+            fn configure_queue(&self, _index: u16, size: u16) -> u16 {
+                size
+            }
             fn set_queue_addresses(&self, _index: u16, _addresses: DeviceAddresses) {}
             fn enable_queue(&self, _index: u16) {}
             fn notify_offset(&self, _queue: u16) -> u16 {

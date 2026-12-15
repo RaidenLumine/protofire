@@ -871,8 +871,9 @@ mod tests {
             self.sizes.get(index as usize).copied().unwrap_or(8)
         }
 
-        fn configure_queue(&self, index: u16, size: u16) {
+        fn configure_queue(&self, index: u16, size: u16) -> u16 {
             self.configured.lock().push((index, size));
+            size
         }
 
         fn set_queue_addresses(&self, index: u16, addresses: DeviceAddresses) {
