@@ -69,8 +69,8 @@ profiler              312    2
 rights                 79    3
 security             1779   23
 service_manager       261    2 # the policy is the part a boot cannot isolate, and its two decisions have tests: an announcement is the service's own signal, and a run is owed only under the bound
-shell                3547    6 # the language moved into `libs/shell-core`; what stays is the terminal and the ring-3 loop, and their tests are the byte loop's
-shell-core           2213   37 # the line syntax, history, language state, catalog and glob matching: the host-testable half of the shell, with a test per parser rule and state transition
+shell                1320    6 # the evaluator and command handlers moved into `libs/shell-core`; what stays is the terminal, the `Sys` implementation, the heap and the loop
+shell-core           5637   49 # syntax, history, language state, glob, the command table, the evaluator and the `Sys` boundary, with a `FakeSys` driving every builtin and workflow on the host
 sound                   7    0
 sync                  355    3
 syscall               322    4

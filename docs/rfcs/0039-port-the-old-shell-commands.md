@@ -1,6 +1,6 @@
 # RFC 0039: Port the old shell's commands into a shell core
 
-- **Status:** Accepted
+- **Status:** Implemented
 - **Author(s):** Raiden Lumine <2557597107@qq.com>
 - **Date:** 2026-12-15
 - **Supersedes:** none
@@ -15,28 +15,36 @@ code, into a `shell-core` crate that is written against this tree's own
 `user_abi`, is host-testable without a machine, and keeps the terminal
 decisions RFC 0037 and RFC 0038 made.
 
-It is a plan in six phases.  Phase 1 and part of phase 2 and 4 have landed:
+It landed in six phases.  The command table, the evaluator and the language
+all live in `libs/shell-core`; `apps/shell` keeps the terminal, the heap and
+the ring-3 loop, and supplies the `Sys` implementation over `user_abi`.
 
 - **Landed:** the tokenizer and argv (quotes keep a space in one argument),
-  `;`, `&&`, `||`, one pipe, `<`/`>`/`>>`, the command table with `help`
-  generated from it, and `help`, `exit`, `echo`, `pwd`, `cd`, `env`, `true`,
-  `false`, `ls`, `cat`, `mkdir`, `rm`, `touch`, `mv`, `cp`, `stat`, `head`,
-  `tail`, `wc`, `grep`, `sort`, `uniq`, `hexdump`, `ps`, `kill`, `dmesg`,
-  `mount`, `umount`, `df`, `du`, `find`, `diff`, `uname`, `uptime`, `sysinfo`,
-  `history`, `alias`, `unalias`, `export`, `shift`, `read`, `source`, `clear`,
-  `sleep`, `test`; variables (`$NAME`, `${NAME}`, `$?`, `$#`, `$1`..`$4`,
-  `$*`, `$@`), alias expansion, glob expansion (`*`, `?`, `[...]`), the
-  `if`/`for`/`while`/`until` control flow with multi-line continuation, the
-  `shell-core` crate (line syntax, history, language state, catalog, glob) with
-  its host tests, and the shell's `brk`-grown heap that `source` allocates
-  from.  The session is quiet: RFC 0040's per-pid bit keeps the kernel's
-  per-call lines out of it.
-- **Not landed:** the `Sys` trait and `Context` rewrite of the command table in
-  this design.  The command handlers still live in `apps/shell/src/commands.rs`
-  because they call ring-3 wrappers; only the language and its host-testable
-  state moved into the crate.  The hot paths still use fixed buffers because
-  they run on a one-page stack.
-
+  `;`, `&&`, `||`, one pipe, `<`/`>`/`>>`, glob expansion (`*`, `?`, `[...]`),
+  variables (`$NAME`, `${NAME}`, `$?`, `$#`, `$1`..`$4`, `$*`, `$@`), alias
+  expansion, the `if`/`for`/`while`/`until` control flow with multi-line
+  continuation, and forty-five builtins: `help`, `exit`, `echo`, `pwd`, `cd`,
+  `env`, `true`, `false`, `ls`, `cat`, `mkdir`, `rm`, `touch`, `mv`, `cp`,
+  `stat`, `head`, `tail`, `wc`, `grep`, `sort`, `uniq`, `hexdump`, `ps`,
+  `kill`, `dmesg`, `mount`, `umount`, `df`, `du`, `find`, `diff`, `uname`,
+  `uptime`, `sysinfo`, `history`, `alias`, `unalias`, `export`, `shift`, `read`,
+  `source`, `clear`, `sleep` and `test`.
+- **Landed, the boundary:** `sys::Sys` is the semantic call surface (no ABI
+  number or record offset leaks into layer 0), `Context` carries the machine,
+  the input descriptor, the output target and the history, `CmdResult` is the
+  status `&&`, `||` and `if` branch on, and `eval` runs lines, pipes,
+  redirections and control flow against that context.  `apps/shell/src/abi_sys.rs`
+  implements `Sys` over `user_abi`; a `FakeSys` in the crate's host tests
+  holds an in-memory filesystem, descriptors, pipes and counters and drives
+  every builtin and workflow through `eval::run_line`.
+- **Deviation from the sketch below:** the working directory and process
+  environment stay with the kernel (`cd` calls `SetCurrentDir` and relative
+  paths resolve there); the shell's variables, aliases and positional
+  parameters stay in the crate's language state.  Diagnostics are written to
+  the context's output as they happen and `CmdResult` carries the status.
+- **Still out of scope:** the deferred commands and their reasons in phase 6,
+  and the `ls -l` record growth the unresolved questions name.  The hot paths
+  still use fixed buffers because they run on a one-page stack.
 
 ## Motivation
 
@@ -63,18 +71,20 @@ behaviour keeps the new tree's boundaries.
 - `apps/shell` stays the binary: it owns the serial line, the line editor, the
   history, and the read-eval-print loop.
 - A new `shell-core` crate (`no_std`, `alloc`) holds:
-  - `tokenizer`: words, quotes, escapes, operators (`;`, `&&`, `||`, `|`,
-    `<`, `>`, `>>`).
-  - `expand`: `$VAR`, `${VAR}`, `$?`, `~`, and glob expansion (`*`, `?`,
-    `[...]`) against a directory listing the caller supplies.
-  - `pipeline`: split a token stream into commands and their redirections.
-  - `control_flow`: `if/then/elif/else/fi`, `for/do/done`, `while/until`.
-  - `dispatch`: the command table and the builtin lookup.
-  - `command`: one module per family (`fs`, `text`, `process`, `system`).
-  - `sys`: a trait for every call a command makes, so a host test supplies a
-    fake filesystem and a machine supplies `user_abi`.
-  - `error`: the `CmdResult` shape (exit code and message) the old shell had,
-    which is what `&&` and `if` branch on.
+  - `line`: words, quotes, operators (`;`, `&&`, `||`, `|`, `<`, `>`, `>>`)
+    and the pipe split.
+  - `language`: `$VAR`, `${VAR}`, `$?`, positional parameters, alias
+    expansion, statement splitting and the continuation block.
+  - `glob`: `*`, `?`, `[...]` matching, expanded against a directory listing
+    the caller supplies.
+  - `eval`: the evaluator, pipelines, redirections and
+    `if/for/while/until`.
+  - `commands`: the command table and every builtin.
+  - `context` and `sys`: the trait for every call a command makes and the
+    context carrying it, so a host test supplies a fake filesystem and a
+    machine supplies `user_abi`.
+  - `catalog`, `history`: the syntax keywords with `parse_usize`, and the
+    line history.
 
 ### The command table
 
@@ -82,9 +92,9 @@ The old dispatch is a `match` of about fifty arms.  This one is a table:
 
 ```rust
 pub struct Command {
-    pub name: &'static str,
+    pub usage: &'static str,
     pub summary: &'static str,
-    pub run: fn(&mut Context<'_>, &[&str]) -> CmdResult,
+    pub run: fn(&mut Context<'_>, &[&[u8]]) -> CmdResult,
 }
 
 pub static COMMANDS: &[Command] = &[...];
@@ -98,13 +108,10 @@ text is what made the old tree's help drift.
 
 ```rust
 pub struct Context<'a> {
-    pub cwd: &'a mut PathBuf,
-    pub env: &'a mut Env,
-    pub stdin: Option<Fd>,
-    pub stdout: Fd,
-    pub stderr: Fd,
     pub sys: &'a dyn Sys,
-    pub interactive: bool,
+    pub history: &'a mut History,
+    pub input: Option<usize>,
+    pub output: Output,
 }
 ```
 
@@ -209,9 +216,8 @@ it on all four machines.
 
 ## Unresolved questions
 
-- How much of `pipeline` can be shared with `apps/shell`'s current
-  redirection reader, and whether that reader moves into `shell-core` in
-  phase 1 or phase 2.
+- The pipe and redirection reader moved into `eval` with the rest of the
+  evaluator; no part of it stayed in the binary.
 - Whether `ls -l` can be honest with the `stat` record this ABI returns
   (sixteen bytes) or whether the record grows first.
 - Whether `mount` belongs in the shell at all once init owns the namespace,

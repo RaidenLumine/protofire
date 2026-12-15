@@ -2245,7 +2245,7 @@ the line evidence that a byte reached the guest. It does not claim to test a
 person's terminal: the keys and their timing are fixed. A runner can decline
 this boot with `VERIFY_NO_SHELL=1`, printed as a decline in the p3 log.
 
-The shell's builtins are the table in `libs/shell-core/src/catalog.rs`, and `help`
+The shell's builtins are the table in `libs/shell-core/src/commands.rs`, and `help`
 prints that table: `help`, `exit`, `echo`, `pwd`, `cd`, `env`, `true`, `false`,
 `ls`, `cat`, `mkdir`, `rm`, `touch`, `mv`, `cp`, `stat`, `head`, `tail`, `wc`,
 `grep`, `sort`, `uniq`, `hexdump`, `ps`, `kill`, `dmesg`, `mount`, `umount`,
@@ -2255,12 +2255,14 @@ prints that table: `help`, `exit`, `echo`, `pwd`, `cd`, `env`, `true`, `false`,
 `while`/`until`/`do`/`done` are syntax, listed after the commands; a block
 spans lines with a `> ` continuation prompt, expands `$NAME`, `$?`, `$#`,
 `$1`..`$4` and `$*`, aliases expand at the command word, and unquoted glob
-words expand (`*`, `?`, `[...]`) against their directory.  The pure half
-(line syntax, history, language state, catalog and glob matching) lives in
-`libs/shell-core` with host tests; `apps/shell` owns the line editor's byte
-source, the terminal, the command handlers, the heap and the loop.  The heap
-is a bump allocator over `brk` pages, and `source` allocates its file buffer
-from it.  A line carries `;`, `&&` and `||`, one `|` and one `<`/`>`/`>>`; a
+words expand (`*`, `?`, `[...]`) against their directory.  `libs/shell-core`
+holds the whole host-testable shell: line syntax, history, language state,
+catalog, glob matching, the command table and the evaluator, written against
+the `Sys` trait and `Context` (RFC 0039).  A host test drives every builtin
+and a workflow against an in-memory fake filesystem; `apps/shell` owns the
+line editor's byte source, the terminal, the `user_abi` implementation of
+`Sys`, the heap and the loop.  The heap is a bump allocator over `brk` pages,
+and `source` allocates its file buffer from it.  A line carries `;`, `&&` and `||`, one `|` and one `<`/`>`/`>>`; a
 quoted run is one argument, and the words reach a command as an argv.
 Path calls other than `Open` now resolve a relative path against the process's
 current directory, so `cd /tmp/g` makes `ls`, `stat`, `read_dir` and glob
