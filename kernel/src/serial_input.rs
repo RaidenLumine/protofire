@@ -38,10 +38,12 @@ use crate::scheduler::task::WaitKey;
 
 /// How many bytes the queue holds.
 ///
-/// Sixty-four is more than a line and far below an allocation, and a queue
-/// that fills drops: a person typing faster than a shell runs has bytes the
-/// terminal itself would have dropped.
-const QUEUE_BYTES: usize = 64;
+/// A line can be a full shell input line (96 bytes) plus its newline, and a
+/// queue smaller than one line drops the tail of a long command; sixty-four
+/// was measured doing that when a gate typed a 72-byte `echo` line while the
+/// shell was still draining.  One hundred and twenty-eight holds a whole line
+/// with room to spare and is far below an allocation.
+const QUEUE_BYTES: usize = 128;
 
 /// Whether a program has asked for the terminal.
 static ENABLED: AtomicBool = AtomicBool::new(false);
