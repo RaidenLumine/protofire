@@ -92,19 +92,26 @@ impl XhciController {
     /// looking at all of them is what makes an event that was missed or
     /// coalesced harmless.
     ///
+    /// A port whose departure the tick sampled, and which is back by the time
+    /// of this read, has the change bit set and the connect bit set -- the
+    /// removal is no longer in the register.  That bit is the other input
+    /// here, and it is why the tick latches it.
+    ///
     /// # Safety
     ///
     /// As [`Self::handle_port_status_change`].
     unsafe fn service_root_port_changes(&mut self) {
+        let removed = crate::xhci::XHCI_ROOT_PORT_REMOVED.swap(0, Ordering::AcqRel);
         for port in 1..=self.max_ports {
             // SAFETY: each port register belongs to this controller.
             unsafe {
                 let offset = XHCI_OP_PORTSC + (port as usize - 1) * 0x10;
                 let portsc = reg_read32(self.op_base, offset);
-                if portsc & PORTSC_CHANGE_BITS == 0 {
+                let latched = port < 64 && removed & (1u64 << (port - 1)) != 0;
+                if portsc & PORTSC_CHANGE_BITS == 0 && !latched {
                     continue;
                 }
-                self.handle_port_status_change(port, portsc);
+                self.handle_port_status_change(port, portsc, latched);
             }
         }
     }

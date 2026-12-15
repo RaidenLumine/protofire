@@ -957,6 +957,54 @@ pub fn take_msd_probe_request() -> bool {
     MSD_NEEDS_PROBE.swap(false, Ordering::AcqRel)
 }
 
+/// The controller's operational window, published after the probe so the tick
+/// can sample `PORTSC` without the controller's lock.  Zero before a probe.
+static XHCI_OP_BASE: AtomicUsize = AtomicUsize::new(0);
+
+/// How many root hub ports that window has.
+static XHCI_ROOT_PORT_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+/// Root ports whose change bit was sampled with the connect bit clear, which
+/// is a removal the register no longer shows once the device returns.  Bit
+/// `port - 1`; a port past 64 is not latched.
+static XHCI_ROOT_PORT_REMOVED: AtomicU64 = AtomicU64::new(0);
+
+/// Whether a `PORTSC` sample reads as a removal: the change bit is set and
+/// the connect bit is clear.  Both conditions matter: a device already back
+/// still has its change bit set, and only the connect bit says the sample is
+/// an arrival rather than the removal that came before it.
+pub(crate) const fn port_reads_removed(portsc: u32) -> bool {
+    portsc & PORTSC_CSC != 0 && portsc & PORTSC_CCS == 0
+}
+
+/// Latch every root port whose sample reads as a removal.
+///
+/// A pull and a return inside one drain window leave `PORTSC` with the
+/// connect bit set again, and the drain then reads a device that "never
+/// left": the transition is visible only while it holds, so the timer
+/// interrupt records it here and the drain's `service_root_port_changes`
+/// acts on the bit.  Lock-free on purpose: this runs in the interrupt, and
+/// the drain holds the controller's lock.
+pub fn latch_root_port_removals() {
+    let base = XHCI_OP_BASE.load(Ordering::Acquire);
+    if base == 0 {
+        return;
+    }
+    let ports = XHCI_ROOT_PORT_COUNT.load(Ordering::Acquire);
+    let mut removed = 0u64;
+    for port in 1..=ports.min(64) {
+        // SAFETY: the window is the one the probe published and its mapping
+        // outlives it; a `PORTSC` read has no side effect.
+        let portsc = unsafe { reg_read32(base as *const u32, XHCI_OP_PORTSC + (port - 1) * 0x10) };
+        if port_reads_removed(portsc) {
+            removed |= 1u64 << (port - 1);
+        }
+    }
+    if removed != 0 {
+        XHCI_ROOT_PORT_REMOVED.fetch_or(removed, Ordering::AcqRel);
+    }
+}
+
 /// Find xHCI USB controllers and enumerate every connected root hub port
 /// (multiple HID + storage devices may share the bus).
 pub fn bring_up() -> bool {
@@ -1000,6 +1048,14 @@ pub fn bring_up() -> bool {
     // clears its own ports' change bits.
     unsafe { ctrl.sync_root_port_changes() };
 
+    // Publish the window and its port count for the tick's latch.  After the
+    // sync above, so the boot's own attach change bits cannot be latched as
+    // removals, and the count first, so a tick that sees the window sees a
+    // count that belongs to it.
+    XHCI_ROOT_PORT_COUNT.store(usize::from(ctrl.max_ports), Ordering::Release);
+    XHCI_ROOT_PORT_REMOVED.store(0, Ordering::Release);
+    XHCI_OP_BASE.store(ctrl.op_base as usize, Ordering::Release);
+
     // Store the controller.
     *XHCI_CONTROLLER.lock() = Some(ctrl);
     #[cfg(feature = "xhci_contention")]
@@ -1034,6 +1090,20 @@ mod tests {
 
     use super::KeyboardQueue;
     use super::config_interface_class;
+    use xhci::PORTSC_CCS;
+    use xhci::PORTSC_CSC;
+
+    /// A removal sample is a change bit with no device on the port.  The
+    /// three other combinations are the attach the latch already saw, the
+    /// device sitting there with no change, and a quiet port; reading any of
+    /// them as a removal would release a slot whose device never left.
+    #[test]
+    fn a_removal_sample_needs_the_change_bit_and_no_connect() {
+        assert!(super::port_reads_removed(PORTSC_CSC));
+        assert!(!super::port_reads_removed(PORTSC_CSC | PORTSC_CCS));
+        assert!(!super::port_reads_removed(PORTSC_CCS));
+        assert!(!super::port_reads_removed(0));
+    }
 
     /// The lock the three tests take, because they share one `static`.
     ///

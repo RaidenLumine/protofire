@@ -198,6 +198,13 @@ pub fn handle(frame: irq::Frame) -> bool {
         // interrupted code cannot release.  Those run via `deferred::run` on a
         // program stack: after a system call answers, and between the idle
         // loop's waits.
+        //
+        // That delay is long enough for a device pulled and put back to read
+        // as one arrival by the drain.  `PORTSC`'s change bit is a transition,
+        // and the removal is only visible while the connect bit is clear, so
+        // the tick samples it here -- a register read per root port, no lock
+        // and no allocation -- and the drain acts on what it recorded.
+        crate::xhci::latch_root_port_removals();
         crate::deferred::request();
 
         return true;

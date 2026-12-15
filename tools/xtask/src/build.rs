@@ -907,13 +907,28 @@ fn run_inner(
         let usb_disk_for_unplug = usb_disk.clone();
         std::thread::spawn(move || {
             if !crate::hotplug::wait_for_line(&log_for_unplug, &wait_for, 60) {
+                // Silent return here made a failed check read as a device the
+                // kernel never noticed.  The line is the trigger, so a boot
+                // that never printed it unplugged nothing, and the gate has to
+                // be able to say which of the two happened.
+                eprintln!(
+                    "hotplug: the boot never printed {wait_for:?} within 60 s, so nothing was unplugged"
+                );
                 return;
             }
+            trace("the list line is up; unplugging in 1500 ms");
             // The boot has to be past the point the list is judged at, and the
             // unplug compacts that list: doing it earlier was measured to move
             // the descriptor a program reports.
             std::thread::sleep(std::time::Duration::from_millis(1500));
-            unplug_and_return(&qmp_for_unplug, &usb_disk_for_unplug);
+            let started = std::time::Instant::now();
+            match unplug_and_return(&qmp_for_unplug, &usb_disk_for_unplug) {
+                Ok(()) => trace(&format!(
+                    "unplug and re-insertion finished in {} ms",
+                    started.elapsed().as_millis()
+                )),
+                Err(error) => eprintln!("hotplug: the unplug did not run: {error:#}"),
+            }
         });
     }
 
@@ -1466,53 +1481,62 @@ const VGA_CONSOLE_ID: &str = "disp0";
 /// bit moves and the driver finds out from its own event ring.  Nothing is told
 /// to the guest directly, which is the point -- the path under test is the one
 /// a person at a machine takes.
-fn unplug_and_return(qmp_path: &std::path::Path, disk: &std::path::Path) {
+fn unplug_and_return(qmp_path: &std::path::Path, disk: &std::path::Path) -> Result<()> {
     use std::io::BufRead as _;
 
-    let Some(mut stream) = crate::hotplug::connect_qmp(qmp_path) else {
-        return;
-    };
-    let Ok(clone) = stream.try_clone() else {
-        return;
-    };
+    let mut stream = crate::hotplug::connect_qmp(qmp_path)
+        .with_context(|| format!("no QMP socket appeared at {}", qmp_path.display()))?;
+    let clone = stream
+        .try_clone()
+        .context("cloning the QMP socket so a reader can wait on its replies")?;
     let mut reader = BufReader::new(clone);
     // The greeting arrives before anything is sent.
     let mut greeting = String::new();
     let _ = reader.read_line(&mut greeting);
-    let mut send = |command: String| {
-        crate::hotplug::qmp_until_reply(&mut stream, &mut reader, &command).is_ok()
-    };
-    if !send("{\"execute\":\"qmp_capabilities\"}".to_string()) {
-        return;
-    }
+    let mut send =
+        |command: String| crate::hotplug::qmp_until_reply(&mut stream, &mut reader, &command);
+    send("{\"execute\":\"qmp_capabilities\"}".to_string())
+        .context("QMP refused the capability handshake")?;
 
     // The stick: out, and back with a backend of its own.
-    if take_off(&mut send, "usbdisk") {
-        let add_back = format!(
-            "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"file\",\
-             \"node-name\":\"usbfile\",\"filename\":\"{}\"}}}}",
-            disk.display()
-        );
-        if send(add_back) {
-            send(
-                "{\"execute\":\"device_add\",\"arguments\":{\"driver\":\"usb-storage\",\
-                 \"id\":\"usbdisk\",\"drive\":\"usbfile\"}}"
-                    .to_string(),
-            );
-        }
-    }
+    take_off(&mut send, "usbdisk")?;
+    let add_back = format!(
+        "{{\"execute\":\"blockdev-add\",\"arguments\":{{\"driver\":\"file\",\
+         \"node-name\":\"usbfile\",\"filename\":\"{}\"}}}}",
+        disk.display()
+    );
+    send(add_back).context("QMP refused blockdev-add for the stick")?;
+    send(
+        "{\"execute\":\"device_add\",\"arguments\":{\"driver\":\"usb-storage\",\
+         \"id\":\"usbdisk\",\"drive\":\"usbfile\"}}"
+            .to_string(),
+    )
+    .context("QMP refused device_add for the stick")?;
 
     // The keyboard: out, and back.  Half of this tree's input is a HID report
     // from a USB keyboard, and an interrupt-IN read that is not re-armed after
     // a re-insertion is a keyboard a machine keeps for its whole life and never
     // hears again.  Nothing else proves that re-arm happened: the boot's own
     // `HID keyboard ready` line is written once, by the first enumeration.
-    if take_off(&mut send, "usbkbd") {
-        send(
-            "{\"execute\":\"device_add\",\"arguments\":{\"driver\":\"usb-kbd\",\
-             \"id\":\"usbkbd\"}}"
-                .to_string(),
-        );
+    take_off(&mut send, "usbkbd")?;
+    send(
+        "{\"execute\":\"device_add\",\"arguments\":{\"driver\":\"usb-kbd\",\
+         \"id\":\"usbkbd\"}}"
+            .to_string(),
+    )
+    .context("QMP refused device_add for the keyboard")?;
+    Ok(())
+}
+
+/// Report a stage of the unplug when `PROTOFIRE_HOTPLUG_TRACE` is set.
+///
+/// The unplug runs on its own thread against a serial log, so a failure that
+/// stops it leaves a gate red with no statement of which stage refused.  Off by
+/// default: a passing run prints one line, and a failing one can be asked where
+/// it stopped without changing the binary.
+fn trace(message: &str) {
+    if std::env::var_os("PROTOFIRE_HOTPLUG_TRACE").is_some() {
+        eprintln!("hotplug: {message}");
     }
 }
 
@@ -1521,14 +1545,16 @@ fn unplug_and_return(qmp_path: &std::path::Path, disk: &std::path::Path) {
 /// The wait is what makes this a removal rather than an intention: the
 /// controller raises the port's connect-status change bit, and the tick drains
 /// it on some later period.  Two seconds is a couple of those.
-fn take_off(send: &mut impl FnMut(String) -> bool, id: &str) -> bool {
-    if !send(format!(
+fn take_off(send: &mut impl FnMut(String) -> Result<()>, id: &str) -> Result<()> {
+    send(format!(
         "{{\"execute\":\"device_del\",\"arguments\":{{\"id\":\"{id}\"}}}}"
-    )) {
-        return false;
-    }
+    ))
+    .with_context(|| format!("QMP refused device_del for {id}"))?;
+    trace(&format!(
+        "device_del {id} accepted; waiting 2000 ms for a tick"
+    ));
     std::thread::sleep(std::time::Duration::from_millis(2000));
-    true
+    Ok(())
 }
 
 /// A screendump reads the **host's** image of the display, which is the only

@@ -29,7 +29,12 @@ impl XhciController {
     /// As [`Self::peek_event`] -- the port is one of this controller's root
     /// ports, and every request made for it goes through this controller's own
     /// rings.
-    pub(super) unsafe fn handle_port_status_change(&mut self, port: u8, portsc: u32) {
+    pub(super) unsafe fn handle_port_status_change(
+        &mut self,
+        port: u8,
+        portsc: u32,
+        latched_removal: bool,
+    ) {
         // SAFETY: the port register belongs to this controller and `port` is
         // bounded against its own port count.
         unsafe {
@@ -37,6 +42,20 @@ impl XhciController {
                 return;
             }
             let offset = XHCI_OP_PORTSC + (port as usize - 1) * 0x10;
+
+            // A removal the tick sampled while the device was away.  By now
+            // the register may show it back already, and then the change bit
+            // alone reads as an arrival; this is the only place the departure
+            // is still known.  Release what it took, and let the change bit
+            // below decide whether what returned is enumerated.
+            if latched_removal && self.slot_for_route(port, 0).is_some() {
+                let released = self.release_subtree(port, 0);
+                crate::usb_log!(
+                    "[xhci  ] port {}: device removed ({} slot(s) released)",
+                    port,
+                    released
+                );
+            }
 
             if portsc & PORTSC_CSC != 0 {
                 if portsc & PORTSC_CCS != 0 {

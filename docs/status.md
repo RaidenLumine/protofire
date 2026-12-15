@@ -1023,6 +1023,20 @@ probe from a program context, which is the shape the tick already uses for its
   device polls.  Calling the probe from the event drain was measured deadlocking
 the boot, so the flag is set there and the work runs here.
 
+**A pull and a return inside one drain window needs the tick's sample.**  The
+port's change bit is a transition and the connect bit is clear only while the
+device is away.  The drain runs from deferred work, and a long kernel stretch
+can delay it past the two seconds the unplug waits, so a stick pulled and put
+back reads as `CSC=1` and `CCS=1`: an arrival with no departure before it.
+`xhci::latch_root_port_removals` samples each root port's `PORTSC` from the
+timer interrupt with no lock and no allocation and records `CSC=1` with
+`CCS=0` in `XHCI_ROOT_PORT_REMOVED`; `service_root_port_changes` consumes the
+bit and `handle_port_status_change` releases the slot before the current
+register decides whether to enumerate what returned.  A host test pins the
+four `PORTSC` combinations.  `xtask hotplug` now names the QMP stage that
+failed, and `PROTOFIRE_HOTPLUG_TRACE=1` prints each stage and its timing,
+rather than returning from the unplug thread without a word.
+
 **The namespace half follows too: the volume is mounted, read and unmounted.**
 `fs::identify` answers the format from the volume's own superblock,
 `fs::volume::open` opens a device as that format, and the mount point comes
