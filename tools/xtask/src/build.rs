@@ -36,6 +36,20 @@ const DISK_BYTES: usize = 1024 * 1024;
 const NVME_VOLUME_LABEL: &str = "nvme";
 const NVME_NOTE_PATH: &str = "/note.txt";
 const NVME_NOTE_CONTENT: &[u8] = b"written by the host, read over nvme";
+/// The readme inside the guest's documents directory on the NVMe volume,
+/// whose root is mounted at `/data`.
+const NVME_README_PATH: &str = "/users/guest/documents/readme.txt";
+/// What that readme says.
+const HOME_README_CONTENT: &[u8] = b"User data lives under /data/users/guest.\n";
+/// The welcome file inside the guest's downloads directory on the NVMe volume.
+const NVME_WELCOME_PATH: &str = "/users/guest/downloads/welcome.txt";
+/// What that welcome says.
+const HOME_WELCOME_CONTENT: &[u8] = b"Downloads for the guest user.\n";
+/// The readme at the same home on the boot volume, which owns `/data` when a
+/// machine has no NVMe controller.
+const BOOT_HOME_README_PATH: &str = "/data/users/guest/documents/readme.txt";
+/// The welcome file at that home.
+const BOOT_HOME_WELCOME_PATH: &str = "/data/users/guest/downloads/welcome.txt";
 
 /// The disk the NVMe controller is given: 16 MiB.
 ///
@@ -480,12 +494,25 @@ fn run_inner(
         // far block, because block zero of a filesystem is its superblock.
         // The kernel reads the magic back from the last block and reads the
         // file through the mount, and each line polices one pairing.
+        // The guest home is part of the image rather than created by the
+        // boot: both volumes carry the same home, and a boot that only reads
+        // them needs no directory creation before the programs start.
         let nvme_volume = fs::pyrofs::PyroFs::build_image_with_headroom(
             NVME_VOLUME_LABEL,
-            &[fs::pyrofs::ImageEntry {
-                path: NVME_NOTE_PATH,
-                data: NVME_NOTE_CONTENT,
-            }],
+            &[
+                fs::pyrofs::ImageEntry {
+                    path: NVME_NOTE_PATH,
+                    data: NVME_NOTE_CONTENT,
+                },
+                fs::pyrofs::ImageEntry {
+                    path: NVME_README_PATH,
+                    data: HOME_README_CONTENT,
+                },
+                fs::pyrofs::ImageEntry {
+                    path: NVME_WELCOME_PATH,
+                    data: HOME_WELCOME_CONTENT,
+                },
+            ],
             BOOT_VOLUME_EXTRA_INODES,
             BOOT_VOLUME_EXTRA_DIR_ENTRIES,
             BOOT_VOLUME_EXTRA_DATA_BLOCKS,
@@ -565,6 +592,17 @@ fn run_inner(
         fs::pyrofs::ImageEntry {
             path: SERVICE_MANAGER_PATH,
             data: &service_manager,
+        },
+        // The `/data` home belongs to the image: a machine with an NVMe
+        // controller mounts that volume over `/data`, and one without reads
+        // the boot volume's `/data` directory, so both carry the same tree.
+        fs::pyrofs::ImageEntry {
+            path: BOOT_HOME_README_PATH,
+            data: HOME_README_CONTENT,
+        },
+        fs::pyrofs::ImageEntry {
+            path: BOOT_HOME_WELCOME_PATH,
+            data: HOME_WELCOME_CONTENT,
         },
     ];
     let volume = fs::pyrofs::PyroFs::build_image_with_headroom(

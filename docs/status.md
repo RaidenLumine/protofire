@@ -134,9 +134,10 @@ only the mount would leave `/system` writable on every boot.  The boot makes
 the zone directories when they are absent, so a rule about a path a program
 can reach is a rule about a path that exists; `/apps` reports
 `protofire: /apps made in the boot volume` the first time a machine needs one.
-`/data` is made the same way, and on x86_64 the NVMe volume mounts over it;
-in either case the boot makes the guest's home `/data/users/guest` with
-`documents` and `downloads` under it, the previous tree's data layout.
+`/data` is carried by the images: the boot volume holds
+`/data/users/guest` with `documents` and `downloads` under it for machines
+without a controller, and the NVMe volume mounted over `/data` on x86_64 holds
+the same home, the previous tree's data layout.
 The kernel's write path asks both halves, and the boot's evidence is
 
 ```

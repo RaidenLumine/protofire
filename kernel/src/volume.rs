@@ -209,7 +209,6 @@ pub fn mount_everything() -> alloc::sync::Arc<fs::MountTable> {
     mount_disc(&mut namespace);
     mount_nvme(&mut namespace);
     mount_btrfs(&mut namespace);
-    ensure_user_home(&namespace);
     // The strong edge is created before the views are mounted: the table owns
     // them, and a view that held a strong edge back would be a cycle.  The
     // boot keeps this Arc until the registry takes it, so the weak edges are
@@ -377,44 +376,6 @@ fn ensure_zone_directories(namespace: &fs::MountTable) {
             Err(error) => {
                 arch::serial::write_str("protofire: ");
                 arch::serial::write_str(root);
-                arch::serial::write_str(" could not be made: ");
-                arch::serial::write_str(error.as_str());
-                arch::serial::write_str("\n");
-            }
-        }
-    }
-}
-
-/// Make the guest user's home exist under `/data`.
-///
-/// The previous tree's data zone carried `/data/users/guest`, with
-/// `documents` and `downloads` under it, and the shell's user data belongs
-/// there.  The directories are made through the namespace's own filesystem:
-/// on x86_64 that is the NVMe PyroFS volume mounted at `/data`, and on a
-/// machine without a controller it is the `/data` directory the zone step
-/// made in the boot volume.  Each path is looked up before it is created, so
-/// a volume that already holds the home costs one lookup per level, and
-/// `AlreadyExists` from a concurrent or pre-existing tree is not an error.
-fn ensure_user_home(namespace: &fs::MountTable) {
-    for path in [
-        "/data",
-        "/data/users",
-        "/data/users/guest",
-        "/data/users/guest/documents",
-        "/data/users/guest/downloads",
-    ] {
-        if namespace.lookup(path).is_ok() {
-            continue;
-        }
-        let created = match namespace.resolve(path) {
-            Ok((filesystem, relative)) => filesystem.create_dir(&relative),
-            Err(error) => Err(error),
-        };
-        match created {
-            Ok(()) | Err(abi::Error::AlreadyExists) => {}
-            Err(error) => {
-                arch::serial::write_str("protofire: ");
-                arch::serial::write_str(path);
                 arch::serial::write_str(" could not be made: ");
                 arch::serial::write_str(error.as_str());
                 arch::serial::write_str("\n");
@@ -1222,22 +1183,6 @@ mod tests {
         assert_ne!(b, c);
         assert_ne!(a, c);
         assert_eq!(btrfs_uuids(), (a, b, c), "a fold of a label must be stable");
-    }
-
-    #[test]
-    fn the_boot_makes_the_guest_home_under_data() {
-        let namespace = fs::MountTable::new();
-        let volume = alloc::sync::Arc::new(fs::TmpFsVolume::new("tmpfs", 64 * 1024));
-        namespace
-            .mount("/", "tmpfs", "memory", volume)
-            .expect("mount tmpfs");
-        ensure_user_home(&namespace);
-        assert!(namespace.lookup("/data/users/guest").is_ok());
-        assert!(namespace.lookup("/data/users/guest/documents").is_ok());
-        assert!(namespace.lookup("/data/users/guest/downloads").is_ok());
-        // A second boot over an existing home leaves it alone.
-        ensure_user_home(&namespace);
-        assert!(namespace.lookup("/data/users/guest").is_ok());
     }
 
     #[test]
