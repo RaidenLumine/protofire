@@ -411,6 +411,65 @@ fn many_files_read_back_their_own_bytes() {
     }
 }
 
+/// Two files written a block at a time, turn about, so neither has two blocks
+/// that touch: every block is an extent of its own, and the fifth does not fit
+/// in the inode.  The tree has to grow, and keep what it already named.
+#[test]
+fn a_file_of_many_extents_keeps_every_block() {
+    const BLOCKS: usize = 100;
+    let device = formatted();
+    {
+        let volume = mounted(&device);
+        let one = volume.create_file("/one").expect("a create");
+        let two = volume.create_file("/two").expect("a create");
+        for index in 0..BLOCKS {
+            let at = index as u64 * 1024;
+            one.write(at, &[index as u8; 1024]).expect("a write");
+            two.write(at, &[!(index as u8); 1024]).expect("a write");
+        }
+        volume.sync().expect("a flush");
+    }
+    let volume = remounted(&device);
+    for index in 0..BLOCKS {
+        for (path, byte) in [("/one", index as u8), ("/two", !(index as u8))] {
+            let mut block = [0_u8; 1024];
+            let node = volume.lookup(path).expect("the file");
+            assert_eq!(node.read(index as u64 * 1024, &mut block), Ok(1024));
+            assert!(
+                block.iter().all(|b| *b == byte),
+                "{path} block {index} moved"
+            );
+        }
+    }
+}
+
+/// A block taken back from a removed file holds that file's bytes, and a write
+/// into its middle must not show them to the new owner.
+#[test]
+fn a_reused_block_does_not_show_its_last_owners_bytes() {
+    let device = formatted();
+    let volume = mounted(&device);
+    let old = volume.create_file("/old").expect("a create");
+    old.write(0, &[0xAA; 4096]).expect("a write");
+    volume.remove_path("/old").expect("a removal");
+    let new = volume.create_file("/new").expect("a create");
+    new.write(1000, b"tail").expect("a write");
+    let mut bytes = [0xFF_u8; 1004];
+    assert_eq!(new.read(0, &mut bytes), Ok(1004));
+    assert!(bytes[..1000].iter().all(|b| *b == 0), "stale bytes");
+}
+
+/// A rename onto the same name is a success that changes nothing.
+#[test]
+fn a_rename_onto_itself_keeps_the_file() {
+    let device = formatted();
+    let volume = mounted(&device);
+    let node = volume.create_file("/same").expect("a create");
+    node.write(0, b"still here").expect("a write");
+    volume.rename("/same", "/same").expect("a rename");
+    assert_eq!(volume.lookup("/same").expect("the file").size(), 10);
+}
+
 /// The driver reads a volume `mke2fs` made, and writes it back.
 ///
 /// Every other test here mounts a fixture `Ext4Volume::make` wrote, so the
@@ -468,4 +527,98 @@ fn a_volume_mke2fs_wrote_is_read_and_written_back() {
             .expect("read back");
     }
     std::fs::write(&out, &whole).expect("leave the volume for e2fsck");
+}
+
+/// The driver works on a volume carrying modern ext4 features, and leaves
+/// one `e2fsck` accepts.
+///
+/// The volume carries `metadata_csum`, 64-byte group descriptors and
+/// directories mapped by extents, none of which this module's own formatter
+/// makes, so every fixture above passed while a `mkdir` on such a volume
+/// destroyed its parent.  The work is what an ordinary workload does to a
+/// volume, sized so that a file outgrows its inode's extents twice, a
+/// directory outgrows its block, and the allocator reaches groups `mke2fs`
+/// left uninitialised.
+///
+/// `scripts/check-ext4-image.sh` drives it, and compares what `debugfs` reads
+/// with the bytes this leaves beside the volume.
+#[ignore = "needs a volume mke2fs wrote; scripts/check-ext4-image.sh drives it"]
+#[test]
+fn a_volume_with_checksums_and_extents_takes_the_work() {
+    let path = std::env::var("PROTOFIRE_EXT4_IMAGE").expect("the volume path");
+    let out = std::env::var("PROTOFIRE_EXT4_OUT").expect("where to leave the volume");
+    let image = std::fs::read(&path).expect("read the volume");
+    let device = MemoryBlockDevice::new("mke2fs", image, false);
+    let volume = Ext4Volume::open(device.clone()).expect("open a volume mke2fs wrote");
+
+    // A directory in a directory the host made, removed, made again, moved.
+    volume.create_dir("/host/made").expect("mkdir");
+    volume.create_dir("/host/made/inner").expect("mkdir");
+    volume.create_dir("/host/gone").expect("mkdir");
+    volume.remove_path("/host/gone").expect("rmdir");
+    volume.create_dir("/elsewhere").expect("mkdir");
+    volume
+        .rename("/host/made/inner", "/elsewhere/inner")
+        .expect("a directory moves");
+
+    // An indexed directory of the host's, and one of this driver's, each grown
+    // past a block and thinned again.
+    for index in 0..400 {
+        for parent in ["/many", "/elsewhere"] {
+            let path = alloc::format!("{parent}/a-name-of-some-length-{index}");
+            let node = volume.create_file(&path).expect("a create");
+            node.write(0, path.as_bytes()).expect("a write");
+            if index % 3 == 0 {
+                volume.remove_path(&path).expect("a removal");
+            }
+        }
+    }
+    let mut found = 0;
+    while volume.read_dir("/many", found).is_ok() {
+        found += 1;
+    }
+    assert_eq!(found, 300 + 266, "the host's names and this driver's");
+
+    // Interleaved, so each block is an extent: enough for a second tree level.
+    let block = 4096;
+    let interleaved = 1500;
+    let one = volume.create_file("/one").expect("a create");
+    let two = volume.create_file("/two").expect("a create");
+    let mut expected = vec![0_u8; interleaved * block];
+    for index in 0..interleaved {
+        let bytes = &mut expected[index * block..(index + 1) * block];
+        bytes.fill((index % 251) as u8 + 1);
+        let at = (index * block) as u64;
+        assert_eq!(one.write(at, bytes), Ok(block));
+        assert_eq!(two.write(at, bytes), Ok(block));
+    }
+    // Rewritten in place: the same blocks, counted once.
+    one.write(10, b"rewritten").expect("a write");
+    expected[10..19].copy_from_slice(b"rewritten");
+    // Every extent given back.
+    volume.remove_path("/two").expect("a removal");
+
+    // Long enough to leave the first groups, with a hole before it.
+    let large = volume.create_file("/large").expect("a create");
+    let mut large_expected = vec![0_u8; 24 << 20];
+    for (index, byte) in large_expected.iter_mut().enumerate().skip(1 << 20) {
+        *byte = (index / 4096 % 249) as u8 + 1;
+    }
+    for at in (1 << 20..large_expected.len()).step_by(1 << 16) {
+        let bytes = &large_expected[at..at + (1 << 16)];
+        assert_eq!(large.write(at as u64, bytes), Ok(bytes.len()));
+    }
+    volume
+        .create_symlink("/one", "/host/link")
+        .expect("a symlink");
+    volume.create_device("/host/console", 5, 1).expect("a node");
+    volume.sync().expect("flush what was written to the device");
+
+    let mut whole = vec![0u8; device.block_count() as usize * device.block_size() as usize];
+    for (lba, bytes) in whole.chunks_mut(device.block_size() as usize).enumerate() {
+        device.read_blocks(lba as u64, bytes).expect("read back");
+    }
+    std::fs::write(&out, &whole).expect("leave the volume for e2fsck");
+    std::fs::write(alloc::format!("{out}.one"), &expected).expect("the expected bytes");
+    std::fs::write(alloc::format!("{out}.large"), &large_expected).expect("the expected bytes");
 }

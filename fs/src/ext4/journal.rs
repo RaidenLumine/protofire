@@ -148,12 +148,14 @@ pub(super) fn replay_ext4_journal(
     bgs: &[Ext4BgDescriptor],
 ) -> Result<bool> {
     let journal_inode = read_inode_raw(cache, sb, bgs, EXT4_JOURNAL_INO)?;
-    if journal_inode.size_low == 0 {
+    // An extent-mapped journal is another tool's: a volume that needs it
+    // replayed says so in an incompat bit this driver refuses.
+    if journal_inode.size_low == 0 || journal_inode.has_extents() {
         return Ok(false);
     }
     let block_size = sb.block_size();
     let mut buf = vec![0u8; block_size];
-    let journal_start_block = journal_inode.block_48(0) & 0xFFFF_FFFF;
+    let journal_start_block = journal_inode.block_ptr(0);
     if journal_start_block == 0 {
         return Ok(false);
     }
@@ -386,8 +388,13 @@ impl JournalWriter {
         journal_inode: &Ext4Inode,
         sb: &Ext4Superblock,
     ) -> Option<Self> {
+        // The record format below has no checksums and marks a dirty journal
+        // with its own field, which no other reader would understand.
+        if journal_inode.has_extents() {
+            return None;
+        }
         let fs_block_size = sb.block_size();
-        let journal_start_block = journal_inode.block_48(0) & 0xFFFF_FFFF;
+        let journal_start_block = journal_inode.block_ptr(0);
         if journal_start_block == 0 {
             return None;
         }

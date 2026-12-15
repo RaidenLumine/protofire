@@ -66,6 +66,10 @@ pub(super) const EXT4_FEATURE_INCOMPAT_64BIT: u32 = 0x0080;
 pub(super) const EXT4_FEATURE_INCOMPAT_FLEX_BG: u32 = 0x0200;
 pub(super) const EXT4_FEATURE_INCOMPAT_CASEFOLD: u32 = 0x20000;
 
+/// Incompat feature: the checksum seed is in the superblock rather than
+/// derived from the volume's UUID, so the UUID can change under a mount.
+pub(super) const EXT4_FEATURE_INCOMPAT_CSUM_SEED: u32 = 0x2000;
+
 /// The whole set this driver accepts; anything else in the incompat word is
 /// a volume this driver refuses, because an incompat feature it cannot read
 /// would make every byte it read a guess.
@@ -73,10 +77,34 @@ pub(super) const EXT4_FEATURE_INCOMPAT_SUPPORTED: u32 = EXT4_FEATURE_INCOMPAT_FI
     | EXT4_FEATURE_INCOMPAT_EXTENTS
     | EXT4_FEATURE_INCOMPAT_64BIT
     | EXT4_FEATURE_INCOMPAT_FLEX_BG
-    | EXT4_FEATURE_INCOMPAT_CASEFOLD;
+    | EXT4_FEATURE_INCOMPAT_CASEFOLD
+    | EXT4_FEATURE_INCOMPAT_CSUM_SEED;
 
 /// Compat feature: the volume carries a journal in inode 8.
 pub(super) const EXT4_FEATURE_COMPAT_HAS_JOURNAL: u32 = 0x0004;
+
+/// Compat feature: only two groups, which the superblock names, carry a copy
+/// of it.
+pub(super) const EXT4_FEATURE_COMPAT_SPARSE_SUPER2: u32 = 0x0200;
+
+/// Read-only-compatible features: superblock copies in groups that are powers
+/// of three, five and seven; a checksum and state flags in each group
+/// descriptor; and a CRC32C over every metadata structure, which implies them.
+pub(super) const EXT4_FEATURE_RO_COMPAT_SPARSE_SUPER: u32 = 0x0001;
+pub(super) const EXT4_FEATURE_RO_COMPAT_GDT_CSUM: u32 = 0x0010;
+pub(super) const EXT4_FEATURE_RO_COMPAT_METADATA_CSUM: u32 = 0x0400;
+
+/// Group flags: the inode or the block bitmap was never written, and its
+/// contents are what the group's layout implies.
+pub(super) const EXT4_BG_INODE_UNINIT: u16 = 0x0001;
+pub(super) const EXT4_BG_BLOCK_UNINIT: u16 = 0x0002;
+
+/// `inode.flags` bit: the directory carries a hash index of its names.
+pub(super) const EXT4_INDEX_FL: u32 = 0x1000;
+
+/// How far a fresh 256-byte inode's extra part reaches: the timestamps' high
+/// halves, the creation time, and the high half of the checksum.
+pub(super) const EXT4_EXTRA_ISIZE: u16 = 32;
 
 /// `inode.flags` bit: the file's blocks are mapped by an extent tree.
 pub(super) const EXT4_EXTENTS_FL: u32 = 0x0008_0000;

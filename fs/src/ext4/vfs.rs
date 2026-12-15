@@ -136,8 +136,11 @@ impl super::super::filesystem::FileSystem for Ext4Volume {
         }
 
         // A rename over an existing name drops it first, which is POSIX's
-        // rename-over.
-        if self.fs.walk_path(new_path).is_ok() {
+        // rename-over, unless both names are the one inode already.
+        if let Ok((existing_ino, _)) = self.fs.walk_path(new_path) {
+            if existing_ino == target_ino {
+                return Ok(());
+            }
             self.remove_path(new_path)?;
         }
 
@@ -148,6 +151,12 @@ impl super::super::filesystem::FileSystem for Ext4Volume {
             file_type_code(target_inode.kind()),
         )?;
         self.fs.remove_dir_entry(old_parent_ino, &old_name)?;
+        // A directory knows its parent, and the parent counts it.
+        if target_inode.kind() == NodeKind::Directory && old_parent_ino != new_parent_ino {
+            self.fs.set_dir_parent(target_ino, new_parent_ino)?;
+            self.fs.adjust_links(new_parent_ino, 1)?;
+            self.fs.adjust_links(old_parent_ino, -1)?;
+        }
         self.fs.profiler.inc_renames();
         Ok(())
     }
@@ -186,7 +195,9 @@ impl super::super::filesystem::FileSystem for Ext4Volume {
         }
 
         let ino = self.fs.allocate_inode(EXT4_S_IFDIR | 0o755, 0, 0)?;
+        self.fs.init_directory(ino, parent_ino)?;
         self.fs.add_dir_entry(parent_ino, ino, &name, EXT4_FT_DIR)?;
+        self.fs.adjust_links(parent_ino, 1)?;
         self.fs.profiler.inc_creates();
         Ok(())
     }
@@ -278,6 +289,14 @@ impl super::super::filesystem::FileSystem for Ext4Volume {
         }
 
         self.fs.remove_dir_entry(parent_ino, &name)?;
+        if inode.kind() == NodeKind::Directory {
+            self.fs.adjust_links(parent_ino, -1)?;
+        } else if inode.links_count > 1 {
+            // Another name still holds the file.
+            self.fs.adjust_links(ino, -1)?;
+            self.fs.profiler.inc_deletes();
+            return Ok(());
+        }
         self.fs.free_inode_blocks(ino)?;
         self.fs.free_inode(ino)?;
         self.fs.profiler.inc_deletes();

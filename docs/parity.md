@@ -196,5 +196,8 @@ offsets that omitted `flags`, and `btrfs_inode_item` at one that omitted
 `block_group`, and its own fixtures agreed with every one of them; a
 `mkfs.btrfs` volume is what showed it.  The judges exist because a format is
 proved by the tool that owns it, and ext4's found the driver allocating a
-block that already held somebody's data and writing `i_blocks` as zero.
+block that already held somebody's data and writing `i_blocks` as zero.  The
+ext4 judge also runs the driver on 4 KiB volumes carrying `metadata_csum`,
+`64bit` and extent-mapped, hash-indexed directories, with and without
+`flex_bg`, and requires `e2fsck -fn` to accept what the driver wrote back.
 

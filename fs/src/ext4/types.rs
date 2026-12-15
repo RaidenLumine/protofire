@@ -3,12 +3,11 @@
 //! ext4's on-disk structures, the in-memory forms this driver reads them
 //! into, and the serialisation between the two.
 //!
-//! Every multi-byte field is little-endian on the disk, and the inode's
-//! 256-byte extension fields (`size_high` at `0x6C`, `block_high` at `0x6A`)
-//! are zero when the volume uses 128-byte inodes.  A field read at the wrong
-//! offset would agree with itself all the way through a round trip, which is
-//! why the vectors in the tests are the wire's own bytes and not this
-//! module's writer read back through its own parser.
+//! Every multi-byte field is little-endian on the disk.  A field read at the
+//! wrong offset agrees with itself all the way through a round trip: this
+//! module once kept the owner's high halves where the format keeps the
+//! attribute block, and only a volume another tool made could say so, which is
+//! what `scripts/check-ext4-image.sh` is for.
 
 use alloc::string::String;
 
@@ -18,8 +17,8 @@ use super::constants::*;
 
 // The inode
 
-/// A parsed inode.  The 256-byte extension fields are zero for a volume
-/// whose inodes are 128 bytes.
+/// A parsed inode: the fields this driver reads or changes.  Writing one back
+/// leaves every other byte of its slot alone.
 #[derive(Debug, Clone)]
 pub(super) struct Ext4Inode {
     pub(super) mode: u16,
@@ -42,7 +41,9 @@ pub(super) struct Ext4Inode {
     pub(super) gid_high: u16,
     pub(super) flags: u32,
     pub(super) size_high: u32,
-    pub(super) block_high: [u16; EXT4_TIND_BLOCK + 1],
+    /// Which use of the inode number this is; part of every checksum over
+    /// what the inode owns.
+    pub(super) generation: u32,
 }
 
 impl Ext4Inode {
@@ -87,10 +88,15 @@ impl Ext4Inode {
         self.flags & EXT4_CASEFOLD_FL != 0
     }
 
-    /// The 48-bit block address at slot `idx`, from the two halves the
-    /// format stores it in.
-    pub(super) fn block_48(&self, idx: usize) -> u64 {
-        ((self.block_high[idx] as u64) << 32) | self.block[idx] as u64
+    /// Whether the directory carries a hash index of its names.
+    pub(super) fn has_index(&self) -> bool {
+        self.flags & EXT4_INDEX_FL != 0
+    }
+
+    /// The block pointer at slot `idx`.  It is 32 bits wide on every volume:
+    /// a block past that is only reachable through an extent.
+    pub(super) fn block_ptr(&self, idx: usize) -> u64 {
+        self.block[idx] as u64
     }
 }
 
@@ -102,13 +108,6 @@ impl Ext4Inode {
 pub(super) struct Ext4Superblock {
     pub(super) inodes_count: u32,
     pub(super) blocks_count: u32,
-    // Wire-format fields, parsed and kept for the layout's completeness; the
-    // driver recomputes both counts from the bitmaps when it writes the
-    // superblock back, so it never reads these.
-    #[allow(dead_code)]
-    pub(super) free_blocks_count: u32,
-    #[allow(dead_code)]
-    pub(super) free_inodes_count: u32,
     /// The first block the bitmaps describe.  **1 on a 1 KiB-block volume**
     /// and 0 on every larger block size, which is why it is read rather than
     /// assumed: a block bitmap's bit 0 is this block, not block 0, so block
@@ -127,6 +126,16 @@ pub(super) struct Ext4Superblock {
     pub(super) inode_size: u16,
     pub(super) feature_compat: u32,
     pub(super) feature_incompat: u32,
+    pub(super) feature_ro_compat: u32,
+    /// A group descriptor's width: 32 bytes, or what a `64bit` volume says.
+    pub(super) desc_size: usize,
+    /// Blocks kept after each descriptor table for it to grow into.
+    pub(super) reserved_gdt_blocks: u32,
+    /// The two groups a `sparse_super2` volume keeps its copies in.
+    pub(super) backup_groups: [u32; 2],
+    /// What every checksum but the superblock's starts from, on a volume that
+    /// carries them.
+    pub(super) checksum_seed: Option<u32>,
 }
 
 impl Ext4Superblock {
@@ -137,7 +146,34 @@ impl Ext4Superblock {
 
     /// How many block groups the volume has.
     pub(super) fn block_group_count(&self) -> u32 {
-        self.blocks_count.div_ceil(self.blocks_per_group)
+        (self.blocks_count - self.first_data_block).div_ceil(self.blocks_per_group)
+    }
+
+    /// Whether the descriptors' state flags mean anything.
+    pub(super) fn has_group_flags(&self) -> bool {
+        self.feature_ro_compat
+            & (EXT4_FEATURE_RO_COMPAT_GDT_CSUM | EXT4_FEATURE_RO_COMPAT_METADATA_CSUM)
+            != 0
+    }
+
+    /// Whether `group` begins with a copy of the superblock and descriptors.
+    pub(super) fn group_has_super(&self, group: u32) -> bool {
+        if group == 0 {
+            return true;
+        }
+        if self.feature_compat & EXT4_FEATURE_COMPAT_SPARSE_SUPER2 != 0 {
+            return self.backup_groups.contains(&group);
+        }
+        if group == 1 || self.feature_ro_compat & EXT4_FEATURE_RO_COMPAT_SPARSE_SUPER == 0 {
+            return true;
+        }
+        [3, 5, 7].iter().any(|base| {
+            let mut power: u64 = *base;
+            while power < group as u64 {
+                power *= base;
+            }
+            power == group as u64
+        })
     }
 
     /// The group that owns `ino`, which counts from one.
@@ -168,6 +204,16 @@ pub(super) struct Ext4BgDescriptor {
     pub(super) bg_free_blocks_count: u16,
     pub(super) bg_free_inodes_count: u16,
     pub(super) bg_used_dirs_count: u16,
+    /// The `EXT4_BG_*` state flags, zero on a volume that has none.
+    pub(super) bg_flags: u16,
+    /// How many inodes at the table's end were never used, which a checker
+    /// does not read.
+    pub(super) bg_itable_unused: u16,
+    /// Whether this mount wrote the bitmap, so its checksum is due at the next
+    /// flush.  Kept rather than computed at each write: one file's blocks
+    /// change one bitmap thousands of times.
+    pub(super) block_bitmap_dirty: bool,
+    pub(super) inode_bitmap_dirty: bool,
 }
 
 // The extent tree
@@ -192,11 +238,6 @@ pub(super) struct Ext4Extent {
 }
 
 impl Ext4Extent {
-    /// The run's length, in blocks.
-    pub(super) fn len(&self) -> u16 {
-        self.ee_len
-    }
-
     /// The run's 48-bit physical start block.
     pub(super) fn start_block(&self) -> u64 {
         ((self.ee_start_hi as u64) << 32) | self.ee_start_lo as u64
@@ -231,8 +272,9 @@ pub(super) struct Ext4DirEntry {
 
 // Parsing and serialisation
 
-/// Parse a raw inode, 128 or 256 bytes, into an [`Ext4Inode`].
-pub(super) fn read_ext4_inode(raw: &[u8], inode_size: u16) -> Ext4Inode {
+/// Parse a raw inode into an [`Ext4Inode`].  Every field is in the first 128
+/// bytes, which every inode size has.
+pub(super) fn read_ext4_inode(raw: &[u8]) -> Ext4Inode {
     let mode = u16::from_le_bytes([raw[0], raw[1]]);
     let uid = u16::from_le_bytes([raw[2], raw[3]]);
     let size_low = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]);
@@ -249,24 +291,6 @@ pub(super) fn read_ext4_inode(raw: &[u8], inode_size: u16) -> Ext4Inode {
         *item = u32::from_le_bytes([raw[off], raw[off + 1], raw[off + 2], raw[off + 3]]);
     }
 
-    let osd2_start = 40 + (EXT4_TIND_BLOCK + 1) * 4;
-    let uid_high = u16::from_le_bytes([raw[osd2_start + 4], raw[osd2_start + 5]]);
-    let gid_high = u16::from_le_bytes([raw[osd2_start + 6], raw[osd2_start + 7]]);
-
-    // The 256-byte extension fields, which are zero for 128-byte inodes:
-    // `size_high` lives at 0x6C and the `block_high` halves at 0x6A.
-    let (size_high, block_high) = if inode_size >= 256 {
-        let size_high = u32::from_le_bytes([raw[0x6C], raw[0x6D], raw[0x6E], raw[0x6F]]);
-        let mut block_high = [0_u16; EXT4_TIND_BLOCK + 1];
-        for (i, item) in block_high.iter_mut().enumerate().take(EXT4_TIND_BLOCK + 1) {
-            let off = 0x6A + i * 2;
-            *item = u16::from_le_bytes([raw[off], raw[off + 1]]);
-        }
-        (size_high, block_high)
-    } else {
-        (0, [0_u16; EXT4_TIND_BLOCK + 1])
-    };
-
     Ext4Inode {
         mode,
         uid,
@@ -278,11 +302,11 @@ pub(super) fn read_ext4_inode(raw: &[u8], inode_size: u16) -> Ext4Inode {
         links_count,
         blocks_lo: u32::from_le_bytes([raw[0x1C], raw[0x1D], raw[0x1E], raw[0x1F]]),
         block,
-        uid_high,
-        gid_high,
+        uid_high: u16::from_le_bytes([raw[0x78], raw[0x79]]),
+        gid_high: u16::from_le_bytes([raw[0x7A], raw[0x7B]]),
         flags,
-        size_high,
-        block_high,
+        size_high: u32::from_le_bytes([raw[0x6C], raw[0x6D], raw[0x6E], raw[0x6F]]),
+        generation: u32::from_le_bytes([raw[0x64], raw[0x65], raw[0x66], raw[0x67]]),
     }
 }
 
