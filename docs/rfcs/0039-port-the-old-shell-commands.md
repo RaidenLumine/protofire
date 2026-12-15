@@ -25,13 +25,17 @@ It is a plan in six phases.  Phase 1 and part of phase 2 and 4 have landed:
   `mount`, `umount`, `df`, `du`, `find`, `diff`, `uname`, `uptime`, `sysinfo`,
   `history`, `alias`, `unalias`, `export`, `shift`, `read`, `source`, `clear`,
   `sleep`, `test`; variables (`$NAME`, `${NAME}`, `$?`, `$#`, `$1`..`$4`,
-  `$*`, `$@`), alias expansion, and the `if`/`for`/`while`/`until` control
-  flow with multi-line continuation.  The session is quiet: RFC 0040's per-pid
-  bit keeps the kernel's per-call lines out of it.
-- **Not landed:** glob expansion, the extraction of the core into its own
-  crate, and the `brk` heap.  The shell has no allocator yet, so the text
-  commands read a 1K buffer and `diff`/`find`/`du` stream or share one path
-  buffer instead of allocating.
+  `$*`, `$@`), alias expansion, glob expansion (`*`, `?`, `[...]`), the
+  `if`/`for`/`while`/`until` control flow with multi-line continuation, the
+  `shell-core` crate (line syntax, history, language state, catalog, glob) with
+  its host tests, and the shell's `brk`-grown heap that `source` allocates
+  from.  The session is quiet: RFC 0040's per-pid bit keeps the kernel's
+  per-call lines out of it.
+- **Not landed:** the `Sys` trait and `Context` rewrite of the command table in
+  this design.  The command handlers still live in `apps/shell/src/commands.rs`
+  because they call ring-3 wrappers; only the language and its host-testable
+  state moved into the crate.  The hot paths still use fixed buffers because
+  they run on a one-page stack.
 
 
 ## Motivation

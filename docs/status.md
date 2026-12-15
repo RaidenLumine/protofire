@@ -1721,7 +1721,7 @@ piped
 the echo's sink was the pipe.
 
 **History is the line editing a log console can show.**  The shell keeps the
-last eight lines it ran in `apps/shell/src/history.rs`, oldest first, a full
+last eight lines it ran in `libs/shell-core/src/history.rs`, oldest first, a full
 array dropping its oldest by copying down; `up` names the line before the one
 on screen, `down` the one after, and Ctrl-U forgets the line being typed.  A
 recall puts the line's bytes in the buffer, where backspace and typing reach
@@ -1855,7 +1855,7 @@ copy.  Measured on riscv64, where the faulting form of the same resolve killed
 the kernel with a write to a stack address and this form resolves the same page
 the way the aarch64 fault path always has.
 
-Its syntax lives in `apps/shell/src/line.rs`, beside the layout table and for the
+Its syntax lives in `libs/shell-core/src/line.rs`, beside the layout table and for the
 same reason: what turns typed bytes into words is a program's decision, and a
 parser is testable without a boot.  Eleven host tests run in a second, and the
 interesting one is the defect that made the module.  A command's argument is the
@@ -2245,7 +2245,7 @@ the line evidence that a byte reached the guest. It does not claim to test a
 person's terminal: the keys and their timing are fixed. A runner can decline
 this boot with `VERIFY_NO_SHELL=1`, printed as a decline in the p3 log.
 
-The shell's builtins are the table in `apps/shell/src/catalog.rs`, and `help`
+The shell's builtins are the table in `libs/shell-core/src/catalog.rs`, and `help`
 prints that table: `help`, `exit`, `echo`, `pwd`, `cd`, `env`, `true`, `false`,
 `ls`, `cat`, `mkdir`, `rm`, `touch`, `mv`, `cp`, `stat`, `head`, `tail`, `wc`,
 `grep`, `sort`, `uniq`, `hexdump`, `ps`, `kill`, `dmesg`, `mount`, `umount`,
@@ -2254,15 +2254,23 @@ prints that table: `help`, `exit`, `echo`, `pwd`, `cd`, `env`, `true`, `false`,
 `if`/`then`/`elif`/`else`/`fi`, `for`/`in`/`do`/`done` and
 `while`/`until`/`do`/`done` are syntax, listed after the commands; a block
 spans lines with a `> ` continuation prompt, expands `$NAME`, `$?`, `$#`,
-`$1`..`$4` and `$*`, and aliases expand at the command word.  A line carries
-`;`, `&&` and `||`, one `|` and one `<`/`>`/`>>`; a quoted run is one
-argument, and the words reach a command as an argv.
-The gate types a workflow rather than four lines: it makes a directory, writes
-the token into a file with a redirection, reads it back with `cat`, `ls`,
-`grep` and `wc`, answers `stat`, `df`, `uname`, `ps` and `find`, exercises
-`export`, `alias`, `if`, `for`, a multi-line `if` and `source`, removes it,
-and exits.  The shell sets `SetDiagnosticQuiet` for its own pid (RFC 0040), so
-the kernel's per-call lines stay out of the session.
+`$1`..`$4` and `$*`, aliases expand at the command word, and unquoted glob
+words expand (`*`, `?`, `[...]`) against their directory.  The pure half
+(line syntax, history, language state, catalog and glob matching) lives in
+`libs/shell-core` with host tests; `apps/shell` owns the line editor's byte
+source, the terminal, the command handlers, the heap and the loop.  The heap
+is a bump allocator over `brk` pages, and `source` allocates its file buffer
+from it.  A line carries `;`, `&&` and `||`, one `|` and one `<`/`>`/`>>`; a
+quoted run is one argument, and the words reach a command as an argv.
+Path calls other than `Open` now resolve a relative path against the process's
+current directory, so `cd /tmp/g` makes `ls`, `stat`, `read_dir` and glob
+expansion read `/tmp/g` and not `/`.  The gate types a workflow rather than
+four lines: it makes a directory, writes the token into a file with a
+redirection, reads it back with `cat`, `ls`, `grep` and `wc`, answers `stat`,
+`df`, `uname`, `ps`, `find` and a glob, exercises `export`, `alias`, `if`,
+`for`, a multi-line `if` and `source`, removes it, and exits.  The shell sets
+`SetDiagnosticQuiet` for its own pid (RFC 0040), so the kernel's per-call
+lines stay out of the session.
 
 Every machine with an image offers it, because every machine has a UART. QEMU
 carries the terminal's bytes to that UART, and the receive path is the
