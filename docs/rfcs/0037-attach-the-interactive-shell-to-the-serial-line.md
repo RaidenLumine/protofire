@@ -12,9 +12,9 @@ line**, the way a QEMU terminal has always carried them, instead of from the
 monitor's `sendkey`.  Three pieces make that real: a UART receive path in each
 architecture's serial driver, a `ReadSerial` call that hands a program the
 bytes the terminal sent, and a resident shell that reads them, echoes them and
-edits its line in the program.  `just run-<machine>` and `just shell-<machine>`
-then start the image with QEMU's serial port on this terminal, so a person
-types at the guest rather than at the monitor.
+edits its line in the program.  `just shell-<machine>` then starts the image
+with QEMU's serial port on this terminal, so a person types at the guest
+rather than at the monitor.
 
 The shipped boot, its self-checks, every gate row and `ReadConsole`'s
 contract stay exactly as they are.
@@ -128,10 +128,9 @@ a shell that exits returns the terminal to the host.  A machine with a
 keyboard keeps the old monitor path for the gate's scripted boots; the
 interactive path no longer needs a keyboard at all.
 
-`just run-<machine>` becomes that interactive boot on every machine with an
-image.  The log-streaming boot it used to be moves to `just boot-<machine>`,
-which is what `xtask run` still is.  `just shell-<machine>` keeps its name as
-the explicit spelling of the same thing for one machine.
+`just shell-<machine>` is that interactive boot on every machine with an
+image.  The log-streaming boot is `just run-<machine>`, which is what `xtask
+run` still is.
 
 `check-shell` writes its script to QEMU's stdin after the ready line instead
 of typing it through the monitor, and p3 runs it for every bootable machine
@@ -169,8 +168,8 @@ A new number, 204, is appended; no number moves and no existing call changes
 its arguments or its answer.  `PUBLIC_SYSCALL_COUNT` grows by one, which a
 program built against the old count satisfies because the rule is that a
 program's count must not exceed the kernel's.  The boot images, their
-self-checks and every gate row are unchanged; a `boot-<machine>` run is
-byte-for-byte the old `run-<machine>`.
+self-checks and every gate row are unchanged; a `just run-<machine>` boot is
+byte-for-byte the old log-streaming one.
 
 ## How this is proven
 
@@ -184,7 +183,7 @@ byte-for-byte the old `run-<machine>`.
   interactive image, writes `help`, `echo <token>`, `pwd` and `exit` to its
   serial stdin, and requires the guest's own answer to each plus the two
   ending rows.  `VERIFY_NO_SHELL=1` declines it and prints that it did.
-- A manual `just run-x86_64` session shows a `$ ` prompt, echoes each
+- A manual `just shell-x86_64` session shows a `$ ` prompt, echoes each
   keystroke, erases a mistyped byte, runs `help`, `pwd` and `exit`, and
   returns the terminal when the shell exits.  The same session on aarch64 and
   riscv64 is the evidence that the serial path is the machine's and not

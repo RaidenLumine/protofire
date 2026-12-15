@@ -292,7 +292,7 @@ fn run_serial_shell() {
     // erase: the console is also mirrored into the framebuffer, whose text
     // grid does not parse an escape sequence and panicked once the clear's
     // four bytes pushed it past its last cell.  A person scrolls their own
-    // terminal; `just boot-<m>` is the log without a prompt.
+    // terminal; `just run-<m>` is the log without a prompt.
     arch_write(b"protofire: interactive shell ready\n");
     let mut line = [0u8; LINE_BYTES];
     let mut history = crate::history::History::new();

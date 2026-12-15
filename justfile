@@ -25,7 +25,8 @@
 # recipes, `.PHONY` and `help` still agreed.  Here the gate is
 # `cargo xtask check-justfile`: it refuses a recipe that takes a parameter,
 # spans lines or carries shell syntax, and it refuses an alias whose xtask
-# subcommand or machine is missing or unknown.
+# subcommand or machine is missing or unknown, or whose name does not match
+# the command and machine it runs.
 
 # List the recipes.
 default:
@@ -83,22 +84,6 @@ build-aarch64:
 build-riscv64:
     cargo run --offline --quiet -p xtask -- build --machine riscv64
 
-# Boot the x86_64 image and keep its serial output, without a terminal.
-boot-x86_64:
-    cargo run --offline --quiet -p xtask -- run --machine x86_64
-
-# Boot the aarch64 image (QEMU's -kernel path) and keep its serial output.
-boot-aarch64:
-    cargo run --offline --quiet -p xtask -- run --machine aarch64
-
-# Boot the riscv64 image (through OpenSBI) and keep its serial output.
-boot-riscv64:
-    cargo run --offline --quiet -p xtask -- run --machine riscv64
-
-# Boot the riscv64 image on the AIA machine and keep its serial output.
-boot-riscv64-aia:
-    cargo run --offline --quiet -p xtask -- run --machine riscv64-aia
-
 # Type-check the whole workspace for the host.
 check:
     cargo check --offline --workspace
@@ -119,20 +104,36 @@ check-riscv64:
 check-riscv64-aia:
     cargo run --offline --quiet -p xtask -- check --machine riscv64-aia
 
-# Boot x86_64 and type at its shell, over the serial line.
+# Boot the x86_64 image and keep its serial output, without a terminal.
 run-x86_64:
+    cargo run --offline --quiet -p xtask -- run --machine x86_64
+
+# Boot the aarch64 image (QEMU's -kernel path) and keep its serial output.
+run-aarch64:
+    cargo run --offline --quiet -p xtask -- run --machine aarch64
+
+# Boot the riscv64 image (through OpenSBI) and keep its serial output.
+run-riscv64:
+    cargo run --offline --quiet -p xtask -- run --machine riscv64
+
+# Boot the riscv64 image on the AIA machine and keep its serial output.
+run-riscv64-aia:
+    cargo run --offline --quiet -p xtask -- run --machine riscv64-aia
+
+# Boot x86_64 and type at its shell, over the serial line.
+shell-x86_64:
     cargo run --offline --quiet -p xtask -- shell --machine x86_64
 
 # Boot aarch64 and type at its shell, over the serial line.
-run-aarch64:
+shell-aarch64:
     cargo run --offline --quiet -p xtask -- shell --machine aarch64
 
 # Boot riscv64 and type at its shell, over the serial line.
-run-riscv64:
+shell-riscv64:
     cargo run --offline --quiet -p xtask -- shell --machine riscv64
 
 # Boot the riscv64 AIA machine and type at its shell, over the serial line.
-run-riscv64-aia:
+shell-riscv64-aia:
     cargo run --offline --quiet -p xtask -- shell --machine riscv64-aia
 
 # Boot x86_64 and round-trip its USB stick; see tools/xtask/src/hotplug.rs.

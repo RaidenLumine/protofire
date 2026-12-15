@@ -47,8 +47,8 @@ pacman -S qemu-system-x86 qemu-system-arm qemu-system-misc
 
 ```sh
 just build-x86_64     # the image, into target/x86_64-unknown-none/debug/bootloader
-just run-x86_64       # boot it and type at its shell, over the serial line
-just boot-x86_64      # boot it and keep the serial output, without a terminal
+just run-x86_64       # boot it and keep the serial output, without a terminal
+just shell-x86_64     # boot it and type at its shell, over the serial line
 just check-x86_64     # boot it and require what it prints
 ```
 
@@ -56,7 +56,8 @@ just check-x86_64     # boot it and require what it prints
 anything with an argument or a conditional lives in `tools/xtask`, which is Rust
 so that its assertions can be tested without an emulator.  `cargo xtask
 check-justfile`, run by the gate, refuses a recipe that breaks that rule or
-omits or misspells the xtask subcommand or machine it runs.  Nothing in the gate
+omits or misspells the xtask subcommand or machine it runs, or misnames the
+recipe.  Nothing in the gate
 *needs* `just`, `scripts/verify.sh` is what a gate actually runs.
 
 ### A first change

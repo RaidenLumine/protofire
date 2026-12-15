@@ -2205,7 +2205,7 @@ on x86_64, aarch64, riscv64 and riscv64-aia.
 
 ## The interactive shell boot
 
-`just run-x86_64`, spelled `cargo run --offline --quiet -p xtask -- shell
+`just shell-x86_64`, spelled `cargo run --offline --quiet -p xtask -- shell
 --machine x86_64`, builds an image with the shell at the kernel's
 first-program path and gives the terminal to it. The terminal is **QEMU's
 serial port**: `-serial stdio` puts this terminal in raw mode, and the guest
@@ -2218,7 +2218,7 @@ lines land above the prompt, and then writes its prompt with
 `WriteConsole`: a line of its own, not the kernel log's line, so the `$ ` and
 each echoed byte appear as they are typed rather than with the Enter that ends
 the line (RFC 0038).  The log file keeps every boot line, and
-`just boot-<machine>` shows them without a terminal.  A session looks like a
+`just run-<machine>` shows them without a terminal.  A session looks like a
 terminal, because the program owns the echo and the editing (RFC 0037):
 
 ```
@@ -2234,8 +2234,7 @@ protofire: address spaces reaped 4, 131072 frame(s) free
 
 The shipped boot, `init`, the supervisor and every gate row are unchanged: the
 spawned shell keeps `ReadConsole`, the PS/2 scancodes and its one-second idle
-budget. `just boot-<machine>` is the old log-streaming `run`, without a
-terminal.
+budget. `just run-<machine>` is the log-streaming boot, without a terminal.
 
 The gate is `cargo run --offline --quiet -p xtask -- check-shell --machine
 <m>`, one step of p3 per bootable machine. It writes its script to the serial

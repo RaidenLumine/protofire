@@ -367,9 +367,11 @@ fn check_xtask_alias(
         ));
         return;
     };
-    if name != subcommand && !name.ends_with(&format!("-{canonical}")) {
+    let expected = format!("{subcommand}-{canonical}");
+    if name != subcommand && name != expected {
         offences.push(format!(
-            "{subject} has a machine suffix that disagrees with `--machine {machine}`"
+            "{subject} does not match xtask subcommand `{subcommand}` and machine \
+             `{canonical}`; name the recipe `{subcommand}` or `{expected}`"
         ));
     }
     if canonical != machine {
@@ -491,6 +493,14 @@ mod tests {
         let error = refusal(
             "build-aarch64:\n    cargo run --offline --quiet -p xtask -- build --machine x86_64\n",
         );
-        assert!(error.contains("machine suffix"), "{error}");
+        assert!(error.contains("build-x86_64"), "{error}");
+    }
+
+    #[test]
+    fn a_recipe_named_for_another_subcommand_is_refused() {
+        let error = refusal(
+            "boot-x86_64:\n    cargo run --offline --quiet -p xtask -- run --machine x86_64\n",
+        );
+        assert!(error.contains("run-x86_64"), "{error}");
     }
 }
