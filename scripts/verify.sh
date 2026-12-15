@@ -4,41 +4,41 @@
 #
 # ## The tiers
 #
-# p0 is what a change cannot land without: formatting, the source and document
+# RFC 0041 makes p0 the daily floor and moves the expensive steps up.  The
+# tiers accumulate: each runs everything below it and adds its own, and moving
+# a check to a later tier never makes it optional or weaker.
+#
+# p0 is the daily floor and the default: formatting, the source and document
 # invariants (headers, punctuation, markers, citations, licences, inventory,
-# maintainers, RFCs and commits), every crate's tests and doc links, the
-# justfile's one-line alias rule, and builds of the workspace and the kernel
-# for every target.  It is fast because it does not boot anything.
+# maintainers, RFCs and commits), the justfile's one-line alias rule, every
+# crate's tests, the six ratchet scripts, and the x86_64 kernel build.  It omits
+# rustdoc and clippy because each rebuilds the workspace in a different mode.
 #
-# p1 adds the boot: every machine with an image is started under QEMU, each
-# image's own required lines are checked, and the x86_64 stick is unplugged and
-# comes back.  A tree that compiles and never runs is a tree whose boot path has
-# not been exercised since the last change to it, and every defect this project
-# has found in its own boot path was found by a boot.
+# p1 is the static release tier: cargo doc, clippy in every configuration the
+# tree builds (host and target, every declared feature), and the other two
+# kernel targets.  CI runs this tier.
 #
-# p2 is the five checks: architecture fan-out, layering, per-crate test counts,
-# and the repository's own integrity in both directions (nothing ignored is
-# tracked, nothing written is hidden by an ignore rule).
+# p2 is the boot release tier: every machine with an image is started under
+# QEMU and required to print its lines, the x86_64 stick is unplugged and comes
+# back, the four-CPU load boots run, and the interactive shell boot types its
+# script at each machine.  A tree that compiles and never runs is a tree whose
+# boot path has not been exercised since the last change to it, and every
+# defect this project has found in its own boot path was found by a boot.
 #
-# p3 is the release floor.  It is p2 plus clippy in every configuration the
-# tree builds, host and target alike, including each crate's declared
-# features, it boots all four images (three architectures, with riscv64 twice),
-# and it runs the foreign judges: one per format, each mounting a volume the
-# format's own tool made and handing the result to that tool's checker.
-#
-# The previous tree learned this the expensive way: a gate nobody runs is a gate
-# that rots, and one that runs everything is a gate people learn to skip.  The
-# tiers are chosen so that the common case, a change to one crate, is answered
-# by p0 in seconds, and the release answer is one command.
+# p3 is the full release floor: p2 plus the foreign judges, one per format,
+# each mounting a volume the format's own tool made and handing the result to
+# that tool's checker.
 #
 # Usage:
-#   sh scripts/verify.sh            # p0
-#   sh scripts/verify.sh p1         # p0 + the boot
+#   sh scripts/verify.sh            # p0, the daily floor
+#   sh scripts/verify.sh p1         # p0 + static release checks
+#   sh scripts/verify.sh p2         # p1 + every boot
+#   sh scripts/verify.sh p3         # p2 + the foreign judges
 #   VERIFY_TIER=p3 sh scripts/verify.sh
-#   VERIFY_NO_BOOT=1 sh scripts/verify.sh p3   # the floor without an image
+#   VERIFY_NO_BOOT=1 sh scripts/verify.sh p2   # the boot tier without images
+#   VERIFY_NO_LOAD=1 sh scripts/verify.sh p2   # the boot tier without load boots
+#   VERIFY_NO_SHELL=1 sh scripts/verify.sh p2  # the boot tier without shell boots
 #   VERIFY_NO_JUDGES=1 sh scripts/verify.sh p3 # the floor without a foreign judge
-#   VERIFY_NO_LOAD=1 sh scripts/verify.sh p3   # the floor without the load boot
-#   VERIFY_NO_SHELL=1 sh scripts/verify.sh p3  # the floor without the shell boot
 #   VERIFY_TIMING=1 sh scripts/verify.sh p3    # print elapsed seconds at each step
 
 set -eu
@@ -58,9 +58,11 @@ case "$VERIFY_TIER" in
         ;;
 esac
 
-# The machines every tier builds.  A kernel that compiles for one architecture
-# and not the others is a kernel whose architecture split is not finished, and
-# the failure is cheapest to find here.
+# The machines the static release tier lints and builds.  p0 builds x86_64 once
+# to keep the bare-metal path honest; p1 lints all three and builds the other
+# two.  A kernel that compiles for one architecture and not the others is a
+# kernel whose architecture split is not finished, and the failure is cheapest
+# to find here.
 MACHINES="x86_64-unknown-none aarch64-unknown-none riscv64gc-unknown-none-elf"
 
 # The machines with an image that boots, which is a subset of the ones that
@@ -76,27 +78,26 @@ MACHINES="x86_64-unknown-none aarch64-unknown-none riscv64gc-unknown-none-elf"
 # whole AIA path implemented rather than verified.
 BOOTABLE_MACHINES="x86_64 aarch64 riscv64 riscv64-aia"
 
-# A caller can decline the boot, and the line p1 prints when it does is the
+# A caller can decline the boot, and the line p2 prints when it does is the
 # difference between "the boot passed" and "the boot did not run".  A gate that
 # boots has to keep that distinction visible: a log with no image in it and a
 # log with a passing image in it otherwise read the same, and the second is the
-# one a reader assumes.  `scripts/ci.sh` is the caller that sets this, because a
-# CI runner may have no QEMU and no `/dev/kvm`; a person on the development host
-# runs p3 without it.
+# one a reader assumes.  A runner may have no QEMU and no `/dev/kvm`, so a
+# caller can decline the boot; the development host runs p2 and p3 without it.
 NO_BOOT="${VERIFY_NO_BOOT:-0}"
 
 # The foreign judges are declined the same way the boot is, and for the same
 # reason: they need tools a runner does not install.  The variable is read
-# here so `run_p3` can name it, and `scripts/ci.sh` is the caller that sets it.
+# here so `run_p3` can name it; a development host runs the judges without it.
 NO_JUDGES="${VERIFY_NO_JUDGES:-0}"
 
 # The load boot is declined the same way: it runs four machines for minutes,
-# which a runner may not spare.  The p3 line it prints names the decline, so a
-# green gate that never ran a load is not read as one that did.
+# which a runner may not spare.  The p2 line it prints names the decline, so a
+# green run that never ran a load is not read as one that did.
 NO_LOAD="${VERIFY_NO_LOAD:-0}"
 
 # The interactive shell boot needs the same QEMU and keyboard as the load
-# boot, so a runner declines it the same way.  A local p3 runs it: unlike the
+# boot, so a runner declines it the same way.  A local p2 runs it: unlike the
 # other boot steps it asserts a person-facing path, and a gate that never ran
 # it could call a broken shell implemented.
 NO_SHELL="${VERIFY_NO_SHELL:-0}"
@@ -269,76 +270,16 @@ run_p0() {
     cargo run --offline --quiet -p xtask -- check-justfile \
         || fail "the justfile breaks its one-line alias rule or omits an xtask command or machine"
 
-    # The same question one level in: a doc comment that names an item the
-    # crate does not have is a reader sent somewhere that is not there, and
-    # `cargo doc` is what knows.  It denies `rustdoc::broken_intra_doc_links`
-    # through `RUSTDOCFLAGS`, because a warning a run tolerates is a warning
-    # nobody reads.
-    step "cargo doc --workspace"
-    RUSTDOCFLAGS="-D warnings" cargo doc --offline --workspace --no-deps \
-        || fail "a doc comment links to an item the crate does not have"
-
-    step "cargo build --workspace"
-    cargo build --offline --workspace || fail "the workspace does not build"
-
-    for machine in $MACHINES; do
-        step "cargo build -p kernel --target $machine"
-        cargo build --offline -p kernel --target "$machine" \
-            || fail "the kernel does not build for $machine"
-    done
-
     step "cargo test --workspace"
     # `--workspace` runs each crate's own tests, which is the point of the
     # crate split: a failure names the crate that caused it.
     cargo test --offline --workspace || fail "a crate's tests failed"
-}
 
-run_p1() {
-    run_p0
-
-    # Every machine whose image this tree can boot is booted here, not just the
-    # one whose console printed first.
-    #
-    # This is the rule the tree keeps relearning: a machine's boot is either
-    # exercised or it is not, and a machine that is only built has never had an
-    # instruction fetched from it.  aarch64 printed four lines and stopped after
-    # the heap, and a gate that booted only x86_64 called that green, so p1 now
-    # boots each machine that has an image, and riscv64 is added when it has
-    # one rather than when someone remembers.
-    if [ "$NO_BOOT" = "1" ]; then
-        step "boot declined (VERIFY_NO_BOOT=1)"
-        printf 'verify[%s]: boot declined (VERIFY_NO_BOOT=1), this run did not start an image\n' \
-            "$VERIFY_TIER"
-    else
-        for machine in $BOOTABLE_MACHINES; do
-            step "cargo xtask check --machine $machine"
-            # The check default is sixty seconds, and the boot source records
-            # that window losing one run in seven (tools/xtask/src/build.rs).
-            # A longer window lets this gate finish the assertions it already
-            # makes; it does not make any one of them weaker.
-            cargo run --offline --quiet -p xtask -- check --machine "$machine" \
-                --timeout 180 \
-                || fail "the $machine image did not print its required lines"
-        done
-        # The unplug, and the device that comes back.
-        #
-        # Its own boot rather than a step of `check`, because it cannot be one:
-        # a removal during a boot compacts the block-device list under the
-        # programs that read it, and waiting for the boot's lines instead leaves
-        # a halted machine with no tick to drain the controller's event ring.
-        # Measured both ways; `tools/xtask/src/hotplug.rs` states it in full.
-        #
-        # Only the machine with an xHCI controller has a stick to pull, and only
-        # it has the bus.  The command answers an error on any other machine,
-        # which is why the loop names one rather than asking each in turn.
-        step "cargo xtask hotplug --machine x86_64"
-        cargo run --offline --quiet -p xtask -- hotplug --machine x86_64 \
-            || fail "the x86_64 machine did not survive an unplug and a re-insertion"
-    fi
-}
-
-run_p2() {
-    run_p1
+    # One bare-metal target keeps the kernel's own path honest without paying
+    # for all three targets on every edit; p1 builds the other two.
+    step "cargo build -p kernel --target x86_64-unknown-none"
+    cargo build --offline -p kernel --target x86_64-unknown-none \
+        || fail "the kernel does not build for x86_64-unknown-none"
 
     # The architecture census: a `target_arch` gate outside `arch/` is a place a
     # fourth machine has to be taught, and nothing else in the build notices one.
@@ -384,8 +325,16 @@ run_p2() {
         || fail "the absent-module list names a module this tree has"
 }
 
-run_p3() {
-    run_p2
+run_p1() {
+    run_p0
+
+    # The two checks that need a different compiler mode.  RFC 0041 moved them
+    # out of the daily floor because rustdoc and clippy each rebuild the
+    # workspace, but kept them in the static release tier because each has
+    # found a defect no other step here finds.
+    step "cargo doc --workspace"
+    RUSTDOCFLAGS="-D warnings" cargo doc --offline --workspace --no-deps \
+        || fail "a doc comment links to an item the crate does not have"
 
     # A feature branch no build enables is dead code that still looks like a
     # capability.  Compiling every declared feature here is what keeps the
@@ -401,6 +350,59 @@ run_p3() {
         cargo clippy --offline -p kernel --target "$machine" --all-features -- -D warnings \
             || fail "clippy for $machine"
     done
+
+    # p0 builds x86_64 once; the static release tier builds every kernel the
+    # tree claims, so a machine that stopped compiling aarch64 or riscv64 cannot
+    # hide behind the daily floor.
+    for machine in aarch64-unknown-none riscv64gc-unknown-none-elf; do
+        step "cargo build -p kernel --target $machine"
+        cargo build --offline -p kernel --target "$machine" \
+            || fail "the kernel does not build for $machine"
+    done
+}
+
+run_p2() {
+    run_p1
+
+    # Every machine whose image this tree can boot is booted here, not just the
+    # one whose console printed first.
+    #
+    # This is the rule the tree keeps relearning: a machine's boot is either
+    # exercised or it is not, and a machine that is only built has never had an
+    # instruction fetched from it.  aarch64 printed four lines and stopped after
+    # the heap, and a gate that booted only x86_64 called that green, so p2 now
+    # boots each machine that has an image, and riscv64 is added when it has
+    # one rather than when someone remembers.
+    if [ "$NO_BOOT" = "1" ]; then
+        step "boot declined (VERIFY_NO_BOOT=1)"
+        printf 'verify[%s]: boot declined (VERIFY_NO_BOOT=1), this run did not start an image\n' \
+            "$VERIFY_TIER"
+    else
+        for machine in $BOOTABLE_MACHINES; do
+            step "cargo xtask check --machine $machine"
+            # The check default is sixty seconds, and the boot source records
+            # that window losing one run in seven (tools/xtask/src/build.rs).
+            # A longer window lets this gate finish the assertions it already
+            # makes; it does not make any one of them weaker.
+            cargo run --offline --quiet -p xtask -- check --machine "$machine" \
+                --timeout 180 \
+                || fail "the $machine image did not print its required lines"
+        done
+        # The unplug, and the device that comes back.
+        #
+        # Its own boot rather than a step of `check`, because it cannot be one:
+        # a removal during a boot compacts the block-device list under the
+        # programs that read it, and waiting for the boot's lines instead leaves
+        # a halted machine with no tick to drain the controller's event ring.
+        # Measured both ways; `tools/xtask/src/hotplug.rs` states it in full.
+        #
+        # Only the machine with an xHCI controller has a stick to pull, and only
+        # it has the bus.  The command answers an error on any other machine,
+        # which is why the loop names one rather than asking each in turn.
+        step "cargo xtask hotplug --machine x86_64"
+        cargo run --offline --quiet -p xtask -- hotplug --machine x86_64 \
+            || fail "the x86_64 machine did not survive an unplug and a re-insertion"
+    fi
 
     # The load boot: one native program on four CPUs, with a per-case verdict
     # and watchdog instead of a score.  It is a separate step with a longer
@@ -437,6 +439,10 @@ run_p3() {
                 || fail "the interactive shell did not pass on $machine"
         done
     fi
+}
+
+run_p3() {
+    run_p2
 
     # The foreign judges: one per format, each mounting a volume the format's
     # own tool made and handing the result to that tool's checker.
@@ -446,15 +452,15 @@ run_p3() {
     # `mkfs.btrfs`, `mke2fs`, `xorriso` -- so a tier that ran them would fail
     # on a machine that has no exfatprogs, and a gate that fails for a reason
     # the tree cannot fix is a gate people stop reading.  p3 is the floor a
-    # contributor runs on the host where those tools are installed, and the
-    # next paragraph is what a host without them does.
+    # contributor runs on the host where those tools are installed, and
+    # `VERIFY_NO_JUDGES=1` is what a host without them declines.
     #
     # `VERIFY_NO_JUDGES=1` declines them, the way `VERIFY_NO_BOOT=1` declines
     # the image, and it prints a line so a green run cannot be mistaken for a
-    # run that judged anything.  `scripts/ci.sh` sets it: a runner installs no
-    # exfatprogs, and the alternative -- a check that skipped itself quietly
-    # when its tool was missing -- is the shape every one of these scripts'
-    # headers argues against.
+    # run that judged anything.  A runner installs no exfatprogs, and the
+    # alternative -- a check that skipped itself quietly when its tool was
+    # missing -- is the shape every one of these scripts' headers argues
+    # against; a development host runs p3 with the tools installed.
     #
     # Why they belong in a tier at all, and the reason this was not obvious:
     # `scripts/check-exfat-image.sh` found five exFAT defects that its own

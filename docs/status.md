@@ -46,7 +46,7 @@ clippy and to each kernel target, so no recipe has to name a flag any more.
 Default builds are unchanged; the two xHCI flags are compiled and linted, never
 enabled in a boot, because booting them deliberately breaks the driver.
 
-Kept flags, each with the reason it earns a p3 pass:
+Kept flags, each with the reason it earns a static release pass:
 
 - `perf_baseline`: the device-command counters are the only measurement that
   can answer the eight-core queue-depth question.
@@ -70,7 +70,7 @@ latent defects, all fixed in the same change: `CountingDevice` held an
 `heap_audit` calls had no `SAFETY` comment for the workspace lint; a test import
 was not gated for the feature-on build; removing `invalidate_range` had left
 `add_evictions` with no caller; and removing the `flushed` accessor had left
-`maintenance.rs`'s `FLUSHED` counter with no reader. The widened p3 catches
+`maintenance.rs`'s `FLUSHED` counter with no reader. The widened static release tier catches
 each of those returning.
 
 ## What every machine does
@@ -2160,7 +2160,7 @@ the same bytes, so the argument does not depend on a file outside the tree.
 
 ## The load boot's four cases
 
-RFCs 0031 and 0032 put a bounded native load in p3: one program forks and
+RFCs 0031 and 0032 put a bounded native load in the boot tier: one program forks and
 waits, round-trips a file, walks a directory of files and churns mapped pages,
 each with a begin line, one terminal line and its own monotonic budget. One
 boot per image, four CPUs, `check-load --machine <m>`:
@@ -2251,7 +2251,7 @@ spawned shell keeps `ReadConsole`, the PS/2 scancodes and its one-second idle
 budget. `just run-<machine>` is the log-streaming boot, without a terminal.
 
 The gate is `cargo run --offline --quiet -p xtask -- check-shell --machine
-<m>`, one step of p3 per bootable machine. It writes its script to the serial
+<m>`, one step of p2 per bootable machine. It writes its script to the serial
 line after the ready line:
 
 ```
@@ -2263,7 +2263,7 @@ kernel's `every program exited` and `address spaces reaped` rows. The token
 `echo` prints is chosen so the shell cannot print it on its own, which makes
 the line evidence that a byte reached the guest. It does not claim to test a
 person's terminal: the keys and their timing are fixed. A runner can decline
-this boot with `VERIFY_NO_SHELL=1`, printed as a decline in the p3 log.
+this boot with `VERIFY_NO_SHELL=1`, printed as a decline in the p2 log.
 
 The shell's builtins are the table in `libs/shell-core/src/commands.rs`, and `help`
 prints that table: `help`, `exit`, `echo`, `pwd`, `cd`, `env`, `true`, `false`,
@@ -2615,7 +2615,7 @@ as an MSI-X table entry would, and reads it back with the `stopei` claim.
 That line is the evidence: the page's address, the bare-identity data word, the
 pending bit, the enable bit and the claim were all executed. QEMU's `virt` with
 `-machine virt,aia=aplic-imsic` is where it runs, `cargo xtask check --machine
-riscv64-aia`, which is part of `sh scripts/verify.sh p1` and therefore of every
+riscv64-aia`, which is part of `sh scripts/verify.sh p2` and therefore of every
 tier above it.  It is a **gate machine**, not a measurement made by hand: the
 same image the PLIC machine boots, on a tree that names an APLIC and an IMSIC,
 with its own required lines.  The default machine and `virt,aia=aplic` print no

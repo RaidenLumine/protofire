@@ -75,24 +75,17 @@ format each kind of file is written in, and `MAINTAINERS` says who reviews what.
 ## The gate
 
 ```sh
-sh scripts/verify.sh p3
+sh scripts/verify.sh
 ```
 
-`p0` refuses what would make a change unreadable or unreviewable before any
-code runs: formatting, source headers, comment punctuation and markers,
-document citations and their own invariants, licences, the documentation
-inventory, the maintainer map, the commits in the range, every crate's tests,
-and builds of the workspace and the kernel for every target.  `p1` boots
-every machine with an image, x86_64, aarch64, riscv64 and riscv64-aia, checks
-each image's own required lines, and finishes with the x86_64 hotplug run.
-Three architectures, four images: the second riscv64 image names an APLIC and
-an IMSIC instead of a PLIC.  `p2` adds five checks: architecture fan-out,
-layering, per-crate test counts, and repository integrity in both directions.
-`p3` adds clippy in every configuration, including every declared feature, a
-load boot on four CPUs that checks four named cases with a watchdog each, an
-interactive shell boot per image that writes a fixed script to its serial line
-and checks the guest's answers, and the foreign judges that mount volumes made
-by the formats' own tools.
+That is `p0`, the daily floor: formatting, document and commit checks, the
+justfile rule, every crate's tests, the six ratchets, and one bare-metal
+build.  `p1` adds rustdoc, clippy in every configuration and the remaining
+kernel targets; CI runs this static release tier.  `p2` adds the boot of every
+machine that has an image, not just the first one whose console printed,
+along with the x86_64 hotplug run, the four-CPU load boot and the interactive
+shell boot.  `p3` adds the foreign judges.  RFC 0041 records why the expensive
+steps moved out of the default.
 
 A census is a ratchet: it records a number, refuses growth, and refuses a
 baseline row that no longer describes the tree.  Meeting one by recording a new

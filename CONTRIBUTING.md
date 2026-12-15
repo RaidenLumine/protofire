@@ -10,56 +10,38 @@ what a change has to satisfy.
 ## The floor
 
 ```sh
-sh scripts/verify.sh p3
+sh scripts/verify.sh
 ```
 
-That is the gate, and it is the whole of what "green" means.  It runs, in
-order:
+That is `p0`, the daily floor and the whole of what "green" means for an
+ordinary change.  RFC 0041 records why the expensive checks moved out of it.
+The tiers accumulate, so `p1` runs `p0` and adds more, and so on.
 
-- `cargo fmt --check`, refuses formatting drift.
-- `check_source_headers`, refuses a Rust file whose `# File:` header names a
-  path it is not at.  It is a function inside `scripts/verify.sh` rather than a
-  script of its own, because it reads no file the rest of the gate does not.
-- `scripts/check-comment-punctuation.sh`, refuses an em dash and a rule line of
-  box-drawing characters.  `docs/fmts/comments.md` §4 and §6 state the rule;
-  this is the form a commit cannot pass by accident.
-- `scripts/check-docs.sh`, refuses a document that cites a file the tree does
-  not have.
-- `scripts/check-rfcs.sh`, refuses an RFC directory that disagrees with itself:
-  a number that is not four decimal digits, a status outside the six, a
-  supersede link that holds at one end only, an index row written by hand.
-- `scripts/check-commits.sh`, refuses a commit message the hook refuses, and a
-  merge whose source, signature, strategy declaration or tree is missing.
-- `cargo doc --workspace`, refuses a doc comment that links to an item the
-  crate does not have.
-- `cargo build --workspace`, refuses a crate that does not build for the host.
-- `cargo xtask check-justfile`, refuses a justfile recipe with a parameter,
-  condition, shell syntax or second command, and an xtask alias whose
-  subcommand or machine is missing or unknown, or whose name does not match
-  them.
-- `cargo build -p kernel --target <machine>`, three times, refuses a machine
-  the kernel does not build for.
-- `cargo test --workspace`, refuses a failing test.
-- `cargo xtask check --machine <machine>`, for each machine that has an image
-  refuses a boot that does not print what its gate requires.
-- `scripts/check-arch-fanout.sh`, refuses a `target_arch` gate outside `arch/`
-  that nothing argued for.
-- `scripts/check-layering.sh`, refuses a dependency that points at its own
-  layer or above.
-- `scripts/check-crate-tests.sh`, refuses a crate with code and no tests, or
-  one that lost tests.
-- `scripts/check-repo-integrity.sh`, refuses a tracked file that is ignored,
-  or a build product that is tracked.
-- `scripts/check-ignored-files.sh`, refuses the other direction: a file that is
-  ignored and **not** tracked, when it is not a build product.  `git add -A`
-  skips one without a word, so a source file hidden by an ignore rule reaches
-  neither the index nor the commit.
-- `cargo clippy`, four times, refuses a lint, in every configuration the tree
-  builds.
+- **`p0`** runs `cargo fmt --check`, `check_source_headers`,
+  `scripts/check-comment-punctuation.sh`, `scripts/check-markers.sh`,
+  `scripts/check-docs.sh`, `scripts/check-licences.sh`,
+  `scripts/check-docs-inventory.sh`, `scripts/check-maintainers.sh`,
+  `scripts/check-rfcs.sh`, `scripts/check-commits.sh`,
+  `cargo xtask check-justfile`, `cargo test --workspace`, the six ratchet
+  scripts (`check-arch-fanout.sh`, `check-layering.sh`, `check-crate-tests.sh`,
+  `check-repo-integrity.sh`, `check-ignored-files.sh`, `check-absent-list.sh`)
+  and one `x86_64-unknown-none` kernel build.  A separate workspace build is
+  not repeated because `cargo test --workspace` compiles every workspace
+  member.
+- **`p1`** adds `cargo doc --workspace`, `cargo clippy` on the host and each
+  bare-metal target with `--all-features`, and the aarch64 and riscv64 kernel
+  builds.  CI runs this static release tier.
+- **`p2`** adds `cargo xtask check --machine <machine>` for each machine with
+  an image, the x86_64 hotplug run, `cargo xtask check-load` and
+  `cargo xtask check-shell`.  A boot that does not print its required lines is
+  a failure.  `VERIFY_NO_BOOT=1`, `VERIFY_NO_LOAD=1` and `VERIFY_NO_SHELL=1`
+  decline the three boot steps and print that they did.
+- **`p3`** adds the foreign judges.  Each `scripts/check-<format>-image.sh`
+  mounts a volume its own tool made and hands the result to that tool's
+  checker.  `VERIFY_NO_JUDGES=1` declines them and prints that it did.
 
-The tiers below `p3` exist so the common case is fast: `p0` is formatting, the
-documents, the builds and the tests; `p1` adds the boot of every machine with an
-image; `p2` adds the five checks above it; `p3` adds clippy.
+Moving a check to a later tier does not make it optional or weaker.  A change
+that claims a release tier has to say which one it ran.
 
 `just --list` is the short form of the commands; the recipes are one line each
 and name the command they run.  `cargo xtask check-justfile`, in p0, refuses a
@@ -67,15 +49,12 @@ recipe that adds an argument, a condition or a second command.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs `scripts/ci.sh` on every pull request.  It is a
-**subset** of the gate, and it says so rather than passing quietly: a runner
-that is not this tree's development host may have no QEMU and no `/dev/kvm`, so
-CI declines the boot, the load boot, the interactive shell boot and the foreign
-judges, and runs everything else.  That is `VERIFY_NO_BOOT=1 VERIFY_NO_LOAD=1
-VERIFY_NO_SHELL=1 VERIFY_NO_JUDGES=1 sh scripts/verify.sh p3` plus
-`scripts/check-commits.sh` over the pull request's commits.  The load boot is
-declined because formatting its USB disk needs `mcopy`, which a runner does not
-install; the development host still runs it.
+`.github/workflows/ci.yml` runs `scripts/ci.sh` on every pull request.  It runs
+`sh scripts/verify.sh p1` plus `scripts/check-commits.sh` over the pull request
+commits, so it keeps the static release checks and leaves the boot tiers and
+the foreign judges to the contributor's development host.  CI does not reach
+`p2` or `p3`: a runner may have no QEMU and no `/dev/kvm`, and the load boot
+also needs `mcopy`, which a runner does not install.
 
 Two rules follow from that shape, and both are why the workflow is work and a
 comment and nothing else:
@@ -84,16 +63,17 @@ comment and nothing else:
   the tree where a contributor can run it.  A rule that exists only inside a
   YAML file is a rule no local command reproduces, which is the drift
   `AGENTS.md`'s "a rule that can be a gate belongs in a gate" argues against.
-- **A green CI is not the floor.**  The floor is `sh scripts/verify.sh p3` on
-  the development host, boot included.  A change is not ready for review until
-  that is green locally; CI repeats the part a machine without QEMU can repeat.
+- **A green CI is not a boot.**  CI does not start an image.  A release claim
+  that names `p2` or `p3` belongs to the development host where QEMU and the
+  foreign judge tools are installed.
 
-When a boot is declined, the run says so:
+When a boot is declined locally, the run says so, and the line names the tier
+it ran:
 
 ```
-verify[p3]: boot declined (VERIFY_NO_BOOT=1), this run did not start an image
-verify[p3]: load boot declined (VERIFY_NO_LOAD=1), this run checked no cases
-verify[p3]: interactive shell boot declined (VERIFY_NO_SHELL=1), this run typed no keys
+verify[p2]: boot declined (VERIFY_NO_BOOT=1), this run did not start an image
+verify[p2]: load boot declined (VERIFY_NO_LOAD=1), this run checked no cases
+verify[p2]: interactive shell boot declined (VERIFY_NO_SHELL=1), this run typed no keys
 ```
 
 Those lines are the difference between "the boot passed" and "the boot did
@@ -141,7 +121,7 @@ Name the branch for the change: `futex-wake-key`, not `fix` or `my-work`.
 git switch -c futex-wake-key origin/master
 # work, commit
 git rebase --autosquash origin/master
-sh scripts/verify.sh p3
+sh scripts/verify.sh
 git push -u origin futex-wake-key
 ```
 

@@ -52,19 +52,19 @@ test:
 clippy:
     cargo clippy --offline --workspace --all-targets -- -D warnings
 
-# The gate at p0: formatting, documents, builds and tests.
+# The daily floor at p0: formatting, invariants, tests, ratchets, one kernel build.
 verify:
     sh scripts/verify.sh p0
 
-# The gate at p1: p0 and every machine boot.
+# The static release tier: p0 plus rustdoc, clippy and the other kernel targets.
 verify-p1:
     sh scripts/verify.sh p1
 
-# The gate at p2: p1 and the censuses and integrity checks.
+# The boot release tier: p1 plus every machine boot, hotplug, load and shell.
 verify-p2:
     sh scripts/verify.sh p2
 
-# The gate at p3, the release floor.
+# The full release floor: p2 plus the foreign judges.
 verify-p3:
     sh scripts/verify.sh p3
 

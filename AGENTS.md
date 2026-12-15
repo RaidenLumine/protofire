@@ -41,55 +41,57 @@ not a follow-up.
 ## The gate
 
 ```sh
-sh scripts/verify.sh p3
+sh scripts/verify.sh        # p0, the daily floor
+sh scripts/verify.sh p1     # the static release tier
+sh scripts/verify.sh p2     # the boot release tier
+sh scripts/verify.sh p3     # the full release floor
 ```
 
-The tiers accumulate: each one runs everything below it and adds its own.
+RFC 0041 moved the expensive steps up.  The tiers accumulate: each runs
+everything below it and adds its own.  Moving a check to a later tier never
+makes it optional or weaker.
 
-- **`p0`**, formatting, source headers, comment punctuation and markers,
-  document citations and their own invariants, licences, the documentation
-  inventory, the maintainer map, every crate's tests and doc links, the
-  justfile's one-line alias rule (`cargo xtask check-justfile`), builds of the
-  workspace and the kernel for every target, and the commits in the range:
-  each message against the hook, and each merge's source, signature, strategy
-  declaration and buildable tree
+- **`p0`**, the daily floor: formatting, source headers, comment punctuation
+  and markers, document citations and their own invariants, licences, the
+  documentation inventory, the maintainer map, the justfile's one-line alias
+  rule (`cargo xtask check-justfile`), every crate's tests, the six ratchet
+  scripts and one bare-metal build for `x86_64-unknown-none`, and the commits
+  in the range: each message against the hook, and each merge's source,
+  signature, strategy declaration and buildable tree
   ([`scripts/check-commits.sh`](scripts/check-commits.sh),
-  [RFC 0033](docs/rfcs/0033-allow-merges-in-the-history.md)).
-- **`p1`**, the boot: `cargo xtask check --machine <each machine with an
-  image>`.  A machine is a hardware description as well as an architecture: the
-  riscv64 image boots twice, once on a tree that names a PLIC and once
-  (`riscv64-aia`) on one that names an APLIC and an IMSIC.  A controller a boot
-  never found is a controller no gate has exercised, which is why the AIA nodes
-  live in the gate rather than in a measurement made by hand.  A caller can
-  decline the boot with `VERIFY_NO_BOOT=1`, which `scripts/ci.sh` does because a
-  runner may have no QEMU; the run then prints that it declined, so a green line
-  from a run that started nothing does not read like one that booted.
-- **`p2`**, five checks: architecture fan-out and layering (each a census with a
-  baseline), per-crate test counts, and the repository's own integrity in both
-  directions (nothing ignored is tracked, and nothing written is hidden by an
-  ignore rule).
-- **`p3`**, clippy in every configuration the tree builds, and the **foreign
-  judges**: `scripts/check-<format>-image.sh` for each of btrfs, ext4, fat32,
-  ntfs, iso9660, partition, exfat, xfs, erofs, f2fs and squashfs.  Each mounts
-  a volume that format's own tool made and hands the result to that tool's
+  [RFC 0033](docs/rfcs/0033-allow-merges-in-the-history.md)).  It omits rustdoc
+  and clippy because each rebuilds the workspace in a different mode.
+- **`p1`**, the static release tier: `cargo doc --workspace`, clippy in every
+  configuration the tree builds including every declared feature, and the
+  aarch64 and riscv64 kernel builds.  CI runs this tier.
+- **`p2`**, the boot release tier: `cargo xtask check --machine <each machine
+  with an image>`, the x86_64 hotplug run, one **load boot** per image and one
+  **interactive shell boot** per image.  A machine is a hardware description as
+  well as an architecture: the riscv64 image boots twice, once on a tree that
+  names a PLIC and once (`riscv64-aia`) on one that names an APLIC and an
+  IMSIC.  A controller a boot never found is a controller no gate has
+  exercised, which is why the AIA nodes live in the gate rather than in a
+  measurement made by hand.  The load boot is a native program that forks,
+  walks paths, churns pages and round-trips files on four CPUs, with a begin
+  and one terminal line per case and a monotonic budget from RFC 0032; the
+  gate names the case that failed rather than reporting a wall of log.  The
+  interactive shell boot puts the shell at the kernel's first-program path and
+  writes a fixed script to its serial line through the UART receive path RFC
+  0037 adds, so the guest's own answers plus its clean ending are required on
+  every image.  Callers can decline each boot step with `VERIFY_NO_BOOT=1`,
+  `VERIFY_NO_LOAD=1` and `VERIFY_NO_SHELL=1`; the run then prints that it
+  declined, so a green line from a run that started nothing does not read like
+  one that booted.
+- **`p3`**, the full release floor: the **foreign judges**
+  `scripts/check-<format>-image.sh` for each of btrfs, ext4, fat32, ntfs,
+  iso9660, partition, exfat, xfs, erofs, f2fs and squashfs.  Each mounts a
+  volume that format's own tool made and hands the result to that tool's
   checker, which is the only reading of a format that cannot be wrong in the
   same way its fixtures are: `scripts/check-exfat-image.sh` found five defects
   a suite that built its own fixtures through all of them, and the four most
-  recent -- xfs, erofs, f2fs and squashfs -- each found a layout the driver had
-  misread since it was written.  A caller can decline them with
-  `VERIFY_NO_JUDGES=1`, which `scripts/ci.sh` does because a runner installs no
-  `exfatprogs`; the run then prints that it declined them.  Between clippy and
-  the judges there is one **load boot** per image: a native program forks,
-  walks paths, churns pages and round-trips files on four CPUs, with a begin
-  and one terminal line per case and a monotonic budget from RFC 0032.  The
-  gate names the case that failed rather than reporting a wall of log; a
-  caller declines it with `VERIFY_NO_LOAD=1`, printed as a decline.  After it
-  there is one **interactive shell boot** per machine: the shell is the first
-  program, and a fixed script written to its serial line reaches it through the
-  UART receive path RFC 0037 adds, so the guest's own answers plus its clean
-  ending are required on every image.  It asserts the deterministic half of
-  the interactive path, not a person's terminal; a caller declines it with
-  `VERIFY_NO_SHELL=1`, printed as a decline.
+  recent of the format drivers -- xfs, erofs, f2fs and squashfs -- each found a
+  layout the driver had misread since it was written.  A caller can decline
+  them with `VERIFY_NO_JUDGES=1`; the run then prints that it declined them.
 
 The gate requires the boot for a reason no other tier can cover: every runtime
 defect this tree has had would have passed a gate that never ran an image.  It
