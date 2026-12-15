@@ -7,7 +7,7 @@ use super::*;
 pub fn stat(table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Result<Dispatch> {
     let path = arguments.path.ok_or(Error::InvalidArgument)?;
     validate_zeroed_args(arguments.context, 3)?;
-    let resolved = fs::path::normalize_path(path, "/")?;
+    let resolved = table.resolve_at(fs_abi::AT_FDCWD, path, arguments.context.caller_pid)?;
     stat_resolved(
         table,
         arguments.context,
@@ -110,7 +110,7 @@ pub fn permission_metadata(
 ) -> Result<Dispatch> {
     let path = arguments.path.ok_or(Error::InvalidArgument)?;
     validate_zeroed_args(arguments.context, 3)?;
-    let resolved = fs::path::normalize_path(path, "/")?;
+    let resolved = table.resolve_at(fs_abi::AT_FDCWD, path, arguments.context.caller_pid)?;
     permission_metadata_resolved(
         table,
         arguments.context,
@@ -223,7 +223,7 @@ pub fn access_query(table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> 
     let path = arguments.path.ok_or(Error::InvalidArgument)?;
     let required = arguments.context.arg(1);
     validate_zeroed_args(arguments.context, 4)?;
-    let resolved = fs::path::normalize_path(path, "/")?;
+    let resolved = table.resolve_at(fs_abi::AT_FDCWD, path, arguments.context.caller_pid)?;
     access_query_resolved(
         table,
         arguments.context,

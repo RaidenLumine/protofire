@@ -13,7 +13,7 @@ use super::metadata::file_kind;
 pub fn create_dir(table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Result<Dispatch> {
     let path = arguments.path.ok_or(Error::InvalidArgument)?;
     validate_zeroed_args(arguments.context, 1)?;
-    let resolved = fs::path::normalize_path(path, "/")?;
+    let resolved = table.resolve_at(fs_abi::AT_FDCWD, path, arguments.context.caller_pid)?;
     create_dir_resolved(table, arguments.context, &resolved)
 }
 
@@ -53,7 +53,7 @@ fn create_dir_resolved(
 pub fn remove_path(table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Result<Dispatch> {
     let path = arguments.path.ok_or(Error::InvalidArgument)?;
     validate_zeroed_args(arguments.context, 1)?;
-    let resolved = fs::path::normalize_path(path, "/")?;
+    let resolved = table.resolve_at(fs_abi::AT_FDCWD, path, arguments.context.caller_pid)?;
     remove_path_resolved(table, arguments.context, &resolved)
 }
 
@@ -93,8 +93,10 @@ pub fn rename(table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Result
     let old_path = arguments.path.ok_or(Error::InvalidArgument)?;
     let new_path = arguments.second_path.ok_or(Error::InvalidArgument)?;
     validate_zeroed_args(arguments.context, 2)?;
-    let old_resolved = fs::path::normalize_path(old_path, "/")?;
-    let new_resolved = fs::path::normalize_path(new_path, "/")?;
+    let old_resolved =
+        table.resolve_at(fs_abi::AT_FDCWD, old_path, arguments.context.caller_pid)?;
+    let new_resolved =
+        table.resolve_at(fs_abi::AT_FDCWD, new_path, arguments.context.caller_pid)?;
     rename_resolved(table, arguments.context, &old_resolved, &new_resolved)
 }
 
@@ -161,10 +163,11 @@ pub fn read_dir(table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Resu
     let path = arguments.path.ok_or(Error::InvalidArgument)?;
     let index = arguments.context.arg(1);
     validate_zeroed_args(arguments.context, 4)?;
+    let resolved = table.resolve_at(fs_abi::AT_FDCWD, path, arguments.context.caller_pid)?;
     read_dir_resolved(
         table,
         arguments.context,
-        path,
+        &resolved,
         index,
         arguments.buffer.as_deref_mut(),
     )

@@ -34,7 +34,7 @@ pub fn set_xattr(table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Res
         return Err(Error::InvalidArgument);
     }
     let namespace = table.namespace().ok_or(Error::NotFound)?;
-    let resolved = fs::path::normalize_path(path, "/")?;
+    let resolved = table.resolve_at(fs_abi::AT_FDCWD, path, arguments.context.caller_pid)?;
     let (filesystem, relative) = namespace.resolve(&resolved)?;
     filesystem.set_xattr(&relative, name, value)?;
     Ok(Dispatch::complete(0))
@@ -66,7 +66,7 @@ pub fn get_xattr(table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Res
         .ok_or(Error::InvalidArgument)?;
 
     let namespace = table.namespace().ok_or(Error::NotFound)?;
-    let resolved = fs::path::normalize_path(path, "/")?;
+    let resolved = table.resolve_at(fs_abi::AT_FDCWD, path, arguments.context.caller_pid)?;
     let (filesystem, relative) = namespace.resolve(&resolved)?;
     let value = filesystem
         .get_xattr(&relative, name)?
@@ -102,7 +102,7 @@ pub fn list_xattr(table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Re
         .ok_or(Error::InvalidArgument)?;
 
     let namespace = table.namespace().ok_or(Error::NotFound)?;
-    let resolved = fs::path::normalize_path(path, "/")?;
+    let resolved = table.resolve_at(fs_abi::AT_FDCWD, path, arguments.context.caller_pid)?;
     let (filesystem, relative) = namespace.resolve(&resolved)?;
     let entries = filesystem.list_xattrs(&relative)?;
 
@@ -149,7 +149,7 @@ pub fn remove_xattr(table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> 
         return Err(Error::InvalidArgument);
     }
     let namespace = table.namespace().ok_or(Error::NotFound)?;
-    let resolved = fs::path::normalize_path(path, "/")?;
+    let resolved = table.resolve_at(fs_abi::AT_FDCWD, path, arguments.context.caller_pid)?;
     let (filesystem, relative) = namespace.resolve(&resolved)?;
     filesystem.remove_xattr(&relative, name)?;
     Ok(Dispatch::complete(0))
