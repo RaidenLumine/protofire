@@ -20,7 +20,7 @@ pub struct Usage {
 
 /// The control-flow keywords and their one-line summaries.
 ///
-/// They are syntax rather than handlers, so they are not in [`USAGES`]; `help`
+/// They are syntax rather than handlers, so they are not in the command table; `help`
 /// prints them after the command table and the name test walks both.
 pub static KEYWORDS: &[Usage] = &[
     Usage {

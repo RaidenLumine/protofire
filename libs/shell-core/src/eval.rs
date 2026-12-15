@@ -5,7 +5,7 @@
 //!
 //! ## What it takes
 //!
-//! Every step runs against a [`Context`]: the machine is behind [`Sys`], the
+//! Every step runs against a [`Context`]: the machine is behind [`Sys`](crate::sys::Sys), the
 //! output is the context's target, and the history is borrowed once for the
 //! whole line.  `source` calls back into [`run_line`] with the same context,
 //! which is why the evaluator and the command table cannot live apart.

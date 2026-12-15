@@ -12,7 +12,7 @@
 //! ## What a command may touch
 //!
 //! A command receives a [`Context`] and its argv: the context carries the
-//! machine behind the [`Sys`] trait, the line's open input, the output a
+//! machine behind the [`Sys`](crate::sys::Sys) trait, the line's open input, the output a
 //! redirection or pipe chose, and the history.  It returns a [`CmdResult`],
 //! which is what `&&`, `||` and `if` branch on.  No handler calls a ring-3
 //! wrapper or prints through a global, which is what lets a host test drive a
