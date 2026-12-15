@@ -48,11 +48,11 @@ pub(crate) fn serve_memory(
         // a kernel that had not mapped anything could not name them.
         if let CallOutcome::Return(answer) = outcome {
             let is_error = abi::syscall::is_error_status(answer);
-            arch::serial::write_str("protofire: program memory call ");
-            arch::serial::write_u32(number as u32);
-            arch::serial::write_str(" answered ");
-            arch::serial::write_hex(answer as u64);
-            arch::serial::write_str(if is_error { " (error)\n" } else { "\n" });
+            crate::process::diag::write_str("protofire: program memory call ");
+            crate::process::diag::write_u32(number as u32);
+            crate::process::diag::write_str(" answered ");
+            crate::process::diag::write_hex(answer as u64);
+            crate::process::diag::write_str(if is_error { " (error)\n" } else { "\n" });
         }
         return Some(outcome);
     }
@@ -77,11 +77,11 @@ pub(crate) fn serve_memory(
             // address, or a region taken down.  A refusal prints nothing here
             // and the program's own status carries it, which is the rule every
             // family in this file keeps.
-            arch::serial::write_str("protofire: program shared memory call ");
-            arch::serial::write_u32(number as u32);
-            arch::serial::write_str(" answered ");
-            arch::serial::write_hex(answer as u64);
-            arch::serial::write_str("\n");
+            crate::process::diag::write_str("protofire: program shared memory call ");
+            crate::process::diag::write_u32(number as u32);
+            crate::process::diag::write_str(" answered ");
+            crate::process::diag::write_hex(answer as u64);
+            crate::process::diag::write_str("\n");
         }
         return Some(outcome);
     }

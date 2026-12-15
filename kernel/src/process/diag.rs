@@ -34,3 +34,10 @@ pub(crate) fn write_u32(value: u32) {
         arch::serial::write_u32(value);
     }
 }
+
+/// `arch::serial::write_hex`, dropped with its line.
+pub(crate) fn write_hex(value: u64) {
+    if !quiet() {
+        arch::serial::write_hex(value);
+    }
+}
