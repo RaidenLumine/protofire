@@ -78,7 +78,13 @@ truncate -s 256M "$volume"
 # `mkfs.btrfs -r` builds the volume from the directory, so the files are in
 # the image before the driver sees it and no mount of the host's own is
 # needed.
-mkfs.btrfs -q -r "$root" -L protofire-btrfs "$volume" >"$work/mkfs.log" 2>&1 ||
+#
+# `^block-group-tree` is named because btrfs-progs 6.19 turned that feature on
+# by default.  It moves the block group items out of the extent tree into a
+# tree of their own, which the driver does not read: it opens such a volume and
+# lists its files, and refuses to allocate on it.  The layout asked for here is
+# the one the driver writes, whichever release of the tool is installed.
+mkfs.btrfs -q -O ^block-group-tree -r "$root" -L protofire-btrfs "$volume" >"$work/mkfs.log" 2>&1 ||
     { cat "$work/mkfs.log" >&2; fail "mkfs.btrfs could not make the volume"; }
 
 # The driver's own copy, so the control image stays as `mkfs.btrfs` left it.
