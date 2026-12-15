@@ -122,6 +122,16 @@ const BOOT_DISK_PROBE: &[u8] = b"protofire writes this sector";
 /// constant against itself would pass on a volume that was never written.
 const BOOT_VOLUME_CONTENT: &[u8] = b"the quick brown pyrofox";
 
+/// Extra inode, dirent and data-block capacity the boot image is built with.
+///
+/// `PyroFs::build_image` sizes its tables to exactly the entries handed over,
+/// so a directory the boot creates after mounting would meet `OutOfMemory`.
+/// The zone directories and `/data/users/guest` need a handful of slots and
+/// ordinary user files need the rest.
+const BOOT_VOLUME_EXTRA_INODES: usize = 64;
+const BOOT_VOLUME_EXTRA_DIR_ENTRIES: usize = 128;
+const BOOT_VOLUME_EXTRA_DATA_BLOCKS: usize = 256;
+
 /// The path the boot opens and reads, and the one `exec` hands the image it
 /// starts.
 pub(crate) const BOOT_VOLUME_PATH: &str = "/greeting.txt";
@@ -133,13 +143,18 @@ pub(crate) const BOOT_VOLUME_PATH: &str = "/greeting.txt";
 /// registry's: the table owns `/proc`, so a view that held it strongly would
 /// be a cycle.
 pub fn mount_everything() -> alloc::sync::Arc<fs::MountTable> {
-    // The image the boot builds, rather than one shipped in the tree.
-    let image = match fs::pyrofs::PyroFs::build_image(
+    // The image the boot builds, rather than one shipped in the tree.  The
+    // headroom leaves room for the zone directories and the guest home the
+    // boot makes after mounting, and for ordinary files a shell writes.
+    let image = match fs::pyrofs::PyroFs::build_image_with_headroom(
         BOOT_VOLUME_LABEL,
         &[fs::pyrofs::ImageEntry {
             path: "/greeting.txt",
             data: BOOT_VOLUME_CONTENT,
         }],
+        BOOT_VOLUME_EXTRA_INODES,
+        BOOT_VOLUME_EXTRA_DIR_ENTRIES,
+        BOOT_VOLUME_EXTRA_DATA_BLOCKS,
     ) {
         Ok(image) => image,
         Err(_) => {
@@ -194,6 +209,7 @@ pub fn mount_everything() -> alloc::sync::Arc<fs::MountTable> {
     mount_disc(&mut namespace);
     mount_nvme(&mut namespace);
     mount_btrfs(&mut namespace);
+    ensure_user_home(&namespace);
     // The strong edge is created before the views are mounted: the table owns
     // them, and a view that held a strong edge back would be a cycle.  The
     // boot keeps this Arc until the registry takes it, so the weak edges are
@@ -319,17 +335,18 @@ fn mount_virtual(namespace: &alloc::sync::Arc<fs::MountTable>) {
 
 /// Make each zone's root exist as a directory in the boot volume.
 ///
-/// The layout names seven subtrees, and on this machine two of them are
+/// The layout names seven subtrees, and three of them are
 /// **directories in the root volume** rather than volumes of their own:
-/// `/system` holds the boot's programs and `/apps` is where an install would
-/// write.  A layout that named a subtree nothing had made would be a rule about
-/// a path nothing could reach, which is the state this tree was in before the
+/// `/system` holds the boot's programs, `/apps` is where an install would
+/// write, and `/data` is the user area when no NVMe volume answers there.
+/// A layout that named a subtree nothing had made would be a rule about a
+/// path nothing could reach, which is the state this tree was in before the
 /// layout existed: `object_type_for_path("/system")` answered `SYSTEM` and a
 /// lookup of `/system` answered `NotFound`.
 ///
-/// Three of the seven are mounts made elsewhere in this function (`/tmp` here,
-/// `/dev`, `/proc` and `/service` by [`mount_virtual`]), so they need nothing.
-/// The remaining two are made here if they are absent.
+/// The other four are mounts made elsewhere in this function (`/tmp` here,
+/// `/dev`, `/proc` and `/service` by [`mount_virtual`]), so they need
+/// nothing.  The three remaining are made here if they are absent.
 ///
 /// `AlreadyExists` is the ordinary answer for a boot whose volume already holds
 /// the directory, so it is not an error.  Anything else is reported and the
@@ -337,7 +354,11 @@ fn mount_virtual(namespace: &alloc::sync::Arc<fs::MountTable>) {
 /// reach, which is worth a line and is not worth stopping a machine that has a
 /// working namespace without it.
 fn ensure_zone_directories(namespace: &fs::MountTable) {
-    for zone in [fs::layout::Zone::System, fs::layout::Zone::Apps] {
+    for zone in [
+        fs::layout::Zone::System,
+        fs::layout::Zone::Apps,
+        fs::layout::Zone::Data,
+    ] {
         let root = zone.root();
         if namespace.lookup(root).is_ok() {
             continue;
@@ -356,6 +377,44 @@ fn ensure_zone_directories(namespace: &fs::MountTable) {
             Err(error) => {
                 arch::serial::write_str("protofire: ");
                 arch::serial::write_str(root);
+                arch::serial::write_str(" could not be made: ");
+                arch::serial::write_str(error.as_str());
+                arch::serial::write_str("\n");
+            }
+        }
+    }
+}
+
+/// Make the guest user's home exist under `/data`.
+///
+/// The previous tree's data zone carried `/data/users/guest`, with
+/// `documents` and `downloads` under it, and the shell's user data belongs
+/// there.  The directories are made through the namespace's own filesystem:
+/// on x86_64 that is the NVMe PyroFS volume mounted at `/data`, and on a
+/// machine without a controller it is the `/data` directory the zone step
+/// made in the boot volume.  Each path is looked up before it is created, so
+/// a volume that already holds the home costs one lookup per level, and
+/// `AlreadyExists` from a concurrent or pre-existing tree is not an error.
+fn ensure_user_home(namespace: &fs::MountTable) {
+    for path in [
+        "/data",
+        "/data/users",
+        "/data/users/guest",
+        "/data/users/guest/documents",
+        "/data/users/guest/downloads",
+    ] {
+        if namespace.lookup(path).is_ok() {
+            continue;
+        }
+        let created = match namespace.resolve(path) {
+            Ok((filesystem, relative)) => filesystem.create_dir(&relative),
+            Err(error) => Err(error),
+        };
+        match created {
+            Ok(()) | Err(abi::Error::AlreadyExists) => {}
+            Err(error) => {
+                arch::serial::write_str("protofire: ");
+                arch::serial::write_str(path);
                 arch::serial::write_str(" could not be made: ");
                 arch::serial::write_str(error.as_str());
                 arch::serial::write_str("\n");
@@ -1163,6 +1222,22 @@ mod tests {
         assert_ne!(b, c);
         assert_ne!(a, c);
         assert_eq!(btrfs_uuids(), (a, b, c), "a fold of a label must be stable");
+    }
+
+    #[test]
+    fn the_boot_makes_the_guest_home_under_data() {
+        let namespace = fs::MountTable::new();
+        let volume = alloc::sync::Arc::new(fs::TmpFsVolume::new("tmpfs", 64 * 1024));
+        namespace
+            .mount("/", "tmpfs", "memory", volume)
+            .expect("mount tmpfs");
+        ensure_user_home(&namespace);
+        assert!(namespace.lookup("/data/users/guest").is_ok());
+        assert!(namespace.lookup("/data/users/guest/documents").is_ok());
+        assert!(namespace.lookup("/data/users/guest/downloads").is_ok());
+        // A second boot over an existing home leaves it alone.
+        ensure_user_home(&namespace);
+        assert!(namespace.lookup("/data/users/guest").is_ok());
     }
 
     #[test]

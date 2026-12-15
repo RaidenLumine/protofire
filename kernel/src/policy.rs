@@ -19,16 +19,17 @@ use crate::volume::BOOT_VOLUME_LABEL;
 /// The path the policy is asked about, and the one the boot reads.
 const BOOT_GREETING_PATH: &str = "/greeting.txt";
 
-/// Enable the policy, install one rule granting read and write, and make
+/// Enable the policy, install the rules granting read and write, and make
 /// `open` decide both ways.
 ///
-/// The rule is installed for `MAC_TYPE_UNLABELED`, which is what
-/// `object_type_for_path` answers for a path under no labelled prefix on this
-/// boot's volume.  That is not a guess: `security/src/mac/check.rs` falls back
-/// to unlabelled for anything outside `/system`, `/apps`, `/data`, `/dev` and
-/// `/tmp`.
+/// The rules are installed for `MAC_TYPE_UNLABELED` (what
+/// `object_type_for_path` answers for a path under no labelled prefix),
+/// `MAC_TYPE_TMP` (the scratch mount) and `MAC_TYPE_USER` (the `/data` zone
+/// and the user home under `/data/users/guest`).  The last is the zone a
+/// shell reads and writes for its user; without it `ls /data` answered
+/// `PermissionDenied` and looked like an empty directory with an error.
 ///
-/// The rule grants **write** as well as read, because the boot's programs do
+/// The rules grant **write** as well as read, because the boot's programs do
 /// more than read.  Write is what every file-creating call a program makes is
 /// policed by, `open` with the create flag, the path mutations and their
 /// `*At` forms all ask it.  Without it the policy's read-only rule would let
@@ -38,8 +39,8 @@ const BOOT_GREETING_PATH: &str = "/greeting.txt";
 pub fn exercise() {
     use security::mac;
 
-    // Two rules granting two permissions each: the system label may read and
-    // write an unlabelled file, and it may read and write the scratch zone.
+    // Three rules granting two permissions each: the system label may read
+    // and write unlabelled files, the scratch zone and the user data zone.
     //
     // A rule's permission field is a set, `decision` answers allow when the
     // rule holds every permission the request asks for, so read and write
@@ -49,15 +50,20 @@ pub fn exercise() {
     // before adding, which is how a second add would have taken the read
     // rule away.
     //
-    // The second object is `MAC_TYPE_TMP`, because `/tmp` is not unlabelled:
-    // the layout resolves it to the scratch type, and the scratch zone is
-    // the one the boot mounts *for its programs*, a policy whose system
-    // label could not write the filesystem it provided for writing would
-    // have every one of its programs' first writes meet a denial whose
-    // reason was a rule the boot never chose to have.
+    // `MAC_TYPE_TMP` is `/tmp`: the layout resolves it to the scratch type,
+    // and the scratch zone is the one the boot mounts *for its programs*, a
+    // policy whose system label could not write the filesystem it provided
+    // for writing would have every one of its programs' first writes meet a
+    // denial whose reason was a rule the boot never chose to have.
+    // `MAC_TYPE_USER` is `/data`, the persistent user zone: the shell reads
+    // its home and writes user files there.
     {
         let mut state = mac::policy_state().lock();
-        for object in [mac::MAC_TYPE_UNLABELED, mac::MAC_TYPE_TMP] {
+        for object in [
+            mac::MAC_TYPE_UNLABELED,
+            mac::MAC_TYPE_TMP,
+            mac::MAC_TYPE_USER,
+        ] {
             state.policy.add_rule(
                 mac::MacRule {
                     subject: mac::MAC_TYPE_SYSTEM,

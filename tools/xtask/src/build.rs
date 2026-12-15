@@ -45,6 +45,16 @@ const NVME_NOTE_CONTENT: &[u8] = b"written by the host, read over nvme";
 /// of 512 bytes, which is not a power of two in the answer's low bytes and so
 /// cannot be confused with the zeroed memory around it.
 const NVME_DISK_BYTES: usize = 16 * 1024 * 1024;
+/// Extra capacity the boot images carry beyond their fixed entries.
+///
+/// The boot makes `/apps`, `/data` and the guest home under `/data` at run
+/// time, and a shell writes user files there.  `build_image` sizes the inode
+/// and dirent tables to exactly the entries it is handed, so a boot image
+/// with no headroom answered `OutOfMemory` on `/data/users`; these reserve
+/// enough slots and data blocks for the home tree and ordinary user files.
+const BOOT_VOLUME_EXTRA_INODES: usize = 64;
+const BOOT_VOLUME_EXTRA_DIR_ENTRIES: usize = 128;
+const BOOT_VOLUME_EXTRA_DATA_BLOCKS: usize = 256;
 
 /// The disk the SATA controller is given: 32 MiB.
 ///
@@ -470,12 +480,15 @@ fn run_inner(
         // far block, because block zero of a filesystem is its superblock.
         // The kernel reads the magic back from the last block and reads the
         // file through the mount, and each line polices one pairing.
-        let nvme_volume = fs::pyrofs::PyroFs::build_image(
+        let nvme_volume = fs::pyrofs::PyroFs::build_image_with_headroom(
             NVME_VOLUME_LABEL,
             &[fs::pyrofs::ImageEntry {
                 path: NVME_NOTE_PATH,
                 data: NVME_NOTE_CONTENT,
             }],
+            BOOT_VOLUME_EXTRA_INODES,
+            BOOT_VOLUME_EXTRA_DIR_ENTRIES,
+            BOOT_VOLUME_EXTRA_DATA_BLOCKS,
         )
         .map_err(|error| anyhow!("building the NVMe volume failed: {error:?}"))?;
         // A **partitioned** disk, because that is what a real one is: a GPT at
@@ -554,8 +567,14 @@ fn run_inner(
             data: &service_manager,
         },
     ];
-    let volume = fs::pyrofs::PyroFs::build_image(VOLUME_LABEL, &volume_entries)
-        .map_err(|error| anyhow!("building the PyroFS volume failed: {error:?}"))?;
+    let volume = fs::pyrofs::PyroFs::build_image_with_headroom(
+        VOLUME_LABEL,
+        &volume_entries,
+        BOOT_VOLUME_EXTRA_INODES,
+        BOOT_VOLUME_EXTRA_DIR_ENTRIES,
+        BOOT_VOLUME_EXTRA_DATA_BLOCKS,
+    )
+    .map_err(|error| anyhow!("building the PyroFS volume failed: {error:?}"))?;
     let mut disk_bytes = vec![0u8; DISK_BYTES];
     let volume_len = volume.len().min(DISK_BYTES);
     disk_bytes[..volume_len].copy_from_slice(&volume[..volume_len]);
