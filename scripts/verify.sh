@@ -134,59 +134,58 @@ fail() {
 # coverage rather than a bare pass so a run that checked nothing cannot look
 # the same as one that checked everything.
 check_source_headers() {
-    path_ok=0
-    blank_ok=0
-    separated_ok=0
-    total=0
-    while IFS= read -r file; do
-        total=$((total + 1))
-        first=$(sed -n '1p' "$file")
-        if [ "$first" = "//! $file" ]; then
-            path_ok=$((path_ok + 1))
-        else
-            printf 'bad header path: %s (line 1 is "%s")\n' "$file" "$first" >&2
-        fi
-        second=$(sed -n '2p' "$file")
-        if [ "$second" = "//!" ]; then
-            blank_ok=$((blank_ok + 1))
-        else
-            printf 'bad header line 2: %s (expected a bare "//!", got "%s")\n' "$file" "$second" >&2
-        fi
-        third=$(sed -n '3p' "$file")
-        case "$third" in
-            "//!"*|"") ;;
-            *) printf 'bad header line 3: %s (expected a description line or the blank separator, got "%s")\n' "$file" "$third" >&2 ;;
-        esac
-        separated=0
-        line_no=3
-        while :; do
-            line=$(sed -n "${line_no}p" "$file")
-            case "$line" in
-                "//!"*) line_no=$((line_no + 1)) ;;
-                "") separated=1; break ;;
-                *) break ;;
-            esac
-        done
-        if [ "$separated" = 1 ]; then
-            separated_ok=$((separated_ok + 1))
-        else
-            printf 'header runs into the body: %s\n' "$file" >&2
-        fi
+    # One pass instead of four `sed` processes per file: the old loop cost
+    # about a minute on a warm tree, more than the rest of p0 together.  The
+    # rule it checks is unchanged.
+    #
     # `vendor/` is excluded, and the exclusion is the exception that proves the
     # rule rather than a hole in it.  The header rule is about **this tree's**
     # files: line 1 names the file's own path so a reader who finds it in
-    # isolation knows where it came from.  A vendored crate's source is not this
-    # tree's, it is cargo's, and its `.cargo-checksum.json` is a hash of the
-    # bytes: rewriting a vendored file's header makes cargo reject the source it
-    # cannot verify, so the exemption is what keeps the directory usable at all.
-    # The rule still fires on everything a contributor writes.
-    done <<EOF
-$(find . -name '*.rs' -not -path './target/*' -not -path './vendor/*' | sed 's|^\./||' | sort)
-EOF
-    printf 'check_source_headers: path=%d blank=%d separated=%d total=%d\n' \
-        "$path_ok" "$blank_ok" "$separated_ok" "$total"
-    [ "$path_ok" -eq "$total" ] && [ "$blank_ok" -eq "$total" ] \
-        && [ "$separated_ok" -eq "$total" ]
+    # isolation knows where it came from.  A vendored crate's source is
+    # cargo's, and its `.cargo-checksum.json` is a hash of the bytes:
+    # rewriting it would make cargo reject the source it cannot verify.
+    python3 - <<'PY'
+import os
+import sys
+
+path_ok = 0
+blank_ok = 0
+separated_ok = 0
+files = []
+for base, directories, names in os.walk("."):
+    directories[:] = [d for d in directories if d not in (".git", "target", "vendor")]
+    for name in names:
+        if name.endswith(".rs"):
+            files.append(os.path.join(base, name)[2:])
+
+for file in sorted(files):
+    with open(file, encoding="utf-8", errors="replace") as source:
+        lines = source.read().splitlines()
+    first = lines[0] if lines else ""
+    second = lines[1] if len(lines) > 1 else ""
+    third = lines[2] if len(lines) > 2 else ""
+    if first == "//! " + file:
+        path_ok += 1
+    else:
+        print(f'bad header path: {file} (line 1 is "{first}")', file=sys.stderr)
+    if second == "//!":
+        blank_ok += 1
+    else:
+        print(f'bad header line 2: {file} (expected a bare "//!", got "{second}")', file=sys.stderr)
+    if third and not third.startswith("//!"):
+        print(f'bad header line 3: {file} (expected a description line or the blank separator, got "{third}")', file=sys.stderr)
+    index = 2
+    while index < len(lines) and lines[index].startswith("//!"):
+        index += 1
+    if index < len(lines) and lines[index] == "":
+        separated_ok += 1
+    else:
+        print(f"header runs into the body: {file}", file=sys.stderr)
+
+total = len(files)
+print(f"check_source_headers: path={path_ok} blank={blank_ok} separated={separated_ok} total={total}")
+sys.exit(0 if path_ok == total and blank_ok == total and separated_ok == total else 1)
+PY
 }
 
 run_p0() {
