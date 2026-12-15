@@ -23,12 +23,15 @@ It is a plan in six phases.  Phase 1 and part of phase 2 and 4 have landed:
   `false`, `ls`, `cat`, `mkdir`, `rm`, `touch`, `mv`, `cp`, `stat`, `head`,
   `tail`, `wc`, `grep`, `sort`, `uniq`, `hexdump`, `ps`, `kill`, `dmesg`,
   `mount`, `umount`, `df`, `du`, `find`, `diff`, `uname`, `uptime`, `sysinfo`,
-  `history`, `sleep`, `test`.  The session is quiet: RFC 0040's per-pid bit
-  keeps the kernel's per-call lines out of it.
-- **Not landed:** control flow (`if/for/while`), aliases, `source`, `shift`,
-  `read`, `clear`, and the extraction of the core into its own crate.  The
-  shell has no allocator yet, so the text commands read a 1K buffer and
-  `diff`/`find`/`du` stream or share one path buffer instead of allocating.
+  `history`, `alias`, `unalias`, `export`, `shift`, `read`, `source`, `clear`,
+  `sleep`, `test`; variables (`$NAME`, `${NAME}`, `$?`, `$#`, `$1`..`$4`,
+  `$*`, `$@`), alias expansion, and the `if`/`for`/`while`/`until` control
+  flow with multi-line continuation.  The session is quiet: RFC 0040's per-pid
+  bit keeps the kernel's per-call lines out of it.
+- **Not landed:** glob expansion, the extraction of the core into its own
+  crate, and the `brk` heap.  The shell has no allocator yet, so the text
+  commands read a 1K buffer and `diff`/`find`/`du` stream or share one path
+  buffer instead of allocating.
 
 
 ## Motivation

@@ -2249,12 +2249,18 @@ The shell's builtins are the table in `apps/shell/src/catalog.rs`, and `help`
 prints that table: `help`, `exit`, `echo`, `pwd`, `cd`, `env`, `true`, `false`,
 `ls`, `cat`, `mkdir`, `rm`, `touch`, `mv`, `cp`, `stat`, `head`, `tail`, `wc`,
 `grep`, `sort`, `uniq`, `hexdump`, `ps`, `kill`, `dmesg`, `mount`, `umount`,
-`df`, `du`, `find`, `diff`, `uname`, `uptime`, `sysinfo`, `history`, `sleep`
-and `test`.  A line carries `;`, `&&` and `||`, one `|` and one `<`/`>`/`>>`;
-a quoted run is one argument, and the words reach a command as an argv.
+`df`, `du`, `find`, `diff`, `uname`, `uptime`, `sysinfo`, `history`, `alias`,
+`unalias`, `export`, `shift`, `read`, `source`, `clear`, `sleep` and `test`.
+`if`/`then`/`elif`/`else`/`fi`, `for`/`in`/`do`/`done` and
+`while`/`until`/`do`/`done` are syntax, listed after the commands; a block
+spans lines with a `> ` continuation prompt, expands `$NAME`, `$?`, `$#`,
+`$1`..`$4` and `$*`, and aliases expand at the command word.  A line carries
+`;`, `&&` and `||`, one `|` and one `<`/`>`/`>>`; a quoted run is one
+argument, and the words reach a command as an argv.
 The gate types a workflow rather than four lines: it makes a directory, writes
 the token into a file with a redirection, reads it back with `cat`, `ls`,
-`grep` and `wc`, answers `stat`, `df`, `uname`, `ps` and `find`, removes it,
+`grep` and `wc`, answers `stat`, `df`, `uname`, `ps` and `find`, exercises
+`export`, `alias`, `if`, `for`, a multi-line `if` and `source`, removes it,
 and exits.  The shell sets `SetDiagnosticQuiet` for its own pid (RFC 0040), so
 the kernel's per-call lines stay out of the session.
 
