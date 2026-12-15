@@ -756,6 +756,8 @@ fn run_inner(
         let mut stdin = child.stdin.take().expect("the serial port's stdin");
         let log_for_ready = log_path.clone();
         std::thread::spawn(move || {
+            use std::io::Read;
+            use std::io::Seek;
             use std::io::Write;
             for _ in 0..600 {
                 if std::fs::read_to_string(&log_for_ready)
@@ -769,18 +771,38 @@ fn run_inner(
             for line in script.lines() {
                 // The guest's receiver is a 16-byte FIFO and a line can be
                 // longer than it.  A line written in one call was measured to
-                // lose its tail: the gate's `echo ... > /tmp/...` opened
-                // nothing because the path never arrived.  Eight-byte chunks
-                // with a gap are the pace a FIFO of that size drains at; 20 ms
-                // was measured to drop chunks on a loaded host, so the gap is
-                // 50 ms.
+                // lose its tail, and even 50 ms between eight-byte chunks
+                // dropped chunks on a loaded host: the guest has to schedule a
+                // deferred poll before the next chunk arrives.  The shell
+                // echoes each byte it takes, so the sender writes one chunk
+                // and waits for its echo in the log before sending the next.
                 let bytes = format!("{line}\n");
                 for chunk in bytes.as_bytes().chunks(8) {
+                    let mut needle = chunk;
+                    if needle.last() == Some(&b'\n') {
+                        needle = &needle[..needle.len() - 1];
+                    }
+                    let start = std::fs::metadata(&log_for_ready)
+                        .map(|metadata| metadata.len())
+                        .unwrap_or(0);
                     let _ = stdin.write_all(chunk);
                     let _ = stdin.flush();
-                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    let mut waited = 0;
+                    while !needle.is_empty() && waited < 200 {
+                        if let Ok(mut file) = std::fs::File::open(&log_for_ready) {
+                            let _ = file.seek(std::io::SeekFrom::Start(start));
+                            let mut tail = Vec::new();
+                            if file.read_to_end(&mut tail).is_ok()
+                                && tail.windows(needle.len()).any(|window| window == needle)
+                            {
+                                break;
+                            }
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                        waited += 1;
+                    }
                 }
-                std::thread::sleep(std::time::Duration::from_millis(100));
+                std::thread::sleep(std::time::Duration::from_millis(50));
             }
             std::mem::forget(stdin);
         });

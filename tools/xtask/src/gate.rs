@@ -309,6 +309,17 @@ const SHELL_FILE: &str = "protofire-shell-file";
 /// not the same bytes the earlier `echo` printed.
 const SHELL_CONTENT: &str = "protofire-shell-gate-content";
 
+/// The export, alias, branch, loop, continuation and source answers.
+const SHELL_EXPORT: &str = "protofire-shell-gate-export";
+const SHELL_ALIAS: &str = "protofire-shell-gate-alias";
+const SHELL_IF: &str = "protofire-shell-gate-if";
+const SHELL_FOR: &str = "protofire-shell-gate-for";
+const SHELL_MULTI: &str = "protofire-shell-gate-multi";
+const SHELL_SOURCE: &str = "protofire-shell-gate-source";
+
+/// The script file the gate writes and sources.
+const SHELL_SCRIPT: &str = "protofire-shell-script";
+
 /// What a shell log is missing, one entry per unmet row.
 ///
 /// A function of the log alone, so a unit test can take away one row and
@@ -325,6 +336,12 @@ fn shell_failures(log: &str) -> Vec<String> {
         ("the ready line", "protofire: interactive shell ready"),
         ("the help answer", "help                this list"),
         ("the echo answer", SHELL_ECHO),
+        ("the export answer", SHELL_EXPORT),
+        ("the alias answer", SHELL_ALIAS),
+        ("the if answer", SHELL_IF),
+        ("the for answer", SHELL_FOR),
+        ("the multi-line answer", SHELL_MULTI),
+        ("the source answer", SHELL_SOURCE),
         ("the cat answer", SHELL_CONTENT),
         ("the listing answer", SHELL_FILE),
         ("the wc answer", "1 1 "),
@@ -367,7 +384,21 @@ pub(crate) fn check_shell(machine: Machine, profile: &str, timeout: u64) -> Resu
         "help\n\
          echo {SHELL_ECHO}\n\
          pwd\n\
+         export word={SHELL_EXPORT}\n\
+         echo $word\n\
+         alias hi=\"echo {SHELL_ALIAS}\"\n\
+         hi\n\
+         if true; then echo {SHELL_IF}; fi\n\
+         for x in {SHELL_FOR}; do echo $x; done\n\
+         if false; then\n\
+         echo nope\n\
+         else\n\
+         echo {SHELL_MULTI}\n\
+         fi\n\
          mkdir /tmp/shell-gate\n\
+         echo \"echo {SHELL_SOURCE}\" > /tmp/shell-gate/{SHELL_SCRIPT}\n\
+         source /tmp/shell-gate/{SHELL_SCRIPT}\n\
+         rm /tmp/shell-gate/{SHELL_SCRIPT}\n\
          echo {SHELL_CONTENT} > /tmp/shell-gate/{SHELL_FILE}\n\
          cat /tmp/shell-gate/{SHELL_FILE}\n\
          ls /tmp/shell-gate\n\
@@ -400,7 +431,7 @@ pub(crate) fn check_shell(machine: Machine, profile: &str, timeout: u64) -> Resu
     }
 
     println!(
-        "check-shell passed: {} ({}) ready, help, echo, cat, ls, grep, wc, stat, df, uname, ps, find, pwd, exit",
+        "check-shell passed: {} ({}) ready, help, echo, export, alias, if, for, source, cat, ls, grep, wc, stat, df, uname, ps, find, pwd, exit",
         machine.label(),
         machine.triple()
     );
@@ -508,9 +539,15 @@ mod tests {
     //! These are why this tool is Rust.  In a shell the failure path of a gate
     //! is the one nobody runs; here it is a function call.
 
+    use crate::gate::SHELL_ALIAS;
     use crate::gate::SHELL_CONTENT;
     use crate::gate::SHELL_ECHO;
+    use crate::gate::SHELL_EXPORT;
     use crate::gate::SHELL_FILE;
+    use crate::gate::SHELL_FOR;
+    use crate::gate::SHELL_IF;
+    use crate::gate::SHELL_MULTI;
+    use crate::gate::SHELL_SOURCE;
     use crate::gate::expect_count_in_range;
     use crate::gate::expect_line;
     use crate::gate::expect_line_prefix;
@@ -538,6 +575,12 @@ mod tests {
             "protofire: interactive shell ready\r\n\
              help                this list\r\n\
              {SHELL_ECHO}\r\n\
+             {SHELL_EXPORT}\r\n\
+             {SHELL_ALIAS}\r\n\
+             {SHELL_IF}\r\n\
+             {SHELL_FOR}\r\n\
+             {SHELL_MULTI}\r\n\
+             {SHELL_SOURCE}\r\n\
              {SHELL_CONTENT}\r\n\
              {SHELL_FILE}\r\n\
              1 1 {SHELL_CONTENT_LEN} /tmp/shell-gate/{SHELL_FILE}\r\n\
