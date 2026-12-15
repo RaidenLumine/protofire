@@ -1314,6 +1314,10 @@ fn diff(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
 }
 
 /// `uname`: the build's name, and with `-a` its version and machine.
+///
+/// The answer is `Protofire <version> <machine>`, the parts this kernel has:
+/// a hostname and the rest of `uname -a`'s columns would name facts a user
+/// database and a session model this tree does not serve yet.
 fn uname(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     let all = match argv.get(1) {
         Some(argument) => *argument == b"-a".as_slice(),
@@ -1325,7 +1329,6 @@ fn uname(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
         ctx.out(ctx.sys.version());
         ctx.out(b" ");
         ctx.out(ctx.sys.machine_name());
-        ctx.out(b" kernel");
     }
     ctx.out(b"\n");
     true

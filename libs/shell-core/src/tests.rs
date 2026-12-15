@@ -643,7 +643,7 @@ fn system_commands_read_the_fake_machine() {
     assert!(run(&sys, "env"));
     assert_eq!(sys.take_output(), "PATH=/bin\nHOME=/root\n");
     assert!(run(&sys, "uname -a"));
-    assert_eq!(sys.take_output(), "Protofire 0.8.0-test x86_64 kernel\n");
+    assert_eq!(sys.take_output(), "Protofire 0.8.0-test x86_64\n");
     assert!(run(&sys, "uptime"));
     assert_eq!(
         sys.take_output(),
