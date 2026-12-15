@@ -328,6 +328,11 @@ fn shell_failures(log: &str) -> Vec<String> {
         ("the cat answer", SHELL_CONTENT),
         ("the listing answer", SHELL_FILE),
         ("the wc answer", "1 1 "),
+        ("the stat answer", "file 29 "),
+        ("the df answer", "Filesystem      Type"),
+        ("the uname answer", "Protofire"),
+        ("the ps answer", "pid parent state status"),
+        ("the find answer", "[file] /tmp/shell-gate/"),
         ("the working directory", "/"),
         ("every program exited", "protofire: every program exited"),
         (
@@ -368,6 +373,11 @@ pub(crate) fn check_shell(machine: Machine, profile: &str, timeout: u64) -> Resu
          ls /tmp/shell-gate\n\
          grep {SHELL_TOKEN} /tmp/shell-gate/{SHELL_FILE}\n\
          wc /tmp/shell-gate/{SHELL_FILE}\n\
+         stat /tmp/shell-gate/{SHELL_FILE}\n\
+         df\n\
+         uname\n\
+         ps\n\
+         find /tmp {SHELL_FILE}\n\
          rm /tmp/shell-gate/{SHELL_FILE}\n\
          exit\n"
     );
@@ -390,7 +400,7 @@ pub(crate) fn check_shell(machine: Machine, profile: &str, timeout: u64) -> Resu
     }
 
     println!(
-        "check-shell passed: {} ({}) ready, help, echo, cat, ls, grep, wc, pwd, exit",
+        "check-shell passed: {} ({}) ready, help, echo, cat, ls, grep, wc, stat, df, uname, ps, find, pwd, exit",
         machine.label(),
         machine.triple()
     );
@@ -531,6 +541,11 @@ mod tests {
              {SHELL_CONTENT}\r\n\
              {SHELL_FILE}\r\n\
              1 1 {SHELL_CONTENT_LEN} /tmp/shell-gate/{SHELL_FILE}\r\n\
+             file {SHELL_CONTENT_LEN} /tmp/shell-gate/{SHELL_FILE}\r\n\
+             Filesystem      Type     Mounted on\r\n\
+             Protofire\r\n\
+             pid parent state status\r\n\
+             [file] /tmp/shell-gate/{SHELL_FILE}\r\n\
              /[hid  ] keyboard report: modifiers=0x00 keys=[08,00,00,00,00,00]\r\n\
              protofire: every program exited, 4 exit(s)\r\n\
              protofire: address spaces reaped 4, 131072 frame(s) free\r\n"

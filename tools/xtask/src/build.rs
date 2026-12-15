@@ -771,12 +771,14 @@ fn run_inner(
                 // longer than it.  A line written in one call was measured to
                 // lose its tail: the gate's `echo ... > /tmp/...` opened
                 // nothing because the path never arrived.  Eight-byte chunks
-                // with a gap are the pace a FIFO of that size drains at.
+                // with a gap are the pace a FIFO of that size drains at; 20 ms
+                // was measured to drop chunks on a loaded host, so the gap is
+                // 50 ms.
                 let bytes = format!("{line}\n");
                 for chunk in bytes.as_bytes().chunks(8) {
                     let _ = stdin.write_all(chunk);
                     let _ = stdin.flush();
-                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    std::thread::sleep(std::time::Duration::from_millis(50));
                 }
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
