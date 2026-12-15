@@ -36,6 +36,21 @@ use super::tlsf::remove_free_block;
 #[cfg(debug_assertions)]
 use super::tlsf::scan_free_lists;
 
+/// The size class to advance to after a candidate block proved too tight.
+///
+/// `None` marks a damaged size header: a zero or undersized, or unaligned,
+/// size word read from a block the bitmap still names.  Such a value must
+/// never reach [`mapping`], which asserts a minimum size (and would underflow
+/// in release).  Callers fall back to the request-derived minimum size
+/// instead, so the search keeps moving without consuming corrupt metadata.
+pub(crate) fn retry_class_size(candidate_size: usize) -> Option<usize> {
+    if candidate_size < MIN_FREE_BLOCK || !candidate_size.is_multiple_of(HEAP_BLOCK_ALIGNMENT) {
+        None
+    } else {
+        Some(candidate_size)
+    }
+}
+
 /// The free lists and bitmaps, behind the crate's lock.
 ///
 /// Hand-rolling a spinlock here would mean a second backoff and a second
@@ -229,16 +244,32 @@ impl KernelGlobalAllocator {
                 };
 
                 if alloc_end > block_end {
-                    // Alignment gap made this block too tight.
-                    // Re-insert it and search for a larger one.
+                    // Alignment gap made this block too tight, or the block's
+                    // size header is corrupt.  Either way re-insert it and
+                    // search for a larger one.
                     insert_free_block(state, candidate);
-                    // Advance past the rejected block's entire SL class.
-                    // Simply adding 1 to candidate_size can land in the same
-                    // SL bucket, which would cause find_suitable_block to
-                    // return the same block (now re-inserted at the list head)
-                    // and create an infinite loop.
+                    // The size header of a block reached through a bitmap bit
+                    // can be damaged (a zero or undersized size word).  That is
+                    // heap metadata damage, not a zero-length request:
+                    // `requested_size` was floored at 1 above.  `mapping`
+                    // asserts size >= 1 << FL_MIN, so feeding it the damaged
+                    // header would panic here (and underflow in release).
                     let candidate_size = block_size(candidate);
-                    let (fl, sl) = mapping(candidate_size);
+                    if retry_class_size(candidate_size).is_none() {
+                        crate::diag::write(format_args!(
+                            "[heap] damaged free block 0x{:x} size {} during allocate",
+                            candidate, candidate_size,
+                        ));
+                    }
+                    // Advance past the rejected block's entire SL class.
+                    // For an honest header use its real size; for a damaged
+                    // one fall back to the minimum size we searched for,
+                    // which is derived from the request and stays truthful.
+                    // Simply adding 1 to the size can land in the same SL
+                    // bucket, which would make find_suitable_block return the
+                    // same re-inserted block and loop forever.
+                    let class_size = retry_class_size(candidate_size).unwrap_or(min_block_size);
+                    let (fl, sl) = mapping(class_size);
                     let sl_step = 1usize << fl.saturating_sub(SL_INDEX_LOG2);
                     let next_class_min = if sl + 1 < SL_COUNT {
                         // Start of the next SL class within the same FL.

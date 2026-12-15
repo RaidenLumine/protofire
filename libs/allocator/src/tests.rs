@@ -18,6 +18,7 @@ mod tests {
     use super::super::tlsf::HEADER_SIZE;
     use super::super::tlsf::HEAP_BLOCK_ALIGNMENT;
     use super::super::tlsf::KERNEL_HEAP_SIZE;
+    use super::super::tlsf::MIN_FREE_BLOCK;
     use super::super::tlsf::SL_COUNT;
     use super::super::tlsf::block_next_free;
     use super::super::tlsf::block_set_size;
@@ -243,6 +244,27 @@ mod tests {
                 assert_eq!(check_invariants(state), Ok(()));
             }
         });
+    }
+
+    /// A damaged free-block size word (zero, undersized, or unaligned) must be
+    /// rejected as a retry class rather than handed to `mapping`, which
+    /// asserts size >= 1 << FL_MIN and panics on zero.  This is the guard for
+    /// the field panic "size 0 too small for TLSF mapping" seen while scanning
+    /// many small EXT4 files, where a block header was overwritten with 0.
+    #[test]
+    fn a_damaged_retry_size_never_reaches_mapping() {
+        use super::super::allocator::retry_class_size;
+
+        // Zero is the exact field value and must never pass.
+        assert_eq!(retry_class_size(0), None);
+        // Anything below the smallest free block is damage too.
+        assert_eq!(retry_class_size(HEADER_SIZE), None);
+        assert_eq!(retry_class_size(MIN_FREE_BLOCK - 1), None);
+        // An unaligned size is damage, even when large enough.
+        assert_eq!(retry_class_size(MIN_FREE_BLOCK + 2), None);
+        // A genuine, aligned block size passes through unchanged.
+        assert_eq!(retry_class_size(MIN_FREE_BLOCK), Some(MIN_FREE_BLOCK));
+        assert_eq!(retry_class_size(4096), Some(4096));
     }
 
     /// The checker has to reject the exact damage seen in the field: a block
