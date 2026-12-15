@@ -1,0 +1,726 @@
+//! libs/shell-core/src/tests.rs
+//!
+//! The host tests for the command table and the evaluator.
+//!
+//! ## What is driven
+//!
+//! A [`FakeSys`] holds an in-memory filesystem, descriptors, a console
+//! capture and the system counters.  Every test runs real lines through
+//! [`crate::eval::run_line`] against it, so the tokenizer, expansion, glob,
+//! control flow, redirections, pipes and command handlers are exercised
+//! without a machine.  The bytes asserted are the bytes the console target
+//! would have received.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use std::string::String;
+use std::vec;
+use std::vec::Vec;
+
+use crate::context::Context;
+use crate::history::History;
+use crate::sys::FileKind;
+use crate::sys::Output;
+use crate::sys::ProcessInfo;
+use crate::sys::ProcessState;
+use crate::sys::ReadDir;
+use crate::sys::Stat;
+use crate::sys::Sys;
+use crate::sys::SysError;
+
+enum Descriptor {
+    ReadFile { data: Vec<u8>, at: usize },
+    WriteFile { path: Vec<u8> },
+    PipeRead { id: usize },
+    PipeWrite { id: usize },
+}
+
+/// An in-memory `Sys` for host tests.
+struct FakeSys {
+    files: RefCell<BTreeMap<Vec<u8>, Vec<u8>>>,
+    dirs: RefCell<BTreeSet<Vec<u8>>>,
+    cwd: RefCell<Vec<u8>>,
+    descriptors: RefCell<BTreeMap<usize, Descriptor>>,
+    next_descriptor: RefCell<usize>,
+    pipes: RefCell<BTreeMap<usize, Vec<u8>>>,
+    next_pipe: RefCell<usize>,
+    console: RefCell<Vec<u8>>,
+    env: RefCell<Vec<Vec<u8>>>,
+    serial: RefCell<Vec<u8>>,
+    log: RefCell<Vec<u8>>,
+    signals: RefCell<Vec<usize>>,
+    mounted: RefCell<Vec<Vec<u8>>>,
+}
+
+impl FakeSys {
+    fn new() -> Self {
+        let mut dirs = BTreeSet::new();
+        dirs.insert(b"/".to_vec());
+        dirs.insert(b"/tmp".to_vec());
+        dirs.insert(b"/proc".to_vec());
+        let mut files = BTreeMap::new();
+        files.insert(b"/proc/mounts".to_vec(), b"rootfs / rootfs\n".to_vec());
+        let env = vec![b"PATH=/bin".to_vec(), b"HOME=/root".to_vec()];
+        Self {
+            files: RefCell::new(files),
+            dirs: RefCell::new(dirs),
+            cwd: RefCell::new(b"/".to_vec()),
+            descriptors: RefCell::new(BTreeMap::new()),
+            next_descriptor: RefCell::new(3),
+            pipes: RefCell::new(BTreeMap::new()),
+            next_pipe: RefCell::new(0),
+            console: RefCell::new(Vec::new()),
+            env: RefCell::new(env),
+            serial: RefCell::new(Vec::new()),
+            log: RefCell::new(b"boot line\n".to_vec()),
+            signals: RefCell::new(Vec::new()),
+            mounted: RefCell::new(vec![b"/".to_vec()]),
+        }
+    }
+
+    fn add_dir(&self, path: &[u8]) {
+        self.dirs.borrow_mut().insert(self.resolve(path));
+    }
+
+    fn add_file(&self, path: &[u8], content: &[u8]) {
+        let resolved = self.resolve(path);
+        self.files.borrow_mut().insert(resolved, content.to_vec());
+    }
+
+    fn take_output(&self) -> String {
+        let bytes = core::mem::take(&mut *self.console.borrow_mut());
+        String::from_utf8(bytes).expect("utf8 output")
+    }
+
+    fn file(&self, path: &[u8]) -> Option<String> {
+        let resolved = self.resolve(path);
+        self.files
+            .borrow()
+            .get(&resolved)
+            .map(|bytes| String::from_utf8(bytes.clone()).expect("utf8 file"))
+    }
+
+    fn resolve(&self, path: &[u8]) -> Vec<u8> {
+        let mut parts: Vec<Vec<u8>> = Vec::new();
+        if !path.starts_with(b"/") {
+            let cwd = self.cwd.borrow();
+            for segment in cwd.split(|byte| *byte == b'/') {
+                if !segment.is_empty() {
+                    parts.push(segment.to_vec());
+                }
+            }
+        }
+        for segment in path.split(|byte| *byte == b'/') {
+            match segment {
+                b"" | b"." => {}
+                b".." => {
+                    parts.pop();
+                }
+                name => parts.push(name.to_vec()),
+            }
+        }
+        let mut out = Vec::new();
+        for part in parts {
+            out.push(b'/');
+            out.extend_from_slice(&part);
+        }
+        if out.is_empty() {
+            out.push(b'/');
+        }
+        out
+    }
+
+    fn parent_of(path: &[u8]) -> Vec<u8> {
+        match path.iter().rposition(|byte| *byte == b'/') {
+            Some(0) | None => b"/".to_vec(),
+            Some(at) => path[..at].to_vec(),
+        }
+    }
+}
+
+impl Sys for FakeSys {
+    fn write(&self, output: Output, bytes: &[u8]) {
+        match output {
+            Output::Console => self.console.borrow_mut().extend_from_slice(bytes),
+            Output::Descriptor(descriptor) => {
+                let _ = self.write_descriptor(descriptor, bytes);
+            }
+        }
+    }
+
+    fn read(&self, descriptor: usize, buffer: &mut [u8]) -> Result<usize, SysError> {
+        let mut descriptors = self.descriptors.borrow_mut();
+        let Some(open) = descriptors.get_mut(&descriptor) else {
+            return Err(SysError);
+        };
+        match open {
+            Descriptor::ReadFile { data, at } => {
+                let take = (data.len() - *at).min(buffer.len());
+                buffer[..take].copy_from_slice(&data[*at..*at + take]);
+                *at += take;
+                Ok(take)
+            }
+            Descriptor::PipeRead { id } => {
+                let mut pipes = self.pipes.borrow_mut();
+                let Some(pipe) = pipes.get_mut(id) else {
+                    return Err(SysError);
+                };
+                let take = pipe.len().min(buffer.len());
+                let taken: Vec<u8> = pipe.drain(..take).collect();
+                buffer[..take].copy_from_slice(&taken);
+                Ok(take)
+            }
+            _ => Err(SysError),
+        }
+    }
+
+    fn write_descriptor(&self, descriptor: usize, bytes: &[u8]) -> Result<usize, SysError> {
+        let descriptors = self.descriptors.borrow();
+        let Some(open) = descriptors.get(&descriptor) else {
+            return Err(SysError);
+        };
+        match open {
+            Descriptor::PipeWrite { id } => {
+                let mut pipes = self.pipes.borrow_mut();
+                let Some(pipe) = pipes.get_mut(id) else {
+                    return Err(SysError);
+                };
+                pipe.extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            Descriptor::WriteFile { path } => {
+                let mut files = self.files.borrow_mut();
+                let file = files.entry(path.clone()).or_default();
+                file.extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            _ => Err(SysError),
+        }
+    }
+
+    fn open_read(&self, path: &[u8]) -> Option<usize> {
+        let resolved = self.resolve(path);
+        let data = self.files.borrow().get(&resolved)?.clone();
+        let mut next = self.next_descriptor.borrow_mut();
+        let descriptor = *next;
+        *next += 1;
+        self.descriptors
+            .borrow_mut()
+            .insert(descriptor, Descriptor::ReadFile { data, at: 0 });
+        Some(descriptor)
+    }
+
+    fn open_write(&self, path: &[u8], append: bool) -> Option<usize> {
+        let resolved = self.resolve(path);
+        if resolved == b"/" || !self.dirs.borrow().contains(&Self::parent_of(&resolved)) {
+            return None;
+        }
+        if !append {
+            self.files.borrow_mut().insert(resolved.clone(), Vec::new());
+        } else {
+            self.files.borrow_mut().entry(resolved.clone()).or_default();
+        }
+        let mut next = self.next_descriptor.borrow_mut();
+        let descriptor = *next;
+        *next += 1;
+        self.descriptors
+            .borrow_mut()
+            .insert(descriptor, Descriptor::WriteFile { path: resolved });
+        Some(descriptor)
+    }
+
+    fn close(&self, descriptor: usize) {
+        self.descriptors.borrow_mut().remove(&descriptor);
+    }
+
+    fn create_dir(&self, path: &[u8]) -> bool {
+        let resolved = self.resolve(path);
+        if self.dirs.borrow().contains(&resolved) {
+            return false;
+        }
+        if !self.dirs.borrow().contains(&Self::parent_of(&resolved)) {
+            return false;
+        }
+        self.dirs.borrow_mut().insert(resolved);
+        true
+    }
+
+    fn remove_path(&self, path: &[u8]) -> bool {
+        let resolved = self.resolve(path);
+        self.files.borrow_mut().remove(&resolved).is_some()
+    }
+
+    fn rename(&self, from: &[u8], to: &[u8]) -> bool {
+        let from = self.resolve(from);
+        let to = self.resolve(to);
+        let Some(content) = self.files.borrow_mut().remove(&from) else {
+            return false;
+        };
+        if !self.dirs.borrow().contains(&Self::parent_of(&to)) {
+            self.files.borrow_mut().insert(from, content);
+            return false;
+        }
+        self.files.borrow_mut().insert(to, content);
+        true
+    }
+
+    fn stat(&self, path: &[u8]) -> Option<Stat> {
+        let resolved = self.resolve(path);
+        if self.dirs.borrow().contains(&resolved) {
+            return Some(Stat {
+                kind: FileKind::Directory,
+                size: 0,
+            });
+        }
+        self.files.borrow().get(&resolved).map(|bytes| Stat {
+            kind: FileKind::File,
+            size: bytes.len(),
+        })
+    }
+
+    fn read_dir(&self, path: &[u8], index: usize, name: &mut [u8]) -> ReadDir {
+        let resolved = self.resolve(path);
+        if !self.dirs.borrow().contains(&resolved) {
+            return ReadDir::NotFound;
+        }
+        let mut names: BTreeSet<Vec<u8>> = BTreeSet::new();
+        let prefix = if resolved == b"/" {
+            b"/".to_vec()
+        } else {
+            let mut prefix = resolved.clone();
+            prefix.push(b'/');
+            prefix
+        };
+        let mut children: BTreeMap<Vec<u8>, FileKind> = BTreeMap::new();
+        for dir in self.dirs.borrow().iter() {
+            if dir.len() > prefix.len() && dir.starts_with(&prefix) {
+                let rest = &dir[prefix.len()..];
+                if !rest.contains(&b'/') {
+                    children.insert(rest.to_vec(), FileKind::Directory);
+                }
+            }
+        }
+        for file in self.files.borrow().keys() {
+            if file.len() > prefix.len() && file.starts_with(&prefix) {
+                let rest = &file[prefix.len()..];
+                if !rest.contains(&b'/') {
+                    children.entry(rest.to_vec()).or_insert(FileKind::File);
+                }
+            }
+        }
+        names.extend(children.keys().cloned());
+        if index >= names.len() {
+            return ReadDir::End;
+        }
+        let entry = names.iter().nth(index).expect("in range").clone();
+        if entry.len() > name.len() {
+            return ReadDir::Error;
+        }
+        name[..entry.len()].copy_from_slice(&entry);
+        let kind = children.get(&entry).copied().unwrap_or(FileKind::File);
+        ReadDir::Entry {
+            kind,
+            len: entry.len(),
+        }
+    }
+
+    fn current_dir(&self, buffer: &mut [u8]) -> Option<usize> {
+        let cwd = self.cwd.borrow();
+        if cwd.len() > buffer.len() {
+            return None;
+        }
+        buffer[..cwd.len()].copy_from_slice(&cwd);
+        Some(cwd.len())
+    }
+
+    fn set_current_dir(&self, path: &str) -> bool {
+        let resolved = self.resolve(path.as_bytes());
+        if !self.dirs.borrow().contains(&resolved) {
+            return false;
+        }
+        *self.cwd.borrow_mut() = resolved;
+        true
+    }
+
+    fn env_count(&self) -> usize {
+        self.env.borrow().len()
+    }
+
+    fn env_value(&self, index: usize, buffer: &mut [u8]) -> Result<usize, SysError> {
+        let env = self.env.borrow();
+        let Some(record) = env.get(index) else {
+            return Err(SysError);
+        };
+        let take = record.len().min(buffer.len());
+        buffer[..take].copy_from_slice(&record[..take]);
+        Ok(take)
+    }
+
+    fn mount(&self, target: &str, kind: &str) -> bool {
+        if target.is_empty() || kind.is_empty() {
+            return false;
+        }
+        self.mounted.borrow_mut().push(target.as_bytes().to_vec());
+        let mut files = self.files.borrow_mut();
+        let mounts = files.entry(b"/proc/mounts".to_vec()).or_default();
+        mounts.extend_from_slice(target.as_bytes());
+        mounts.push(b' ');
+        mounts.extend_from_slice(kind.as_bytes());
+        mounts.extend_from_slice(b" none\n");
+        true
+    }
+
+    fn umount(&self, target: &str) -> bool {
+        let mounted = self.mounted.borrow();
+        mounted.iter().any(|entry| entry == target.as_bytes())
+    }
+
+    fn process_table(&self, out: &mut [ProcessInfo]) -> Result<usize, SysError> {
+        let table = [
+            ProcessInfo {
+                pid: 1,
+                parent: 0,
+                state: ProcessState::Runnable,
+                status: 0,
+            },
+            ProcessInfo {
+                pid: 2,
+                parent: 1,
+                state: ProcessState::Finished,
+                status: 0,
+            },
+        ];
+        let take = table.len().min(out.len());
+        out[..take].copy_from_slice(&table[..take]);
+        Ok(take)
+    }
+
+    fn terminate(&self, pid: usize) -> bool {
+        self.signals.borrow_mut().push(pid);
+        true
+    }
+
+    fn kernel_log_size(&self) -> Option<usize> {
+        Some(self.log.borrow().len())
+    }
+
+    fn kernel_log(&self, offset: usize, buffer: &mut [u8]) -> Result<usize, SysError> {
+        let log = self.log.borrow();
+        if offset >= log.len() {
+            return Ok(0);
+        }
+        let take = (log.len() - offset).min(buffer.len());
+        buffer[..take].copy_from_slice(&log[offset..offset + take]);
+        Ok(take)
+    }
+
+    fn system_info(&self) -> Option<[usize; 8]> {
+        Some([11, 2, 3, 4, 5, 4, 100, 50])
+    }
+
+    fn monotonic_seconds(&self) -> Option<usize> {
+        Some(42)
+    }
+
+    fn version(&self) -> &'static [u8] {
+        b"0.8.0-test"
+    }
+
+    fn machine_name(&self) -> &'static [u8] {
+        b"x86_64"
+    }
+
+    fn read_serial(&self) -> Option<u8> {
+        let mut serial = self.serial.borrow_mut();
+        if serial.is_empty() {
+            None
+        } else {
+            Some(serial.remove(0))
+        }
+    }
+
+    fn sleep_micros(&self, _micros: usize) -> bool {
+        true
+    }
+
+    fn pipe(&self) -> Option<(usize, usize)> {
+        let id = {
+            let mut next = self.next_pipe.borrow_mut();
+            let id = *next;
+            *next += 1;
+            id
+        };
+        self.pipes.borrow_mut().insert(id, Vec::new());
+        let mut next = self.next_descriptor.borrow_mut();
+        let read_end = *next;
+        *next += 1;
+        let write_end = *next;
+        *next += 1;
+        self.descriptors
+            .borrow_mut()
+            .insert(read_end, Descriptor::PipeRead { id });
+        self.descriptors
+            .borrow_mut()
+            .insert(write_end, Descriptor::PipeWrite { id });
+        Some((read_end, write_end))
+    }
+
+    fn exit(&self, code: usize) -> ! {
+        panic!("fake exit {code}");
+    }
+}
+
+fn run_with(sys: &FakeSys, history: &mut History, line: &[u8]) -> bool {
+    let mut ctx = Context {
+        sys,
+        history,
+        input: None,
+        output: Output::Console,
+    };
+    crate::eval::run_line(&mut ctx, line)
+}
+
+fn run(sys: &FakeSys, line: &str) -> bool {
+    let mut history = History::new();
+    run_with(sys, &mut history, line.as_bytes())
+}
+
+/// `echo`, `false`, `true` and an unknown word answer the status the branch
+/// operators read and print the bytes a terminal would show.
+#[test]
+fn echo_and_status_run_through_dispatch() {
+    let sys = FakeSys::new();
+    assert!(run(&sys, "echo hello world"));
+    assert_eq!(sys.take_output(), "hello world\n");
+    assert!(run(&sys, "echo \"a b\" c"));
+    assert_eq!(sys.take_output(), "a b c\n");
+    assert!(!run(&sys, "false"));
+    assert!(run(&sys, "true"));
+    assert!(!run(&sys, "nonexistent"));
+    assert_eq!(sys.take_output(), "shell: no such command: nonexistent\n");
+}
+
+/// The filesystem commands create, copy, move, stat, list and remove through
+/// the fake filesystem.
+#[test]
+fn filesystem_commands_round_trip() {
+    let sys = FakeSys::new();
+    assert!(run(&sys, "mkdir /tmp/t"));
+    assert!(run(&sys, "echo hello > /tmp/t/a"));
+    assert_eq!(sys.file(b"/tmp/t/a").as_deref(), Some("hello\n"));
+    assert!(run(&sys, "cat /tmp/t/a"));
+    assert_eq!(sys.take_output(), "hello\n");
+    assert!(run(&sys, "cp /tmp/t/a /tmp/t/b"));
+    assert!(run(&sys, "mv /tmp/t/b /tmp/t/c"));
+    assert_eq!(sys.file(b"/tmp/t/c").as_deref(), Some("hello\n"));
+    assert!(run(&sys, "ls /tmp/t"));
+    assert_eq!(sys.take_output(), "a\nc\n");
+    assert!(run(&sys, "stat /tmp/t/c"));
+    assert_eq!(sys.take_output(), "file 6 /tmp/t/c\n");
+    assert!(run(&sys, "rm /tmp/t/c"));
+    assert!(run(&sys, "rm /tmp/t/a"));
+    assert!(!run(&sys, "test -f /tmp/t/a"));
+    assert!(run(&sys, "test -d /tmp/t"));
+}
+
+/// Text filters read the fixed buffer and write the same answers the machine
+/// prints.
+#[test]
+fn text_filters_transform_a_file() {
+    let sys = FakeSys::new();
+    sys.add_file(b"/tmp/s", b"b\nb\na\n");
+    assert!(run(&sys, "sort /tmp/s"));
+    assert_eq!(sys.take_output(), "a\nb\nb\n");
+    assert!(run(&sys, "uniq /tmp/s"));
+    assert_eq!(sys.take_output(), "b\na\n");
+    assert!(run(&sys, "wc /tmp/s"));
+    assert_eq!(sys.take_output(), "3 3 6 /tmp/s\n");
+    assert!(run(&sys, "head -n 2 /tmp/s"));
+    assert_eq!(sys.take_output(), "b\nb\n");
+    assert!(run(&sys, "tail -n 1 /tmp/s"));
+    assert_eq!(sys.take_output(), "a\n");
+    assert!(run(&sys, "grep b /tmp/s"));
+    assert_eq!(sys.take_output(), "b\nb\n");
+    assert!(run(&sys, "hexdump /tmp/s"));
+    let hex = sys.take_output();
+    assert!(hex.starts_with("0000: 62 0a 62 0a 61 0a "));
+    assert!(hex.ends_with("b.b.a.\n"));
+}
+
+/// `diff` reports the lines two files disagree on and says so when equal.
+#[test]
+fn diff_prints_disagreements() {
+    let sys = FakeSys::new();
+    sys.add_file(b"/tmp/a", b"one\ntwo\n");
+    sys.add_file(b"/tmp/b", b"one\nthree\n");
+    assert!(run(&sys, "diff /tmp/a /tmp/b"));
+    assert_eq!(sys.take_output(), "  one\n< two\n> three\n");
+    assert!(run(&sys, "diff /tmp/a /tmp/a"));
+    assert_eq!(sys.take_output(), "  one\n  two\n(no differences)\n");
+}
+
+/// Globs expand against the directory they name and a pattern with no match
+/// stays as typed.
+#[test]
+fn glob_expands_against_the_directory() {
+    let sys = FakeSys::new();
+    sys.add_dir(b"/tmp/g");
+    sys.add_file(b"/tmp/g/a.txt", b"a");
+    sys.add_file(b"/tmp/g/b.txt", b"b");
+    sys.add_file(b"/tmp/g/c.bin", b"c");
+    assert!(run(&sys, "echo /tmp/g/*.txt"));
+    assert_eq!(sys.take_output(), "/tmp/g/a.txt /tmp/g/b.txt\n");
+    assert!(run(&sys, "echo /tmp/g/?.bin"));
+    assert_eq!(sys.take_output(), "/tmp/g/c.bin\n");
+    assert!(run(&sys, "echo /tmp/g/*.none"));
+    assert_eq!(sys.take_output(), "/tmp/g/*.none\n");
+}
+
+/// Variables, aliases and control flow run through the language state.
+#[test]
+fn language_control_flow_and_aliases() {
+    let sys = FakeSys::new();
+    assert!(run(&sys, "export x=world"));
+    assert!(run(&sys, "echo $x ${x}"));
+    assert_eq!(sys.take_output(), "world world\n");
+    assert!(run(&sys, "alias ll=\"echo aliased\""));
+    assert!(run(&sys, "ll one"));
+    assert_eq!(sys.take_output(), "aliased one\n");
+    assert!(run(&sys, "unalias ll"));
+    assert!(!run(&sys, "ll"));
+    assert_eq!(sys.take_output(), "shell: no such command: ll\n");
+    assert!(run(&sys, "if true; then echo yes; else echo no; fi"));
+    assert_eq!(sys.take_output(), "yes\n");
+    assert!(run(
+        &sys,
+        "if false; then echo no; elif true; then echo elif; else echo no; fi"
+    ));
+    assert_eq!(sys.take_output(), "elif\n");
+    assert!(run(&sys, "for i in a b; do echo $i; done"));
+    assert_eq!(sys.take_output(), "a\nb\n");
+    assert!(run(&sys, "false || echo recovered"));
+    assert_eq!(sys.take_output(), "recovered\n");
+    assert!(run(&sys, "true && echo yes"));
+    assert_eq!(sys.take_output(), "yes\n");
+}
+
+/// `source` runs a file's lines in the same context and restores the
+/// positional parameters afterwards.
+#[test]
+fn source_runs_a_file() {
+    let sys = FakeSys::new();
+    sys.add_file(b"/tmp/s", b"echo from-source\nexport v=5\necho $v\n");
+    assert!(run(&sys, "source /tmp/s"));
+    assert_eq!(sys.take_output(), "from-source\n5\n");
+}
+
+/// Redirection writes to the descriptor and a pipe carries the left
+/// command's bytes into the right command.
+#[test]
+fn redirection_and_pipe_use_descriptors() {
+    let sys = FakeSys::new();
+    assert!(run(&sys, "echo redirected > /tmp/out"));
+    assert_eq!(sys.take_output(), "");
+    assert_eq!(sys.file(b"/tmp/out").as_deref(), Some("redirected\n"));
+    assert!(run(&sys, "echo more >> /tmp/out"));
+    assert_eq!(sys.file(b"/tmp/out").as_deref(), Some("redirected\nmore\n"));
+    assert!(run(&sys, "cat < /tmp/out"));
+    assert_eq!(sys.take_output(), "redirected\nmore\n");
+    assert!(run(&sys, "echo piped | cat"));
+    assert_eq!(sys.take_output(), "piped\n");
+}
+
+/// System commands print from the `Sys` counters and records.
+#[test]
+fn system_commands_read_the_fake_machine() {
+    let sys = FakeSys::new();
+    assert!(run(&sys, "pwd"));
+    assert_eq!(sys.take_output(), "/\n");
+    assert!(run(&sys, "cd /tmp"));
+    assert!(run(&sys, "pwd"));
+    assert_eq!(sys.take_output(), "/tmp\n");
+    assert!(run(&sys, "env"));
+    assert_eq!(sys.take_output(), "PATH=/bin\nHOME=/root\n");
+    assert!(run(&sys, "uname -a"));
+    assert_eq!(sys.take_output(), "Protofire 0.8.0-test x86_64 kernel\n");
+    assert!(run(&sys, "uptime"));
+    assert_eq!(
+        sys.take_output(),
+        "up 42s, 4 cpus, 11 switches, 2 exited, 4 sleeping\n"
+    );
+    assert!(run(&sys, "sysinfo"));
+    assert!(sys.take_output().starts_with("switches: 11\n"));
+    assert!(run(&sys, "ps"));
+    assert_eq!(
+        sys.take_output(),
+        "pid parent state status\n1 0 runnable 0\n2 1 finished 0\n"
+    );
+    assert!(run(&sys, "dmesg"));
+    assert_eq!(sys.take_output(), "boot line\n");
+    assert!(run(&sys, "kill 7"));
+    assert_eq!(*sys.signals.borrow(), vec![7]);
+    assert!(run(&sys, "mount /m tmpfs"));
+    assert!(run(&sys, "umount /m"));
+    assert!(run(&sys, "df"));
+    assert!(
+        sys.take_output()
+            .starts_with("Filesystem      Type     Mounted on\n")
+    );
+}
+
+/// `history` numbers the lines the shell recorded, and `read` takes one from
+/// the serial line; `clear` prints a screen of newlines.
+#[test]
+fn history_read_and_clear() {
+    let sys = FakeSys::new();
+    let mut history = History::new();
+    history.remember(b"echo one");
+    history.remember(b"echo two");
+    assert!(run_with(&sys, &mut history, b"history"));
+    assert_eq!(sys.take_output(), "   1  echo one\n   2  echo two\n");
+    *sys.serial.borrow_mut() = b"hello\n".to_vec();
+    assert!(run_with(&sys, &mut history, b"read value"));
+    assert_eq!(sys.take_output(), "hello\n");
+    assert!(run_with(&sys, &mut history, b"echo $value"));
+    assert_eq!(sys.take_output(), "hello\n");
+    assert!(run_with(&sys, &mut history, b"clear"));
+    assert_eq!(sys.take_output(), "\n".repeat(24));
+}
+
+/// `find` and `du` walk the fake directory tree, and `test` compares words.
+#[test]
+fn find_du_and_word_tests() {
+    let sys = FakeSys::new();
+    sys.add_dir(b"/tmp/d");
+    sys.add_file(b"/tmp/d/one.txt", b"abc");
+    sys.add_file(b"/tmp/d/two.bin", b"abcd");
+    sys.add_dir(b"/tmp/d/sub");
+    sys.add_file(b"/tmp/d/sub/three.txt", b"a");
+    assert!(run(&sys, "find /tmp/d txt"));
+    assert_eq!(
+        sys.take_output(),
+        "[file] /tmp/d/one.txt\n[file] /tmp/d/sub/three.txt\n"
+    );
+    assert!(run(&sys, "du /tmp/d"));
+    assert_eq!(sys.take_output(), "8\t/tmp/d\n");
+    assert!(run(&sys, "test one = one"));
+    assert!(!run(&sys, "test one = two"));
+}
+
+/// `help` prints the command table and keywords, and the table's names are
+/// unique.
+#[test]
+fn help_prints_the_table() {
+    let sys = FakeSys::new();
+    assert!(run(&sys, "help"));
+    let out = sys.take_output();
+    assert!(out.contains("help                this list\n"));
+    assert!(out.contains("if <command>; then ...; fi"));
+    let mut names = Vec::new();
+    for command in crate::commands::COMMANDS {
+        assert!(!names.contains(&command.name()));
+        names.push(command.name());
+        assert!(!command.summary.is_empty());
+    }
+}

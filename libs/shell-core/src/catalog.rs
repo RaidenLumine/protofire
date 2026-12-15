@@ -1,16 +1,14 @@
 //! libs/shell-core/src/catalog.rs
 //!
-//! What the shell offers: one usage and one summary per builtin, and the small
-//! shapes a command line parses the same way everywhere.
+//! The small pure shapes every command line parses the same way: control-flow
+//! keywords and their summaries, and the decimal parser.
 //!
-//! ## Why the list is apart from the handlers
+//! ## Where the command table lives
 //!
-//! The handlers call ring-3 syscalls, which a host has none of, and this
-//! crate's host build is where the tests run.  The list is bytes, so it
-//! compiles on both sides: `help` prints it, the dispatch walks it, and a host
-//! test asserts no two rows share a name.  A table that lived only on the
-//! machine could not be tested, and a table duplicated in a host copy would be
-//! the drift this module exists to stop.
+//! The builtin table is `commands::COMMANDS`: one row carries its usage, its
+//! summary and its handler, because the handlers are in this crate now and can
+//! be host-tested through the `Sys` trait.  This module keeps only the syntax
+//! keywords `help` prints after that table.
 
 /// One row: the usage `help` prints and the summary beside it.
 pub struct Usage {
@@ -19,190 +17,6 @@ pub struct Usage {
     /// One line for a person asking what it does.
     pub summary: &'static str,
 }
-
-/// Every builtin, in the order `help` prints and the handlers are listed.
-pub static USAGES: &[Usage] = &[
-    Usage {
-        usage: "help",
-        summary: "this list",
-    },
-    Usage {
-        usage: "exit",
-        summary: "leave the shell",
-    },
-    Usage {
-        usage: "echo <text>",
-        summary: "print the text",
-    },
-    Usage {
-        usage: "pwd",
-        summary: "the current directory",
-    },
-    Usage {
-        usage: "cd <path>",
-        summary: "move the current directory",
-    },
-    Usage {
-        usage: "env",
-        summary: "the environment, one record to a line",
-    },
-    Usage {
-        usage: "true",
-        summary: "answer success",
-    },
-    Usage {
-        usage: "false",
-        summary: "answer failure",
-    },
-    Usage {
-        usage: "ls [path]",
-        summary: "list a directory",
-    },
-    Usage {
-        usage: "cat [path]",
-        summary: "print a file",
-    },
-    Usage {
-        usage: "mkdir <path>",
-        summary: "make a directory",
-    },
-    Usage {
-        usage: "rm <path>",
-        summary: "remove a file",
-    },
-    Usage {
-        usage: "touch <path>",
-        summary: "make an empty file",
-    },
-    Usage {
-        usage: "mv <old> <new>",
-        summary: "rename a path",
-    },
-    Usage {
-        usage: "cp <old> <new>",
-        summary: "copy a file",
-    },
-    Usage {
-        usage: "stat <path>",
-        summary: "a path's kind and size",
-    },
-    Usage {
-        usage: "head <path>",
-        summary: "a file's first ten lines",
-    },
-    Usage {
-        usage: "tail <path>",
-        summary: "a file's last ten lines",
-    },
-    Usage {
-        usage: "wc <path>",
-        summary: "a file's lines, words and bytes",
-    },
-    Usage {
-        usage: "grep <text> <path>",
-        summary: "the lines a file holds",
-    },
-    Usage {
-        usage: "sort <path>",
-        summary: "a file's lines in order",
-    },
-    Usage {
-        usage: "uniq <path>",
-        summary: "a file's lines without repeats",
-    },
-    Usage {
-        usage: "hexdump <path>",
-        summary: "a file's bytes in hex",
-    },
-    Usage {
-        usage: "ps",
-        summary: "the processes",
-    },
-    Usage {
-        usage: "kill <pid>",
-        summary: "send a process a signal",
-    },
-    Usage {
-        usage: "dmesg",
-        summary: "the kernel's log",
-    },
-    Usage {
-        usage: "mount <path> <type>",
-        summary: "list mounts, or mount tmpfs at a path",
-    },
-    Usage {
-        usage: "umount <path>",
-        summary: "remove a mount",
-    },
-    Usage {
-        usage: "df",
-        summary: "the mounted filesystems",
-    },
-    Usage {
-        usage: "du [path]",
-        summary: "the bytes under a path",
-    },
-    Usage {
-        usage: "find <dir> <pattern>",
-        summary: "the paths a directory holds",
-    },
-    Usage {
-        usage: "diff <a> <b>",
-        summary: "the lines two files disagree on",
-    },
-    Usage {
-        usage: "uname [-a]",
-        summary: "the system's name",
-    },
-    Usage {
-        usage: "uptime",
-        summary: "how long the machine has run",
-    },
-    Usage {
-        usage: "sysinfo",
-        summary: "the scheduler's counters",
-    },
-    Usage {
-        usage: "history",
-        summary: "the lines this shell ran",
-    },
-    Usage {
-        usage: "alias [name=value]",
-        summary: "list or define command abbreviations",
-    },
-    Usage {
-        usage: "unalias <name>",
-        summary: "remove an alias",
-    },
-    Usage {
-        usage: "export [name=value]",
-        summary: "set or show shell variables",
-    },
-    Usage {
-        usage: "shift [n]",
-        summary: "drop positional parameters",
-    },
-    Usage {
-        usage: "read <name>",
-        summary: "read a line into a variable",
-    },
-    Usage {
-        usage: "source <file> [args]",
-        summary: "run the lines of a file",
-    },
-    Usage {
-        usage: "clear",
-        summary: "push the console output away",
-    },
-    Usage {
-        usage: "sleep <seconds>",
-        summary: "wait for a while",
-    },
-    Usage {
-        usage: "test -f <path>",
-        summary: "ask whether a path is a file",
-    },
-];
 
 /// The control-flow keywords and their one-line summaries.
 ///
@@ -247,15 +61,21 @@ mod tests {
     use std::prelude::v1::*;
 
     use super::KEYWORDS;
-    use super::USAGES;
     use super::parse_usize;
+    use crate::commands::COMMANDS;
 
     /// Every row has a name, and no two rows share one.
     #[test]
     fn every_command_has_one_name() {
         let mut names: Vec<&str> = Vec::new();
-        for usage in USAGES.iter().chain(KEYWORDS) {
-            let name = usage.usage.split(' ').next().expect("a usage has a word");
+        for command in COMMANDS {
+            let name = command.name();
+            assert!(!name.is_empty());
+            assert!(!names.contains(&name), "two rows named {name}");
+            names.push(name);
+        }
+        for keyword in KEYWORDS {
+            let name = keyword.usage.split(' ').next().expect("a usage has a word");
             assert!(!name.is_empty());
             assert!(!names.contains(&name), "two rows named {name}");
             names.push(name);
