@@ -256,12 +256,21 @@ fn check_body(
     }
 }
 
-/// The first unquoted shell operator in a body, if any.
+/// The first shell operator in a body, if any.
+///
+/// Quotes suppress the operators they make literal, with one asymmetry the
+/// shell itself has: inside double quotes `$` and the backtick still expand a
+/// variable or run a command, so they are refused there too.  Only single
+/// quotes make those characters literal.
 fn shell_operator(body: &str) -> Option<char> {
     let mut quote = None;
     for ch in body.chars() {
         match quote {
-            Some(open) if ch == open => quote = None,
+            Some('\'') if ch == '\'' => quote = None,
+            Some('\'') => {}
+            Some('"') if ch == '"' => quote = None,
+            Some('"') if matches!(ch, '`' | '$') => return Some(ch),
+            Some('"') => {}
             Some(_) => {}
             None if ch == '\'' || ch == '"' => quote = Some(ch),
             None if matches!(
@@ -320,7 +329,8 @@ fn check_xtask_alias(
         ));
         return;
     }
-    let Some(&subcommand) = words.get(separator + 1) else {
+    let tail = &words[separator + 1..];
+    let Some(&subcommand) = tail.first() else {
         offences.push(format!("{subject} has no xtask subcommand after `--`"));
         return;
     };
@@ -329,32 +339,43 @@ fn check_xtask_alias(
             "{subject} names xtask subcommand `{subcommand}`, which xtask does not have"
         ));
     }
+    if tail[1..].contains(&"--") {
+        offences.push(format!(
+            "{subject} has a second `--` after the xtask subcommand"
+        ));
+    }
 
-    let machine = words[separator + 1..]
-        .windows(2)
-        .find(|pair| pair[0] == "--machine")
-        .map(|pair| pair[1]);
-    if let Some(machine) = machine {
-        let canonical = <Machine as clap::ValueEnum>::from_str(machine, false)
-            .ok()
-            .and_then(|parsed| <Machine as clap::ValueEnum>::to_possible_value(&parsed))
-            .map(|value| value.get_name().to_string());
-        let Some(canonical) = canonical else {
-            offences.push(format!(
-                "{subject} names machine `{machine}`, which this tree does not build for"
-            ));
-            return;
-        };
-        if name != subcommand && !name.ends_with(&format!("-{machine}")) {
-            offences.push(format!(
-                "{subject} has a machine suffix that disagrees with `--machine {machine}`"
-            ));
-        }
-        if canonical != machine {
-            offences.push(format!(
-                "{subject} spells machine `{machine}`; use the canonical `{canonical}`"
-            ));
-        }
+    let Some(machine_at) = tail.iter().position(|word| *word == "--machine") else {
+        offences.push(format!(
+            "{subject} does not pass `--machine`; an alias must name the machine it runs"
+        ));
+        return;
+    };
+    let Some(&machine) = tail.get(machine_at + 1) else {
+        offences.push(format!(
+            "{subject} ends in `--machine` with no machine name"
+        ));
+        return;
+    };
+    let canonical = <Machine as clap::ValueEnum>::from_str(machine, false)
+        .ok()
+        .and_then(|parsed| <Machine as clap::ValueEnum>::to_possible_value(&parsed))
+        .map(|value| value.get_name().to_string());
+    let Some(canonical) = canonical else {
+        offences.push(format!(
+            "{subject} names machine `{machine}`, which this tree does not build for"
+        ));
+        return;
+    };
+    if name != subcommand && !name.ends_with(&format!("-{canonical}")) {
+        offences.push(format!(
+            "{subject} has a machine suffix that disagrees with `--machine {machine}`"
+        ));
+    }
+    if canonical != machine {
+        offences.push(format!(
+            "{subject} spells machine `{machine}`; use the canonical `{canonical}`"
+        ));
     }
 }
 
@@ -420,6 +441,18 @@ mod tests {
     fn shell_syntax_in_one_line_is_refused() {
         let error = refusal("build:\n    cargo build --offline --workspace && cargo test\n");
         assert!(error.contains("shell syntax"), "{error}");
+    }
+
+    #[test]
+    fn shell_expansion_inside_double_quotes_is_refused() {
+        let error = refusal("build:\n    cargo build --offline --workspace \"$(echo x)\"\n");
+        assert!(error.contains("shell syntax"), "{error}");
+    }
+
+    #[test]
+    fn an_xtask_alias_without_a_machine_is_refused() {
+        let error = refusal("build-aarch64:\n    cargo run --offline --quiet -p xtask -- build\n");
+        assert!(error.contains("--machine"), "{error}");
     }
 
     #[test]

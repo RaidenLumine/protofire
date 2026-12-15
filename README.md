@@ -56,7 +56,7 @@ just check-x86_64     # boot it and require what it prints
 anything with an argument or a conditional lives in `tools/xtask`, which is Rust
 so that its assertions can be tested without an emulator.  `cargo xtask
 check-justfile`, run by the gate, refuses a recipe that breaks that rule or
-names an xtask subcommand or machine that does not exist.  Nothing in the gate
+omits or misspells the xtask subcommand or machine it runs.  Nothing in the gate
 *needs* `just`, `scripts/verify.sh` is what a gate actually runs.
 
 ### A first change

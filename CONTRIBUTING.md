@@ -34,8 +34,8 @@ order:
   crate does not have.
 - `cargo build --workspace`, refuses a crate that does not build for the host.
 - `cargo xtask check-justfile`, refuses a justfile recipe with a parameter,
-  condition, shell syntax or second command, and an alias whose xtask
-  subcommand or machine does not exist.
+  condition, shell syntax or second command, and an xtask alias whose
+  subcommand or machine is missing or unknown.
 - `cargo build -p kernel --target <machine>`, three times, refuses a machine
   the kernel does not build for.
 - `cargo test --workspace`, refuses a failing test.

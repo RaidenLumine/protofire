@@ -241,6 +241,16 @@ run_p0() {
     sh scripts/check-commits.sh \
         || fail "a commit message or merge breaks the rules in docs/fmts/commits.md"
 
+    # The justfile is an alias table, and its rule was prose in its own header
+    # and `README.md` until a recipe with a parameter and a two-branch shell
+    # body broke both while the file still parsed.  The check lives beside the
+    # CLI it reads, so its refusal paths are host tests and a new xtask
+    # subcommand or machine needs no edit to the check.  It runs before the
+    # doc build because a broken alias is a cheap find.
+    step "cargo xtask check-justfile"
+    cargo run --offline --quiet -p xtask -- check-justfile \
+        || fail "the justfile breaks its one-line alias rule or omits an xtask command or machine"
+
     # The same question one level in: a doc comment that names an item the
     # crate does not have is a reader sent somewhere that is not there, and
     # `cargo doc` is what knows.  It denies `rustdoc::broken_intra_doc_links`
@@ -252,15 +262,6 @@ run_p0() {
 
     step "cargo build --workspace"
     cargo build --offline --workspace || fail "the workspace does not build"
-
-    # The justfile is an alias table, and its rule was prose in its own header
-    # and `README.md` until a recipe with a parameter and a two-branch shell
-    # body broke both while the file still parsed.  The check lives beside the
-    # CLI it reads, so its refusal paths are host tests and a new xtask
-    # subcommand or machine needs no edit to the check.
-    step "cargo xtask check-justfile"
-    cargo run --offline --quiet -p xtask -- check-justfile \
-        || fail "the justfile breaks its one-line alias rule or names a command or machine xtask does not have"
 
     for machine in $MACHINES; do
         step "cargo build -p kernel --target $machine"
