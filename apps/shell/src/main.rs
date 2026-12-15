@@ -302,7 +302,7 @@ fn run_serial_shell() {
             continue;
         }
         history.remember(&line[..length]);
-        run_line(&line[..length]);
+        run_line(&line[..length], &mut history);
     }
 }
 
@@ -413,7 +413,7 @@ fn run_commands(first: Option<u8>) {
                 // it runs, because a command that exits (`exit`) never comes
                 // back to record it.
                 history.remember(&line[..filled]);
-                run_line(&line[..filled]);
+                run_line(&line[..filled], &mut history);
                 filled = 0;
                 // The line is over, so the next one gets its own prompt: the
                 // flag, and not a write here, because the write happens at the
@@ -454,7 +454,7 @@ fn run_commands(first: Option<u8>) {
 /// `||` only after a failure.  A single `|` is a pipe, not a separator, and a
 /// `||` is consumed as one two-byte operator before the pipe scanner sees it.
 #[cfg(target_os = "none")]
-fn run_line(line: &[u8]) -> bool {
+fn run_line(line: &[u8], history: &mut crate::history::History) -> bool {
     let mut at = 0usize;
     let mut status = true;
     let mut gate = 0u8;
@@ -467,7 +467,7 @@ fn run_line(line: &[u8]) -> bool {
             _ => true,
         };
         if !segment.is_empty() && runs {
-            status = run_segment(segment);
+            status = run_segment(segment, history);
         }
         let Some(separator) = separator else {
             return status;
@@ -519,12 +519,12 @@ fn next_separator(line: &[u8]) -> (usize, Option<u8>, usize) {
 /// program has no allocator.  The redirections are opened before the command
 /// runs, so a path the filesystem refuses is a line that runs nothing.
 #[cfg(target_os = "none")]
-fn run_segment(line: &[u8]) -> bool {
+fn run_segment(line: &[u8], history: &mut crate::history::History) -> bool {
     if line.is_empty() {
         return true;
     }
     if let Ok(Some((left_line, right_line))) = crate::line::split_pipe(line) {
-        return run_pipe(left_line, right_line);
+        return run_pipe(left_line, right_line, history);
     } else if let Err(error) = crate::line::split_pipe(line) {
         arch_write(error.message());
         arch_write(b"\n");
@@ -596,7 +596,7 @@ fn run_segment(line: &[u8]) -> bool {
     }
 
     SINK.store(opened, core::sync::atomic::Ordering::Release);
-    let worked = commands::dispatch(&argv[..argc], input);
+    let worked = commands::dispatch(&argv[..argc], input, history);
     SINK.store(SINK_CONSOLE, core::sync::atomic::Ordering::Release);
     if opened != SINK_CONSOLE {
         insist(sys_close(opened));
@@ -610,7 +610,7 @@ fn run_segment(line: &[u8]) -> bool {
 /// Run a line that named a `|`: the left command's output becomes the right
 /// command's input.
 #[cfg(target_os = "none")]
-fn run_pipe(left_line: &[u8], right_line: &[u8]) -> bool {
+fn run_pipe(left_line: &[u8], right_line: &[u8], history: &mut crate::history::History) -> bool {
     let mut left_words = [0u8; crate::line::WORDS_BYTES];
     let mut left_path = [0u8; PATH_BYTES];
     let mut right_words = [0u8; crate::line::WORDS_BYTES];
@@ -666,11 +666,11 @@ fn run_pipe(left_line: &[u8], right_line: &[u8]) -> bool {
     let write_end = both >> 16;
 
     SINK.store(write_end, core::sync::atomic::Ordering::Release);
-    commands::dispatch(&left_argv[..left_argc], NO_INPUT);
+    commands::dispatch(&left_argv[..left_argc], NO_INPUT, history);
     SINK.store(SINK_CONSOLE, core::sync::atomic::Ordering::Release);
     insist(sys_close(write_end));
 
-    let worked = commands::dispatch(&right_argv[..right_argc], read_end);
+    let worked = commands::dispatch(&right_argv[..right_argc], read_end, history);
     insist(sys_close(read_end));
     worked
 }

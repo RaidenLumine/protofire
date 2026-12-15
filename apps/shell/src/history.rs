@@ -124,6 +124,20 @@ impl History {
         self.recall(line)
     }
 
+    /// How many lines the history holds.
+    pub fn count(&self) -> usize {
+        self.count
+    }
+
+    /// The line at `index`, oldest first.
+    pub fn line(&self, index: usize) -> Option<&[u8]> {
+        if index < self.count {
+            Some(&self.lines[index][..self.lengths[index]])
+        } else {
+            None
+        }
+    }
+
     /// Copy the line the walk is at into `line`, answering its length.
     fn recall(&self, line: &mut [u8]) -> usize {
         let length = self.lengths[self.at];

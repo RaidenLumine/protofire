@@ -29,9 +29,11 @@ use user_abi::sys_current_dir;
 use user_abi::sys_env_count;
 use user_abi::sys_env_value_at;
 use user_abi::sys_exit;
+use user_abi::sys_get_time_of_day;
 use user_abi::sys_kernel_log;
 use user_abi::sys_kernel_log_size;
 use user_abi::sys_list_processes;
+use user_abi::sys_mount;
 use user_abi::sys_open;
 use user_abi::sys_read;
 use user_abi::sys_read_dir;
@@ -41,6 +43,8 @@ use user_abi::sys_send_signal;
 use user_abi::sys_set_current_dir;
 use user_abi::sys_sleep;
 use user_abi::sys_stat;
+use user_abi::sys_system_info;
+use user_abi::sys_umount;
 use user_abi::sys_write;
 
 use crate::arch_write;
@@ -51,11 +55,12 @@ use crate::arch_write;
 /// not; a test in the catalog walks the names, and this list's order is the
 /// one `help` and the dispatch share.  A handler added here without a row
 /// there is a command `help` never prints.
-type Handler = fn(&[&[u8]], usize) -> bool;
+type Handler = fn(&[&[u8]], usize, &mut crate::history::History) -> bool;
 
 static HANDLERS: &[Handler] = &[
     help, exit, echo, pwd, cd, env, true_, false_, ls, cat, mkdir, rm, touch, mv, cp, stat, head,
-    tail, wc, grep, sort, uniq, hexdump, ps, kill, dmesg, sleep, test,
+    tail, wc, grep, sort, uniq, hexdump, ps, kill, dmesg, mount, umount, df, du, find, diff, uname,
+    uptime, sysinfo, history, sleep, test,
 ];
 
 // A handler without a row in the catalog is a command `help` never prints,
@@ -73,7 +78,7 @@ const PATH_BYTES: usize = 256;
 const TEXT_BYTES: usize = 1024;
 
 /// Run the table's row named by `argv[0]`, and say whether it worked.
-pub fn dispatch(argv: &[&[u8]], input: usize) -> bool {
+pub fn dispatch(argv: &[&[u8]], input: usize, history: &mut crate::history::History) -> bool {
     let Some(name) = argv.first() else {
         return true;
     };
@@ -84,7 +89,7 @@ pub fn dispatch(argv: &[&[u8]], input: usize) -> bool {
             .position(|byte| *byte == b' ')
             .map_or(usage, |at| &usage[..at]);
         if word == *name {
-            return handler(argv, input);
+            return handler(argv, input, history);
         }
     }
     arch_write(b"shell: no such command: ");
@@ -94,7 +99,7 @@ pub fn dispatch(argv: &[&[u8]], input: usize) -> bool {
 }
 
 /// `help`: the table, one row a line.
-fn help(_argv: &[&[u8]], _input: usize) -> bool {
+fn help(_argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     // One write a row: the console is shared with the kernel's own log, and
     // a row written a byte at a time was measured to let a kernel line land
     // inside it.  A row is at most a usage, its padding and a summary, which
@@ -104,7 +109,7 @@ fn help(_argv: &[&[u8]], _input: usize) -> bool {
         let usage_bytes = usage.usage.as_bytes();
         row[..usage_bytes.len()].copy_from_slice(usage_bytes);
         let summary_bytes = usage.summary.as_bytes();
-        let at = usage_bytes.len().max(20);
+        let at = usage_bytes.len().max(19) + 1;
         row[at..at + summary_bytes.len()].copy_from_slice(summary_bytes);
         row[at + summary_bytes.len()] = b'\n';
         arch_write(&row[..at + summary_bytes.len() + 1]);
@@ -113,12 +118,12 @@ fn help(_argv: &[&[u8]], _input: usize) -> bool {
 }
 
 /// `exit`: end the shell with success.
-fn exit(_argv: &[&[u8]], _input: usize) -> bool {
+fn exit(_argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     sys_exit(0)
 }
 
 /// `echo`: the arguments, one space between them.
-fn echo(argv: &[&[u8]], _input: usize) -> bool {
+fn echo(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     // One write: a line that a kernel line can split is a line a reader has
     // to reassemble, and the parts are here to be joined.
     let mut line = [0u8; 128];
@@ -138,7 +143,7 @@ fn echo(argv: &[&[u8]], _input: usize) -> bool {
 }
 
 /// `pwd`: the directory relative paths resolve from.
-fn pwd(_argv: &[&[u8]], _input: usize) -> bool {
+fn pwd(_argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     let mut buffer = [0u8; PATH_BYTES];
     let written = insist(sys_current_dir(&mut buffer));
     if written > 0 {
@@ -149,7 +154,7 @@ fn pwd(_argv: &[&[u8]], _input: usize) -> bool {
 }
 
 /// `cd`: move the shell's directory, refusing a path the kernel refuses.
-fn cd(argv: &[&[u8]], _input: usize) -> bool {
+fn cd(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     let Some(path) = argv.get(1) else {
         arch_write(b"shell: cd needs a path\n");
         return false;
@@ -174,7 +179,7 @@ fn cd(argv: &[&[u8]], _input: usize) -> bool {
 /// record longer than its own image-path bound, and a 256-byte buffer was
 /// measured as `InvalidArgument` and an `insist` exit 200, which failed the
 /// spawned shell's check.
-fn env(_argv: &[&[u8]], _input: usize) -> bool {
+fn env(_argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     let count = insist(sys_env_count());
     for index in 0..count {
         let mut record = [0u8; 96];
@@ -189,17 +194,17 @@ fn env(_argv: &[&[u8]], _input: usize) -> bool {
 }
 
 /// `true`: success, no output.
-fn true_(_argv: &[&[u8]], _input: usize) -> bool {
+fn true_(_argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     true
 }
 
 /// `false`: failure, no output.
-fn false_(_argv: &[&[u8]], _input: usize) -> bool {
+fn false_(_argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     false
 }
 
 /// `ls`: the entries of each path, or of the current directory.
-fn ls(argv: &[&[u8]], _input: usize) -> bool {
+fn ls(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     let mut worked = true;
     let mut listed = false;
     for path in argv.iter().skip(1) {
@@ -218,7 +223,7 @@ fn ls(argv: &[&[u8]], _input: usize) -> bool {
 }
 
 /// `cat`: each named file, or the line's own input when it named none.
-fn cat(argv: &[&[u8]], input: usize) -> bool {
+fn cat(argv: &[&[u8]], input: usize, _history: &mut crate::history::History) -> bool {
     let mut worked = true;
     let mut named = false;
     for path in argv.iter().skip(1) {
@@ -241,7 +246,7 @@ fn cat(argv: &[&[u8]], input: usize) -> bool {
 }
 
 /// `mkdir`: one directory per argument.
-fn mkdir(argv: &[&[u8]], _input: usize) -> bool {
+fn mkdir(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     let mut worked = true;
     for path in argv.iter().skip(1) {
         let mut buffer = [0u8; PATH_BYTES];
@@ -262,7 +267,7 @@ fn mkdir(argv: &[&[u8]], _input: usize) -> bool {
 }
 
 /// `rm`: remove each named path.
-fn rm(argv: &[&[u8]], _input: usize) -> bool {
+fn rm(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     let mut worked = true;
     for path in argv.iter().skip(1) {
         let mut buffer = [0u8; PATH_BYTES];
@@ -283,7 +288,7 @@ fn rm(argv: &[&[u8]], _input: usize) -> bool {
 }
 
 /// `touch`: create a file, or leave the one that is there.
-fn touch(argv: &[&[u8]], _input: usize) -> bool {
+fn touch(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     let mut worked = true;
     for path in argv.iter().skip(1) {
         let mut buffer = [0u8; PATH_BYTES];
@@ -306,7 +311,7 @@ fn touch(argv: &[&[u8]], _input: usize) -> bool {
 }
 
 /// `mv`: rename the old path to the new one.
-fn mv(argv: &[&[u8]], _input: usize) -> bool {
+fn mv(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     let (Some(old), Some(new)) = (argv.get(1), argv.get(2)) else {
         arch_write(b"shell: mv needs two paths\n");
         return false;
@@ -331,7 +336,7 @@ fn mv(argv: &[&[u8]], _input: usize) -> bool {
 }
 
 /// `cp`: copy one file's bytes into another.
-fn cp(argv: &[&[u8]], _input: usize) -> bool {
+fn cp(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     let (Some(source), Some(destination)) = (argv.get(1), argv.get(2)) else {
         arch_write(b"shell: cp needs two paths\n");
         return false;
@@ -391,7 +396,7 @@ fn cp(argv: &[&[u8]], _input: usize) -> bool {
 }
 
 /// `stat`: a path's kind and size, from the record the kernel fills.
-fn stat(argv: &[&[u8]], _input: usize) -> bool {
+fn stat(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     let Some(path) = argv.get(1) else {
         arch_write(b"shell: stat needs a path\n");
         return false;
@@ -426,7 +431,7 @@ fn stat(argv: &[&[u8]], _input: usize) -> bool {
 }
 
 /// `head`: a file's first ten lines, or `-n N` of them.
-fn head(argv: &[&[u8]], _input: usize) -> bool {
+fn head(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     let Some((path, lines)) = text_target(argv, b"head") else {
         return false;
     };
@@ -452,7 +457,7 @@ fn head(argv: &[&[u8]], _input: usize) -> bool {
 }
 
 /// `tail`: a file's last ten lines, or `-n N` of them.
-fn tail(argv: &[&[u8]], _input: usize) -> bool {
+fn tail(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     let Some((path, lines)) = text_target(argv, b"tail") else {
         return false;
     };
@@ -479,7 +484,7 @@ fn tail(argv: &[&[u8]], _input: usize) -> bool {
 }
 
 /// `wc`: a file's lines, words and bytes.
-fn wc(argv: &[&[u8]], _input: usize) -> bool {
+fn wc(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     let Some(path) = argv.get(1) else {
         arch_write(b"shell: wc needs a file\n");
         return false;
@@ -505,7 +510,7 @@ fn wc(argv: &[&[u8]], _input: usize) -> bool {
 }
 
 /// `grep`: the lines of each file that hold the pattern.
-fn grep(argv: &[&[u8]], _input: usize) -> bool {
+fn grep(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     let (Some(pattern), true) = (argv.get(1), argv.len() >= 3) else {
         arch_write(b"shell: grep needs a pattern and a file\n");
         return false;
@@ -552,7 +557,7 @@ fn lines_of(text: &Text, spans: &mut [(u16, u16); 48]) -> usize {
 }
 
 /// `sort`: a file's lines in ascending byte order.
-fn sort(argv: &[&[u8]], _input: usize) -> bool {
+fn sort(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     let Some(path) = argv.get(1) else {
         arch_write(b"shell: sort needs a file\n");
         return false;
@@ -583,7 +588,7 @@ fn sort(argv: &[&[u8]], _input: usize) -> bool {
 }
 
 /// `uniq`: a file's lines with adjacent repeats dropped.
-fn uniq(argv: &[&[u8]], _input: usize) -> bool {
+fn uniq(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     let Some(path) = argv.get(1) else {
         arch_write(b"shell: uniq needs a file\n");
         return false;
@@ -616,7 +621,7 @@ fn uniq(argv: &[&[u8]], _input: usize) -> bool {
 }
 
 /// `hexdump`: a file's bytes, sixteen to a line.
-fn hexdump(argv: &[&[u8]], _input: usize) -> bool {
+fn hexdump(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     let Some(path) = argv.get(1) else {
         arch_write(b"shell: hexdump needs a file\n");
         return false;
@@ -668,7 +673,7 @@ fn hexdump(argv: &[&[u8]], _input: usize) -> bool {
 }
 
 /// `ps`: the process table, one record to a line.
-fn ps(_argv: &[&[u8]], _input: usize) -> bool {
+fn ps(_argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     let mut buffer = [0u8; 80 * 8];
     let count = sys_list_processes(&mut buffer);
     if user_abi::is_error(count) {
@@ -703,7 +708,7 @@ fn ps(_argv: &[&[u8]], _input: usize) -> bool {
 }
 
 /// `kill`: ask the kernel to send a process a termination signal.
-fn kill(argv: &[&[u8]], _input: usize) -> bool {
+fn kill(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     let Some(pid) = argv
         .get(1)
         .and_then(|bytes| crate::catalog::parse_usize(bytes))
@@ -724,7 +729,7 @@ fn kill(argv: &[&[u8]], _input: usize) -> bool {
 }
 
 /// `dmesg`: the tail of the kernel's log ring.
-fn dmesg(_argv: &[&[u8]], _input: usize) -> bool {
+fn dmesg(_argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     let size = sys_kernel_log_size();
     if user_abi::is_error(size) {
         arch_write(b"shell: cannot read the kernel log\n");
@@ -743,8 +748,519 @@ fn dmesg(_argv: &[&[u8]], _input: usize) -> bool {
     true
 }
 
+/// One word of a filled record, little-endian.
+fn record_word(record: &[u8], index: usize) -> usize {
+    let at = index * 8;
+    if at + 8 > record.len() {
+        return 0;
+    }
+    let mut bytes = [0u8; 8];
+    bytes.copy_from_slice(&record[at..at + 8]);
+    usize::from_le_bytes(bytes)
+}
+
+/// The name of the machine this image was built for.
+///
+/// Derived from the ELF machine number the ABI already carries, so this file
+/// names no target with a `cfg` gate of its own.
+fn machine_name() -> &'static [u8] {
+    match user_abi::ELF_MACHINE {
+        62 => b"x86_64".as_slice(),
+        183 => b"aarch64".as_slice(),
+        243 => b"riscv64".as_slice(),
+        _ => b"unknown".as_slice(),
+    }
+}
+
+/// Print `/proc/mounts` as the kernel's namespace writes it.
+fn print_mount_table() -> bool {
+    let Some(text) = read_text(b"/proc/mounts") else {
+        return false;
+    };
+    let bytes = text.slice();
+    arch_write(bytes);
+    if !bytes.is_empty() && bytes[bytes.len() - 1] != b'\n' {
+        arch_write(b"\n");
+    }
+    true
+}
+
+/// `mount`: list the namespace, or put a tmpfs at a path.
+fn mount(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
+    if argv.len() == 1 {
+        return print_mount_table();
+    }
+    let (Some(target), Some(kind)) = (argv.get(1), argv.get(2)) else {
+        arch_write(b"shell: mount needs a path and a type\n");
+        return false;
+    };
+    let (Ok(target_text), Ok(kind_text)) =
+        (core::str::from_utf8(target), core::str::from_utf8(kind))
+    else {
+        arch_write(b"shell: mount needs UTF-8 names\n");
+        return false;
+    };
+    let answer = sys_mount(target_text, kind_text);
+    if user_abi::is_error(answer) {
+        arch_write(b"shell: cannot mount ");
+        arch_write(target);
+        arch_write(b"\n");
+        return false;
+    }
+    true
+}
+
+/// `umount`: take a mount away.
+fn umount(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
+    let Some(target) = argv.get(1) else {
+        arch_write(b"shell: umount needs a path\n");
+        return false;
+    };
+    let Ok(target_text) = core::str::from_utf8(target) else {
+        arch_write(b"shell: umount needs a UTF-8 path\n");
+        return false;
+    };
+    let answer = sys_umount(target_text);
+    if user_abi::is_error(answer) {
+        arch_write(b"shell: cannot umount ");
+        arch_write(target);
+        arch_write(b"\n");
+        return false;
+    }
+    true
+}
+
+/// `df`: the mounted filesystems, read from `/proc/mounts`.
+fn df(_argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
+    let Some(text) = read_text(b"/proc/mounts") else {
+        return false;
+    };
+    arch_write(b"Filesystem      Type     Mounted on\n");
+    for line in text.slice().split(|byte| *byte == b'\n') {
+        let mut fields = line
+            .split(|byte| byte.is_ascii_whitespace())
+            .filter(|field| !field.is_empty());
+        let (Some(path), Some(kind), Some(device)) = (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        arch_write(device);
+        arch_write(b" ");
+        arch_write(kind);
+        arch_write(b" ");
+        arch_write(path);
+        arch_write(b"\n");
+    }
+    true
+}
+
+/// Sum the bytes under one path, walking its directory entries in place.
+///
+/// The path lives in one caller buffer that each level appends to and cuts
+/// back, so a recursive walk costs a record buffer a level and not a path
+/// buffer too: the shell's stack is one page.
+fn du_walk(path: &mut [u8; PATH_BYTES], len: &mut usize, depth: usize) -> Option<usize> {
+    if *len >= PATH_BYTES {
+        return None;
+    }
+    path[*len] = 0;
+    let mut record = [0u8; 16];
+    let answer = sys_stat(path.as_ptr() as usize, &mut record);
+    if user_abi::is_error(answer) {
+        return None;
+    }
+    let (kind, size) = user_abi::stat_words(&record);
+    let mut total = size;
+    if kind == 1 && depth < 8 {
+        let mut entry = [0u8; 64];
+        let mut index = 0usize;
+        loop {
+            path[*len] = 0;
+            let written = sys_read_dir(path.as_ptr() as usize, index, &mut entry);
+            if user_abi::is_error(written) || written == 0 {
+                break;
+            }
+            let offset = record_word(&entry, 2);
+            let name_len = record_word(&entry, 3);
+            if offset + name_len > written {
+                break;
+            }
+            let name = &entry[offset..offset + name_len];
+            if name != b"." && name != b".." {
+                let base = *len;
+                let need_slash = base > 0 && path[base - 1] != b'/';
+                let extra = name_len + usize::from(need_slash);
+                if base + extra < PATH_BYTES {
+                    let mut at = base;
+                    if need_slash {
+                        path[at] = b'/';
+                        at += 1;
+                    }
+                    path[at..at + name_len].copy_from_slice(name);
+                    *len = at + name_len;
+                    if let Some(child) = du_walk(path, len, depth + 1) {
+                        total += child;
+                    }
+                    *len = base;
+                }
+            }
+            index += 1;
+        }
+    }
+    Some(total)
+}
+
+/// `du`: the bytes under a path, summed through its directories.
+fn du(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
+    let path = argv.get(1).copied().unwrap_or(b".");
+    let mut buffer = [0u8; PATH_BYTES];
+    if path.len() >= PATH_BYTES {
+        arch_write(b"shell: path too long\n");
+        return false;
+    }
+    buffer[..path.len()].copy_from_slice(path);
+    let mut len = path.len();
+    let Some(total) = du_walk(&mut buffer, &mut len, 0) else {
+        arch_write(b"shell: cannot walk ");
+        arch_write(path);
+        arch_write(b"\n");
+        return false;
+    };
+    write_u32(total as u32);
+    arch_write(b"\t");
+    arch_write(path);
+    arch_write(b"\n");
+    true
+}
+
+/// Whether a name holds a pattern as a contiguous run of bytes.
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    needle.is_empty()
+        || haystack
+            .windows(needle.len())
+            .any(|window| window == needle)
+}
+
+/// Walk a directory, printing the paths whose name holds `pattern`.
+fn find_walk(
+    path: &mut [u8; PATH_BYTES],
+    len: &mut usize,
+    pattern: &[u8],
+    depth: usize,
+    found: &mut bool,
+) {
+    let mut entry = [0u8; 64];
+    let mut index = 0usize;
+    loop {
+        path[*len] = 0;
+        let written = sys_read_dir(path.as_ptr() as usize, index, &mut entry);
+        if user_abi::is_error(written) || written == 0 {
+            return;
+        }
+        let kind = record_word(&entry, 0);
+        let offset = record_word(&entry, 2);
+        let name_len = record_word(&entry, 3);
+        if offset + name_len > written {
+            return;
+        }
+        let name = &entry[offset..offset + name_len];
+        if name != b"." && name != b".." {
+            let base = *len;
+            let need_slash = base > 0 && path[base - 1] != b'/';
+            let extra = name_len + usize::from(need_slash);
+            if base + extra < PATH_BYTES {
+                let mut at = base;
+                if need_slash {
+                    path[at] = b'/';
+                    at += 1;
+                }
+                path[at..at + name_len].copy_from_slice(name);
+                let child_len = at + name_len;
+                *len = child_len;
+                if contains(&path[at..child_len], pattern) {
+                    let label: &[u8] = match kind {
+                        1 => b"[dir]",
+                        2 => b"[file]",
+                        3 => b"[dev]",
+                        4 => b"[lnk]",
+                        _ => b"[?]",
+                    };
+                    arch_write(label);
+                    arch_write(b" ");
+                    arch_write(&path[..child_len]);
+                    arch_write(b"\n");
+                    *found = true;
+                }
+                if kind == 1 && depth < 8 {
+                    find_walk(path, len, pattern, depth + 1, found);
+                }
+                *len = base;
+            }
+        }
+        index += 1;
+    }
+}
+
+/// `find`: the paths a directory holds whose name matches a pattern.
+fn find(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
+    let (dir, pattern) = match argv {
+        [_, pattern] => (b".".as_slice(), *pattern),
+        [_, dir, pattern] => (*dir, *pattern),
+        _ => {
+            arch_write(b"shell: find needs a directory and a pattern\n");
+            return false;
+        }
+    };
+    if stat_kind(dir) != Some(1) {
+        arch_write(b"shell: not a directory: ");
+        arch_write(dir);
+        arch_write(b"\n");
+        return false;
+    }
+    let mut buffer = [0u8; PATH_BYTES];
+    if dir.len() >= PATH_BYTES {
+        arch_write(b"shell: path too long\n");
+        return false;
+    }
+    buffer[..dir.len()].copy_from_slice(dir);
+    let mut len = dir.len();
+    let mut found = false;
+    find_walk(&mut buffer, &mut len, pattern, 0, &mut found);
+    if !found {
+        arch_write(b"(no matches)\n");
+    }
+    true
+}
+
+/// Read one file as lines, a chunk at a time.
+///
+/// A `diff` needs two files at once and the shell has no allocator: two 1K
+/// text buffers on its one-page stack was the shape that overflowed it, so
+/// each side streams a 64-byte chunk and holds one line.
+struct LineReader {
+    descriptor: usize,
+    chunk: [u8; 64],
+    at: usize,
+    filled: usize,
+}
+
+impl LineReader {
+    fn open(path: &[u8]) -> Option<Self> {
+        let mut buffer = [0u8; PATH_BYTES];
+        let name = nul_path(path, &mut buffer)?;
+        let descriptor = sys_open(name, OPEN_READ);
+        if user_abi::is_error(descriptor) {
+            arch_write(b"shell: cannot open ");
+            arch_write(path);
+            arch_write(b"\n");
+            return None;
+        }
+        Some(Self {
+            descriptor,
+            chunk: [0u8; 64],
+            at: 0,
+            filled: 0,
+        })
+    }
+
+    fn next_line(&mut self, out: &mut [u8; 128]) -> Option<usize> {
+        let mut length = 0usize;
+        let mut any = false;
+        loop {
+            if self.at >= self.filled {
+                let read = sys_read(self.descriptor, &mut self.chunk);
+                if user_abi::is_error(read) || read == 0 {
+                    return if any { Some(length) } else { None };
+                }
+                self.filled = read;
+                self.at = 0;
+            }
+            let byte = self.chunk[self.at];
+            self.at += 1;
+            any = true;
+            if byte == b'\n' {
+                return Some(length);
+            }
+            if length < out.len() {
+                out[length] = byte;
+                length += 1;
+            }
+        }
+    }
+
+    fn close(self) {
+        insist(sys_close(self.descriptor));
+    }
+}
+
+/// `diff`: the lines two files disagree on.
+fn diff(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
+    let (Some(left), Some(right)) = (argv.get(1), argv.get(2)) else {
+        arch_write(b"shell: diff needs two files\n");
+        return false;
+    };
+    let Some(mut left_reader) = LineReader::open(left) else {
+        return false;
+    };
+    let Some(mut right_reader) = LineReader::open(right) else {
+        left_reader.close();
+        return false;
+    };
+    let mut left_line = [0u8; 128];
+    let mut right_line = [0u8; 128];
+    let mut differences = 0usize;
+    loop {
+        let l = left_reader.next_line(&mut left_line);
+        let r = right_reader.next_line(&mut right_line);
+        match (l, r) {
+            (None, None) => break,
+            (Some(ll), Some(rr)) => {
+                if left_line[..ll] == right_line[..rr] {
+                    arch_write(b"  ");
+                    arch_write(&left_line[..ll]);
+                    arch_write(b"\n");
+                } else {
+                    arch_write(b"< ");
+                    arch_write(&left_line[..ll]);
+                    arch_write(b"\n");
+                    arch_write(b"> ");
+                    arch_write(&right_line[..rr]);
+                    arch_write(b"\n");
+                    differences += 1;
+                }
+            }
+            (Some(ll), None) => {
+                arch_write(b"< ");
+                arch_write(&left_line[..ll]);
+                arch_write(b"\n");
+                differences += 1;
+            }
+            (None, Some(rr)) => {
+                arch_write(b"> ");
+                arch_write(&right_line[..rr]);
+                arch_write(b"\n");
+                differences += 1;
+            }
+        }
+    }
+    left_reader.close();
+    right_reader.close();
+    if differences == 0 {
+        arch_write(b"(no differences)\n");
+    }
+    true
+}
+
+/// `uname`: the build's name, and with `-a` its version and machine.
+fn uname(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
+    let all = match argv.get(1) {
+        Some(argument) => *argument == b"-a".as_slice(),
+        None => false,
+    };
+    arch_write(b"Protofire");
+    if all {
+        arch_write(b" ");
+        arch_write(env!("CARGO_PKG_VERSION").as_bytes());
+        arch_write(b" ");
+        arch_write(machine_name());
+        arch_write(b" kernel");
+    }
+    arch_write(b"\n");
+    true
+}
+
+/// The scheduler's `SystemInfo` record, as eight words.
+fn read_system_info() -> Option<[usize; 8]> {
+    let mut record = [0u8; user_abi::SYSTEM_INFO_BYTES];
+    let answer = sys_system_info(user_abi::SYSTEM_INFO_SCHEDULER, &mut record);
+    if user_abi::is_error(answer) {
+        return None;
+    }
+    let mut words = [0usize; 8];
+    for (index, word) in words.iter_mut().enumerate() {
+        *word = record_word(&record, index);
+    }
+    Some(words)
+}
+
+/// `uptime`: the monotonic clock and the scheduler's counts.
+fn uptime(_argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
+    let mut record = [0u8; user_abi::TIME_RECORD_BYTES];
+    let seconds = if user_abi::is_error(sys_get_time_of_day(user_abi::CLOCK_MONOTONIC, &mut record))
+    {
+        0
+    } else {
+        user_abi::time_words(&record).0
+    };
+    arch_write(b"up ");
+    write_u32(seconds as u32);
+    arch_write(b"s");
+    if let Some(words) = read_system_info() {
+        arch_write(b", ");
+        write_u32(words[5] as u32);
+        arch_write(b" cpus, ");
+        write_u32(words[0] as u32);
+        arch_write(b" switches, ");
+        write_u32(words[1] as u32);
+        arch_write(b" exited, ");
+        write_u32(words[3] as u32);
+        arch_write(b" sleeping");
+    }
+    arch_write(b"\n");
+    true
+}
+
+/// `sysinfo`: every field of the scheduler's `SystemInfo` record.
+fn sysinfo(_argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
+    let Some(words) = read_system_info() else {
+        arch_write(b"shell: cannot ask the system\n");
+        return false;
+    };
+    let rows: [(&[u8], usize); 8] = [
+        (b"switches: ", words[0]),
+        (b"exited: ", words[1]),
+        (b"blocked: ", words[2]),
+        (b"sleeping: ", words[3]),
+        (b"delivered_signals: ", words[4]),
+        (b"online_cpus: ", words[5]),
+        (b"managed_frames: ", words[6]),
+        (b"free_frames: ", words[7]),
+    ];
+    for (name, value) in rows {
+        arch_write(name);
+        write_u32(value as u32);
+        arch_write(b"\n");
+    }
+    true
+}
+
+/// `history`: the lines this shell has run, numbered.
+fn history(_argv: &[&[u8]], _input: usize, history: &mut crate::history::History) -> bool {
+    if history.count() == 0 {
+        arch_write(b"(no history)\n");
+        return true;
+    }
+    for index in 0..history.count() {
+        let number = index + 1;
+        if number < 10 {
+            arch_write(b"   ");
+        } else if number < 100 {
+            arch_write(b"  ");
+        } else {
+            arch_write(b" ");
+        }
+        write_u32(number as u32);
+        arch_write(b"  ");
+        if let Some(line) = history.line(index) {
+            arch_write(line);
+        }
+        arch_write(b"\n");
+    }
+    true
+}
+
 /// `sleep`: wait the given number of seconds.
-fn sleep(argv: &[&[u8]], _input: usize) -> bool {
+fn sleep(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     let Some(seconds) = argv.get(1) else {
         arch_write(b"shell: sleep needs seconds\n");
         return false;
@@ -758,7 +1274,7 @@ fn sleep(argv: &[&[u8]], _input: usize) -> bool {
 }
 
 /// `test`: the few questions a line can ask about a path or two words.
-fn test(argv: &[&[u8]], _input: usize) -> bool {
+fn test(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     match argv {
         [_, flag, path] if **flag == *b"-f" => stat_kind(path) == Some(0),
         [_, flag, path] if **flag == *b"-d" => stat_kind(path) == Some(1),

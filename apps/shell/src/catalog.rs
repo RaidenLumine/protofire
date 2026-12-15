@@ -127,6 +127,46 @@ pub static USAGES: &[Usage] = &[
         summary: "the kernel's log",
     },
     Usage {
+        usage: "mount <path> <type>",
+        summary: "list mounts, or mount tmpfs at a path",
+    },
+    Usage {
+        usage: "umount <path>",
+        summary: "remove a mount",
+    },
+    Usage {
+        usage: "df",
+        summary: "the mounted filesystems",
+    },
+    Usage {
+        usage: "du [path]",
+        summary: "the bytes under a path",
+    },
+    Usage {
+        usage: "find <dir> <pattern>",
+        summary: "the paths a directory holds",
+    },
+    Usage {
+        usage: "diff <a> <b>",
+        summary: "the lines two files disagree on",
+    },
+    Usage {
+        usage: "uname [-a]",
+        summary: "the system's name",
+    },
+    Usage {
+        usage: "uptime",
+        summary: "how long the machine has run",
+    },
+    Usage {
+        usage: "sysinfo",
+        summary: "the scheduler's counters",
+    },
+    Usage {
+        usage: "history",
+        summary: "the lines this shell ran",
+    },
+    Usage {
         usage: "sleep <seconds>",
         summary: "wait for a while",
     },
