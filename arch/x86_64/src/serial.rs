@@ -265,9 +265,22 @@ pub fn try_read_byte() -> Option<u8> {
 /// program's console output takes this path; the kernel's own lines keep
 /// theirs.
 pub fn write_console(bytes: &[u8]) {
-    for &byte in bytes {
-        write_byte(byte);
+    // A program's line is several bytes in one call, but the serial port is
+    // shared with every CPU's kernel line: without the lock a shell's `piped`
+    // was measured splicing into `protofire: a program waits for process 5`.
+    // Take the same lock a completed kernel line holds and mask the local
+    // interrupt that could print through it.
+    let enabled = crate::interrupts::save_and_disable();
+    // SAFETY: interrupts are masked on this CPU, and the release below is the
+    // one matching acquisition.
+    unsafe {
+        CONSOLE_LOCK.acquire();
+        for &byte in bytes {
+            write_byte(byte);
+        }
+        CONSOLE_LOCK.release();
     }
+    crate::interrupts::restore(enabled);
 }
 
 /// A boot line is not one call.  `protofire: cpu 1 id 1, ticking, 1 ipi(s)`
