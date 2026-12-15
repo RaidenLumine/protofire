@@ -131,9 +131,12 @@ is the format's and not this tree's, and each is answered by the right thing:
 no machine has one to mount there yet, which is why the write rule is stated
 by **path** (`Zone::refuses_write`) as well as by mount.  A check that asked
 only the mount would leave `/system` writable on every boot.  The boot makes
-both directories when they are absent, so a rule about a path a program can
-reach is a rule about a path that exists; `/apps` reports
+the zone directories when they are absent, so a rule about a path a program
+can reach is a rule about a path that exists; `/apps` reports
 `protofire: /apps made in the boot volume` the first time a machine needs one.
+`/data` is made the same way, and on x86_64 the NVMe volume mounts over it;
+in either case the boot makes the guest's home `/data/users/guest` with
+`documents` and `downloads` under it, the previous tree's data layout.
 The kernel's write path asks both halves, and the boot's evidence is
 
 ```
@@ -1625,13 +1628,16 @@ registers now, the same clean slate `Context::user` builds and the trap
 epilogue restores everywhere else.
 
 The boot's policy grew the permission these calls are policed by: the system
-label may read and write unlabelled files **and** the scratch zone, because
-`/tmp` is not unlabelled, the layout resolves it to `MAC_TYPE_TMP`, and the
-scratch zone is the one the boot mounts for its programs.  The rule's
-permission field is a set, which is what makes read and write one rule per
-object; two `add_rule` calls with `replace` on would have displaced each
-other, and the first attempt did exactly that, the boot's own allow probe
-printed `MISPOLICED`, which is what caught it.
+label may read and write unlabelled files, the scratch zone **and** the user
+data zone, because `/tmp` is not unlabelled and `/data` is not either: the
+layout resolves them to `MAC_TYPE_TMP` and `MAC_TYPE_USER`, and the shell
+reads and writes its user's home under `/data/users/guest`.  Without the
+`MAC_TYPE_USER` rule `ls /data` answered `PermissionDenied` and looked like an
+empty directory with an error.  The rule's permission field is a set, which is
+what makes read and write one rule per object; two `add_rule` calls with
+`replace` on would have displaced each other, and the first attempt did
+exactly that, the boot's own allow probe printed `MISPOLICED`, which is what
+caught it.
 
 **The process model.**  A program can start a program, and processes can
 signal each other.  Seven numbers serve the level, `SpawnProcess` (25) and
@@ -2251,6 +2257,8 @@ prints that table: `help`, `exit`, `echo`, `pwd`, `cd`, `env`, `true`, `false`,
 `grep`, `sort`, `uniq`, `hexdump`, `ps`, `kill`, `dmesg`, `mount`, `umount`,
 `df`, `du`, `find`, `diff`, `uname`, `uptime`, `sysinfo`, `history`, `alias`,
 `unalias`, `export`, `shift`, `read`, `source`, `clear`, `sleep` and `test`.
+`uname -a` answers `Protofire <version> <machine>`; the hostname and the rest
+of `uname -a`'s columns wait for a session model this tree does not serve yet.
 `if`/`then`/`elif`/`else`/`fi`, `for`/`in`/`do`/`done` and
 `while`/`until`/`do`/`done` are syntax, listed after the commands; a block
 spans lines with a `> ` continuation prompt, expands `$NAME`, `$?`, `$#`,
