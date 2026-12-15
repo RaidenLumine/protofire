@@ -33,6 +33,9 @@ order:
 - `cargo doc --workspace`, refuses a doc comment that links to an item the
   crate does not have.
 - `cargo build --workspace`, refuses a crate that does not build for the host.
+- `cargo xtask check-justfile`, refuses a justfile recipe with a parameter,
+  condition, shell syntax or second command, and an alias whose xtask
+  subcommand or machine does not exist.
 - `cargo build -p kernel --target <machine>`, three times, refuses a machine
   the kernel does not build for.
 - `cargo test --workspace`, refuses a failing test.
@@ -58,7 +61,8 @@ documents, the builds and the tests; `p1` adds the boot of every machine with an
 image; `p2` adds the five checks above it; `p3` adds clippy.
 
 `just --list` is the short form of the commands; the recipes are one line each
-and name the command they run.
+and name the command they run.  `cargo xtask check-justfile`, in p0, refuses a
+recipe that adds an argument, a condition or a second command.
 
 ## Continuous integration
 

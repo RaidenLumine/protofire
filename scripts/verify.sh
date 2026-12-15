@@ -6,9 +6,9 @@
 #
 # p0 is what a change cannot land without: formatting, the source and document
 # invariants (headers, punctuation, markers, citations, licences, inventory,
-# maintainers, RFCs and commits), every crate's tests and doc links, and builds
-# of the workspace and the kernel for every target.  It is fast because it does
-# not boot anything.
+# maintainers, RFCs and commits), every crate's tests and doc links, the
+# justfile's one-line alias rule, and builds of the workspace and the kernel
+# for every target.  It is fast because it does not boot anything.
 #
 # p1 adds the boot: every machine with an image is started under QEMU, each
 # image's own required lines are checked, and the x86_64 stick is unplugged and
@@ -252,6 +252,15 @@ run_p0() {
 
     step "cargo build --workspace"
     cargo build --offline --workspace || fail "the workspace does not build"
+
+    # The justfile is an alias table, and its rule was prose in its own header
+    # and `README.md` until a recipe with a parameter and a two-branch shell
+    # body broke both while the file still parsed.  The check lives beside the
+    # CLI it reads, so its refusal paths are host tests and a new xtask
+    # subcommand or machine needs no edit to the check.
+    step "cargo xtask check-justfile"
+    cargo run --offline --quiet -p xtask -- check-justfile \
+        || fail "the justfile breaks its one-line alias rule or names a command or machine xtask does not have"
 
     for machine in $MACHINES; do
         step "cargo build -p kernel --target $machine"

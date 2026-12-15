@@ -48,8 +48,9 @@ The tiers accumulate: each one runs everything below it and adds its own.
 
 - **`p0`**, formatting, source headers, comment punctuation and markers,
   document citations and their own invariants, licences, the documentation
-  inventory, the maintainer map, every crate's tests and doc links, builds of
-  the workspace and the kernel for every target, and the commits in the range:
+  inventory, the maintainer map, every crate's tests and doc links, the
+  justfile's one-line alias rule (`cargo xtask check-justfile`), builds of the
+  workspace and the kernel for every target, and the commits in the range:
   each message against the hook, and each merge's source, signature, strategy
   declaration and buildable tree
   ([`scripts/check-commits.sh`](scripts/check-commits.sh),
