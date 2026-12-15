@@ -421,8 +421,13 @@ dependencies = [
 name = "shell"
 version = "0.9.1"
 dependencies = [
+ "shell-core",
  "user_abi",
 ]
+
+[[package]]
+name = "shell-core"
+version = "0.9.1"
 
 [[package]]
 name = "sound"

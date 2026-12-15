@@ -1,4 +1,4 @@
-//! apps/shell/src/history.rs
+//! libs/shell-core/src/history.rs
 //!
 //! The lines a shell has run, and the two keys that walk them.
 //!
@@ -148,6 +148,8 @@ impl History {
 
 #[cfg(test)]
 mod tests {
+    use std::prelude::v1::*;
+
     use super::History;
     use super::LINE_BYTES;
     use super::LINES_MAX;

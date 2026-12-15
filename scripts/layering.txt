@@ -46,6 +46,12 @@
 0 audit
 0 unicode
 
+# `shell-core` is the shell's language: a line's syntax, the history, the
+# language state and expansion, the command catalog and glob matching.  It
+# names nothing of this tree, which is what lets a host test drive the syntax
+# without a machine and the ring-3 binary link the same bytes.
+0 shell-core
+
 # `rights` is the flags a handle will carry when handles carry rights, defined
 # at the bottom so that the layers which will check them name one definition.
 # No layer names them yet; the row is a reserved plot like `sound`'s and

@@ -1,4 +1,4 @@
-//! apps/shell/src/language.rs
+//! libs/shell-core/src/language.rs
 //!
 //! The shell's language state and its pure analysis.
 //!
@@ -638,6 +638,8 @@ pub fn block_open() -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::prelude::v1::*;
+
     use super::Aliases;
     use super::Positional;
     use super::State;

@@ -1,4 +1,4 @@
-//! apps/shell/src/catalog.rs
+//! libs/shell-core/src/catalog.rs
 //!
 //! What the shell offers: one usage and one summary per builtin, and the small
 //! shapes a command line parses the same way everywhere.
@@ -244,6 +244,8 @@ pub fn parse_usize(bytes: &[u8]) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    use std::prelude::v1::*;
+
     use super::KEYWORDS;
     use super::USAGES;
     use super::parse_usize;

@@ -1,4 +1,4 @@
-//! apps/shell/src/line.rs
+//! libs/shell-core/src/line.rs
 //!
 //! The shell's syntax: how a line of typed bytes becomes a command, its
 //! argument, and a redirection.
@@ -423,6 +423,8 @@ pub fn tokenize(
 
 #[cfg(test)]
 mod tests {
+    use std::prelude::v1::*;
+
     use super::Error;
     use super::Parsed;
     use super::WORDS_BYTES;

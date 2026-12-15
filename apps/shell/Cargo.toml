@@ -7,6 +7,9 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+# The shell's syntax, history, language state, catalog and glob matching: no
+# machine, so the host build tests them and the ring-3 binary links them.
+shell-core = { path = "../../libs/shell-core" }
 
 # The ABI a program calls, and only a bare-metal build calls it: this binary's
 # `main` is behind `cfg(target_os = "none")` because a host has no traps to

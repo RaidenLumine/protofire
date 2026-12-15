@@ -43,6 +43,7 @@ members = [
     "libs/paging",
     "libs/profiler",
     "libs/rights",
+    "libs/shell-core",
     "libs/sync",
     "libs/unicode",
     "user_abi",

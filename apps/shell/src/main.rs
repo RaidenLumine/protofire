@@ -28,12 +28,19 @@
 // `core` and an array, and a test of it needs nothing either.
 #![cfg_attr(target_os = "none", no_std)]
 
-pub mod catalog;
+#[cfg(target_os = "none")]
+extern crate alloc;
+
+pub use shell_core::catalog;
+pub use shell_core::glob;
+pub use shell_core::history;
+pub use shell_core::language;
+pub use shell_core::line;
+
 #[cfg(target_os = "none")]
 pub mod commands;
-pub mod history;
-pub mod language;
-pub mod line;
+#[cfg(target_os = "none")]
+pub mod heap;
 pub mod terminal;
 
 #[cfg(target_os = "none")]
@@ -67,6 +74,8 @@ use user_abi::sys_pipe;
 use user_abi::sys_read;
 #[cfg(target_os = "none")]
 use user_abi::sys_read_console_within;
+#[cfg(target_os = "none")]
+use user_abi::sys_read_dir;
 #[cfg(target_os = "none")]
 use user_abi::sys_read_serial;
 #[cfg(target_os = "none")]
@@ -952,6 +961,130 @@ fn next_separator(line: &[u8]) -> (usize, Option<u8>, usize) {
     (line.len(), None, line.len())
 }
 
+/// One word of a directory entry record, little-endian.
+#[cfg(target_os = "none")]
+fn entry_word(entry: &[u8], index: usize) -> usize {
+    let at = index * 8;
+    if at + 8 > entry.len() {
+        return 0;
+    }
+    let mut bytes = [0u8; 8];
+    bytes.copy_from_slice(&entry[at..at + 8]);
+    usize::from_le_bytes(bytes)
+}
+
+/// Append bytes to an output buffer, refusing to overflow.
+#[cfg(target_os = "none")]
+fn append_bytes(out: &mut [u8], written: &mut usize, bytes: &[u8]) -> Option<()> {
+    if *written + bytes.len() > out.len() {
+        return None;
+    }
+    out[*written..*written + bytes.len()].copy_from_slice(bytes);
+    *written += bytes.len();
+    Some(())
+}
+
+/// Append one word, expanding a glob against the directory it names.
+///
+/// A word with no match is copied unchanged, the shell's rule for a pattern
+/// that named nothing: `ls *.nope` names the pattern rather than running `ls`
+/// with no argument.  The directory is the part before the last `/`, or the
+/// current one when there is none.
+#[cfg(target_os = "none")]
+fn append_globbed(word: &[u8], out: &mut [u8], written: &mut usize) -> Option<()> {
+    let (prefix, pattern) = match word.iter().rposition(|byte| *byte == b'/') {
+        Some(index) => (&word[..=index], &word[index + 1..]),
+        None => (&word[..0], word),
+    };
+    let dir_bytes: &[u8] = if prefix.is_empty() {
+        b"."
+    } else if prefix == b"/" {
+        b"/"
+    } else {
+        &prefix[..prefix.len() - 1]
+    };
+    if dir_bytes.len() >= PATH_BYTES {
+        return append_bytes(out, written, word);
+    }
+    let mut dir = [0u8; PATH_BYTES];
+    dir[..dir_bytes.len()].copy_from_slice(dir_bytes);
+    dir[dir_bytes.len()] = 0;
+    let mut entry = [0u8; 64];
+    let mut index = 0usize;
+    let mut matched = false;
+    let saved = *written;
+    loop {
+        let answer = sys_read_dir(dir.as_ptr() as usize, index, &mut entry);
+        if user_abi::is_error(answer) || answer == 0 {
+            break;
+        }
+        let offset = entry_word(&entry, 2);
+        let length = entry_word(&entry, 3);
+        if offset + length > answer {
+            break;
+        }
+        let name = &entry[offset..offset + length];
+        if crate::glob::matches(pattern, name) {
+            if matched {
+                append_bytes(out, written, b" ")?;
+            }
+            append_bytes(out, written, prefix)?;
+            append_bytes(out, written, name)?;
+            matched = true;
+        }
+        index += 1;
+    }
+    if !matched {
+        *written = saved;
+        append_bytes(out, written, word)?;
+    }
+    Some(())
+}
+
+/// Expand unquoted glob words of a line into names from their directories.
+#[cfg(target_os = "none")]
+fn glob_expand(line: &[u8], out: &mut [u8]) -> Option<usize> {
+    let mut written = 0usize;
+    let mut at = 0usize;
+    let mut quoted = false;
+    while at < line.len() {
+        let byte = line[at];
+        if byte == b'"' {
+            quoted = !quoted;
+            append_bytes(out, &mut written, &line[at..at + 1])?;
+            at += 1;
+            continue;
+        }
+        if !quoted && matches!(byte, b' ' | b'\t' | b';' | b'&' | b'|' | b'<' | b'>') {
+            append_bytes(out, &mut written, &line[at..at + 1])?;
+            at += 1;
+            continue;
+        }
+        let start = at;
+        let mut word_quoted = false;
+        while at < line.len() {
+            let current = line[at];
+            if current == b'"' {
+                word_quoted = true;
+                quoted = !quoted;
+                at += 1;
+                continue;
+            }
+            if !quoted && matches!(current, b' ' | b'\t' | b';' | b'&' | b'|' | b'<' | b'>') {
+                break;
+            }
+            at += 1;
+        }
+        let word = &line[start..at];
+        if word_quoted || !crate::glob::has_glob(word) {
+            append_bytes(out, &mut written, word)?;
+        } else {
+            append_globbed(word, out, &mut written)?;
+        }
+    }
+    Some(written)
+}
+
 /// Run one command line: a pipe, or one command with its redirections.
 ///
 /// The parse names the command segment, which the tokenizer then splits into
@@ -973,6 +1106,16 @@ fn run_segment(line: &[u8], history: &mut crate::history::History) -> bool {
         Some(length) => &expanded[..length],
         None => {
             arch_write(b"shell: line too long after expansion\n");
+            return false;
+        }
+    };
+    if line.is_empty() {
+        return true;
+    }
+    let line = match glob_expand(line, &mut aliased) {
+        Some(length) => &aliased[..length],
+        None => {
+            arch_write(b"shell: line too long after glob\n");
             return false;
         }
     };

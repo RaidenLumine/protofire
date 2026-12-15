@@ -69,7 +69,8 @@ profiler              312    2
 rights                 79    3
 security             1779   23
 service_manager       261    2 # the policy is the part a boot cannot isolate, and its two decisions have tests: an announcement is the service's own signal, and a run is owed only under the bound
-shell                1796   22 # the syntax and the history are `apps/shell/src/line.rs` and `apps/shell/src/history.rs`, and their tests are the language's: quotes that keep their bytes, a walk that names the right line, and refusals instead of guesses
+shell                3547    6 # the language moved into `libs/shell-core`; what stays is the terminal and the ring-3 loop, and their tests are the byte loop's
+shell-core           2213   37 # the line syntax, history, language state, catalog and glob matching: the host-testable half of the shell, with a test per parser rule and state transition
 sound                   7    0
 sync                  355    3
 syscall               322    4

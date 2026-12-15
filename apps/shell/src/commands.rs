@@ -18,7 +18,6 @@
 //! global the shell did not hand it, which is what keeps a command testable
 //! in principle and the shell's state in one place in practice.
 
-use core::cell::UnsafeCell;
 use user_abi::AT_FDCWD;
 use user_abi::Error;
 use user_abi::OPEN_READ;
@@ -36,7 +35,6 @@ use user_abi::sys_kernel_log_size;
 use user_abi::sys_list_processes;
 use user_abi::sys_mount;
 use user_abi::sys_open;
-
 use user_abi::sys_read;
 use user_abi::sys_read_dir;
 use user_abi::sys_read_serial;
@@ -1464,18 +1462,10 @@ fn read(argv: &[&[u8]], input: usize, _history: &mut crate::history::History) ->
 }
 
 /// The longest source file this shell reads in one buffer.
-const SOURCE_BYTES: usize = 1024;
+const SOURCE_BYTES: usize = 4096;
 
 /// How many `source` files may be nested.
 const SOURCE_DEPTH_MAX: usize = 4;
-
-struct SourceBuffers(UnsafeCell<[[u8; SOURCE_BYTES]; SOURCE_DEPTH_MAX]>);
-
-// SAFETY: the shell has one thread, and each nesting depth has its own slot.
-unsafe impl Sync for SourceBuffers {}
-
-static SOURCE_BUFFERS: SourceBuffers =
-    SourceBuffers(UnsafeCell::new([[0u8; SOURCE_BYTES]; SOURCE_DEPTH_MAX]));
 
 /// `source`: run the lines of a file in this shell.
 fn source(argv: &[&[u8]], _input: usize, history: &mut crate::history::History) -> bool {
@@ -1506,9 +1496,9 @@ fn source(argv: &[&[u8]], _input: usize, history: &mut crate::history::History) 
         arch_write(b"shell: source: too many or too long arguments\n");
         return false;
     }
-    // SAFETY: `depth` is below the table's length and no other slot aliases
-    // it; the shell has one thread.
-    let buffer = unsafe { &mut (*SOURCE_BUFFERS.0.get())[depth] };
+    // The buffer comes from the `brk` heap, not the one-page stack: a sourced
+    // file can be much larger than a line, and `alloc` is what the heap is for.
+    let mut buffer = alloc::vec![0u8; SOURCE_BYTES];
     let mut filled = 0usize;
     let mut failed = false;
     loop {
