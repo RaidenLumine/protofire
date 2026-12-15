@@ -2207,7 +2207,7 @@ deferred poll fills from the UART. The shell sees a zero parent, skips the
 self-check shell's signal handshake, and stays until `exit`.
 
 The resident shell sleeps two hundred milliseconds so the boot's last two
-lines land above the erase, clears the screen, and then writes its prompt with
+lines land above the prompt, and then writes its prompt with
 `WriteConsole`: a line of its own, not the kernel log's line, so the `$ ` and
 each echoed byte appear as they are typed rather than with the Enter that ends
 the line (RFC 0038).  The log file keeps every boot line, and
@@ -2248,14 +2248,15 @@ this boot with `VERIFY_NO_SHELL=1`, printed as a decline in the p3 log.
 The shell's builtins are the table in `apps/shell/src/catalog.rs`, and `help`
 prints that table: `help`, `exit`, `echo`, `pwd`, `cd`, `env`, `true`, `false`,
 `ls`, `cat`, `mkdir`, `rm`, `touch`, `mv`, `cp`, `stat`, `head`, `tail`, `wc`,
-`grep`, `sort`, `uniq`, `hexdump`, `ps`, `kill`, `dmesg`, `sleep` and `test`.
-A line carries `;`, `&&` and `||`, one `|` and one `<`/`>`/`>>`; a quoted run
-is one argument, and the words reach a command as an argv.
+`grep`, `sort`, `uniq`, `hexdump`, `ps`, `kill`, `dmesg`, `mount`, `umount`,
+`df`, `du`, `find`, `diff`, `uname`, `uptime`, `sysinfo`, `history`, `sleep`
+and `test`.  A line carries `;`, `&&` and `||`, one `|` and one `<`/`>`/`>>`;
+a quoted run is one argument, and the words reach a command as an argv.
 The gate types a workflow rather than four lines: it makes a directory, writes
 the token into a file with a redirection, reads it back with `cat`, `ls`,
-`grep` and `wc`, removes it, and exits.  The kernel's own per-call log lines
-are still interleaved with a command's output; a per-process quiet flag is the
-next interface the shell needs.
+`grep` and `wc`, answers `stat`, `df`, `uname`, `ps` and `find`, removes it,
+and exits.  The shell sets `SetDiagnosticQuiet` for its own pid (RFC 0040), so
+the kernel's per-call lines stay out of the session.
 
 Every machine with an image offers it, because every machine has a UART. QEMU
 carries the terminal's bytes to that UART, and the receive path is the

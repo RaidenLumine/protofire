@@ -119,7 +119,7 @@ its status says which of the two happened.
 | RFC | Status | Subject |
 |-----|--------|---------|
 | [0040](0040-quiet-a-programs-diagnostics.md) | Implemented | Quiet a program's own diagnostics |
-| [0039](0039-port-the-old-shell-commands.md) | Draft | Port the old shell's commands into a shell core |
+| [0039](0039-port-the-old-shell-commands.md) | Accepted | Port the old shell's commands into a shell core |
 | [0038](0038-write-a-terminal-directly.md) | Implemented | Write a terminal directly, not through the log |
 | [0037](0037-attach-the-interactive-shell-to-the-serial-line.md) | Implemented | Attach the interactive shell to the serial line |
 | [0036](0036-run-an-interactive-shell.md) | Implemented | Run an interactive shell |

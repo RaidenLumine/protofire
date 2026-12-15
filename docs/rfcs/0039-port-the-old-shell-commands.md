@@ -1,6 +1,6 @@
 # RFC 0039: Port the old shell's commands into a shell core
 
-- **Status:** Draft
+- **Status:** Accepted
 - **Author(s):** Raiden Lumine <2557597107@qq.com>
 - **Date:** 2026-12-15
 - **Supersedes:** none
@@ -18,18 +18,17 @@ decisions RFC 0037 and RFC 0038 made.
 It is a plan in six phases.  Phase 1 and part of phase 2 and 4 have landed:
 
 - **Landed:** the tokenizer and argv (quotes keep a space in one argument),
-  `;`, `&&`, `||`, one pipe, `<`/`>`, the command table with `help` generated
-  from it, and `help`, `exit`, `echo`, `pwd`, `cd`, `env`, `true`, `false`,
-  `ls`, `cat`, `mkdir`, `rm`, `touch`, `mv`, `cp`, `stat`, `head`, `tail`,
-  `wc`, `grep`, `sort`, `uniq`, `hexdump`, `ps`, `kill`, `dmesg`, `sleep`,
-  `test`.  The session is quiet: RFC 0040's per-pid bit keeps the kernel's
-  per-call lines out of it.
+  `;`, `&&`, `||`, one pipe, `<`/`>`/`>>`, the command table with `help`
+  generated from it, and `help`, `exit`, `echo`, `pwd`, `cd`, `env`, `true`,
+  `false`, `ls`, `cat`, `mkdir`, `rm`, `touch`, `mv`, `cp`, `stat`, `head`,
+  `tail`, `wc`, `grep`, `sort`, `uniq`, `hexdump`, `ps`, `kill`, `dmesg`,
+  `mount`, `umount`, `df`, `du`, `find`, `diff`, `uname`, `uptime`, `sysinfo`,
+  `history`, `sleep`, `test`.  The session is quiet: RFC 0040's per-pid bit
+  keeps the kernel's per-call lines out of it.
 - **Not landed:** control flow (`if/for/while`), aliases, `source`, `shift`,
-  `read`, `mount`, `df`, `du`, `find`, `diff`, `uname`, `uptime`, `sysinfo`,
-  `history`, `clear`, and
-  the extraction of the core into its own crate.  The shell has no allocator
-  yet, so the commands that need one (`sort`, `uniq` over a whole file) are
-  written against the fixed text buffer or are still out.
+  `read`, `clear`, and the extraction of the core into its own crate.  The
+  shell has no allocator yet, so the text commands read a 1K buffer and
+  `diff`/`find`/`du` stream or share one path buffer instead of allocating.
 
 
 ## Motivation
