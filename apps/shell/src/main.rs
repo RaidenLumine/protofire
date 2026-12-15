@@ -208,17 +208,30 @@ pub extern "C" fn _start() -> ! {
     let mut key = [0u8; 1];
     let typed = insist(sys_read_console_within(&mut key, ONE_SECOND_US));
     if typed == 1 {
+        // One console write for the whole line: the kernel's own lines are
+        // flushed under the same console lock, so a line written in pieces was
+        // measured having `a program waits` land between the byte and its
+        // character and failing the gate's exact-line check.
+        const DIGITS: &[u8; 16] = b"0123456789abcdef";
         let character = scancode_to_ascii(key[0]);
-        arch_write(b"protofire: shell read console byte ");
-        write_hex(key[0]);
-        arch_write(b", character '");
-        if character == 0 {
-            arch_write(b"?");
-        } else {
-            let byte = [character];
-            insist(sys_write_console(&byte));
-        }
-        arch_write(b"'\n");
+        let mut line = [0u8; 80];
+        let mut at = 0usize;
+        let prefix = b"protofire: shell read console byte ";
+        line[..prefix.len()].copy_from_slice(prefix);
+        at += prefix.len();
+        line[at] = DIGITS[(key[0] >> 4) as usize];
+        line[at + 1] = DIGITS[(key[0] & 0xF) as usize];
+        at += 2;
+        let middle = b", character '";
+        line[at..at + middle.len()].copy_from_slice(middle);
+        at += middle.len();
+        line[at] = if character == 0 { b'?' } else { character };
+        at += 1;
+        line[at] = b'\'';
+        at += 1;
+        line[at] = b'\n';
+        at += 1;
+        insist(sys_write_console(&line[..at]));
     } else {
         arch_write(b"protofire: shell read console answered nothing\n");
     }
@@ -231,9 +244,16 @@ pub extern "C" fn _start() -> ! {
     if insist(sys_arg_count()) > 0 {
         let mut argument = [0u8; 64];
         let written = insist(sys_arg_value(&mut argument));
-        arch_write(b"protofire: shell was started with '");
-        arch_write(&argument[..written.min(argument.len())]);
-        arch_write(b"'\n");
+        let mut line = [0u8; 128];
+        let prefix = b"protofire: shell was started with '";
+        line[..prefix.len()].copy_from_slice(prefix);
+        let take = written
+            .min(argument.len())
+            .min(line.len() - prefix.len() - 2);
+        line[prefix.len()..prefix.len() + take].copy_from_slice(&argument[..take]);
+        line[prefix.len() + take] = b'\'';
+        line[prefix.len() + take + 1] = b'\n';
+        insist(sys_write_console(&line[..prefix.len() + take + 2]));
     }
 
     // The commands, run from the one key read above.
@@ -586,17 +606,6 @@ pub(crate) fn arch_write(bytes: &[u8]) {
     // the per-CPU buffer until its newline, and a prompt and an echo have
     // none, so they would arrive with the Enter that ended the line.
     let _ = sys_write_console(bytes);
-}
-
-/// One byte as two lowercase hex digits, into the log.
-#[cfg(target_os = "none")]
-fn write_hex(value: u8) {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let pair = [
-        DIGITS[(value >> 4) as usize],
-        DIGITS[(value & 0xF) as usize],
-    ];
-    let _ = sys_write_console(&pair);
 }
 
 /// Whether the handler has run: the spin above waits for exactly this.
