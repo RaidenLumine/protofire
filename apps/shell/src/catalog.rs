@@ -167,12 +167,63 @@ pub static USAGES: &[Usage] = &[
         summary: "the lines this shell ran",
     },
     Usage {
+        usage: "alias [name=value]",
+        summary: "list or define command abbreviations",
+    },
+    Usage {
+        usage: "unalias <name>",
+        summary: "remove an alias",
+    },
+    Usage {
+        usage: "export [name=value]",
+        summary: "set or show shell variables",
+    },
+    Usage {
+        usage: "shift [n]",
+        summary: "drop positional parameters",
+    },
+    Usage {
+        usage: "read <name>",
+        summary: "read a line into a variable",
+    },
+    Usage {
+        usage: "source <file> [args]",
+        summary: "run the lines of a file",
+    },
+    Usage {
+        usage: "clear",
+        summary: "push the console output away",
+    },
+    Usage {
         usage: "sleep <seconds>",
         summary: "wait for a while",
     },
     Usage {
         usage: "test -f <path>",
         summary: "ask whether a path is a file",
+    },
+];
+
+/// The control-flow keywords and their one-line summaries.
+///
+/// They are syntax rather than handlers, so they are not in [`USAGES`]; `help`
+/// prints them after the command table and the name test walks both.
+pub static KEYWORDS: &[Usage] = &[
+    Usage {
+        usage: "if <command>; then ...; fi",
+        summary: "run a branch when a command succeeds",
+    },
+    Usage {
+        usage: "for <name> in <words>; do ...; done",
+        summary: "run a body once per word",
+    },
+    Usage {
+        usage: "while <command>; do ...; done",
+        summary: "repeat while a command succeeds",
+    },
+    Usage {
+        usage: "until <command>; do ...; done",
+        summary: "repeat until a command succeeds",
     },
 ];
 
@@ -193,6 +244,7 @@ pub fn parse_usize(bytes: &[u8]) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    use super::KEYWORDS;
     use super::USAGES;
     use super::parse_usize;
 
@@ -200,13 +252,14 @@ mod tests {
     #[test]
     fn every_command_has_one_name() {
         let mut names: Vec<&str> = Vec::new();
-        for usage in USAGES {
+        for usage in USAGES.iter().chain(KEYWORDS) {
             let name = usage.usage.split(' ').next().expect("a usage has a word");
             assert!(!name.is_empty());
             assert!(!names.contains(&name), "two rows named {name}");
             names.push(name);
         }
         assert!(names.contains(&"help"));
+        assert!(names.contains(&"if"));
     }
 
     /// A number is digits and nothing else.

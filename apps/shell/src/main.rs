@@ -32,6 +32,7 @@ pub mod catalog;
 #[cfg(target_os = "none")]
 pub mod commands;
 pub mod history;
+pub mod language;
 pub mod line;
 pub mod terminal;
 
@@ -278,7 +279,11 @@ fn run_serial_shell() {
     let mut line = [0u8; LINE_BYTES];
     let mut history = crate::history::History::new();
     loop {
-        arch_write(crate::terminal::PROMPT);
+        if crate::language::block_open() {
+            arch_write(b"> ");
+        } else {
+            arch_write(crate::terminal::PROMPT);
+        }
         let mut byte = [0u8; 1];
         let length = crate::terminal::read_line(
             &mut line,
@@ -297,12 +302,20 @@ fn run_serial_shell() {
             return;
         };
         // An empty line, including the one Ctrl-C leaves, prints a fresh
-        // prompt and runs nothing, which is what a terminal has always done.
+        // prompt and runs nothing; inside a continuation it abandons the
+        // block rather than running half of it.
         if length == 0 {
+            crate::language::block_clear();
             continue;
         }
         history.remember(&line[..length]);
-        run_line(&line[..length], &mut history);
+        crate::language::block_append(&line[..length]);
+        if crate::language::needs_continuation(crate::language::block_bytes()) {
+            continue;
+        }
+        let status = run_line(crate::language::block_bytes(), &mut history);
+        crate::language::state().last_status = status;
+        crate::language::block_clear();
     }
 }
 
@@ -447,6 +460,432 @@ fn run_commands(first: Option<u8>) {
     }
 }
 
+/// Split a statement range out of the block it was measured against.
+#[cfg(target_os = "none")]
+fn statement<'a>(block: &'a [u8], ranges: &[(u16, u16)], index: usize) -> &'a [u8] {
+    let (start, end) = ranges[index];
+    &block[start as usize..end as usize]
+}
+
+/// Take the statement's keyword, advancing past it, or say what was missing.
+#[cfg(target_os = "none")]
+fn take_keyword<'a>(
+    block: &'a [u8],
+    ranges: &[(u16, u16)],
+    limit: usize,
+    index: &mut usize,
+    expected: &str,
+) -> Option<&'a [u8]> {
+    if *index >= limit {
+        arch_write(b"shell: expected ");
+        arch_write(expected.as_bytes());
+        arch_write(b"\n");
+        return None;
+    }
+    let current = statement(block, ranges, *index);
+    match crate::language::keyword(current) {
+        Some((word, rest)) if word == expected => {
+            *index += 1;
+            Some(rest)
+        }
+        _ => {
+            arch_write(b"shell: expected ");
+            arch_write(expected.as_bytes());
+            arch_write(b"\n");
+            None
+        }
+    }
+}
+
+/// Find the next stop keyword at nesting depth zero.
+#[cfg(target_os = "none")]
+fn find_stop(
+    block: &[u8],
+    ranges: &[(u16, u16)],
+    from: usize,
+    limit: usize,
+    stops: &[&str],
+) -> usize {
+    let mut depth = 0usize;
+    let mut at = from;
+    while at < limit {
+        if let Some((keyword, _)) = crate::language::keyword(statement(block, ranges, at)) {
+            if depth == 0 && stops.contains(&keyword) {
+                return at;
+            }
+            match keyword {
+                "if" | "for" | "while" | "until" => depth += 1,
+                "fi" | "done" => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        at += 1;
+    }
+    limit
+}
+
+/// Run one block of statements, including any control-flow constructs.
+#[cfg(target_os = "none")]
+pub(crate) fn run_line(line: &[u8], history: &mut crate::history::History) -> bool {
+    let mut ranges = [(0u16, 0u16); crate::language::MAX_STATEMENTS];
+    let count = crate::language::split_statements(line, &mut ranges);
+    let mut index = 0usize;
+    eval_range(line, &ranges[..count], &mut index, count, history, 0)
+}
+
+/// Execute the statements between `index` and `limit`.
+#[cfg(target_os = "none")]
+fn eval_range(
+    block: &[u8],
+    ranges: &[(u16, u16)],
+    index: &mut usize,
+    limit: usize,
+    history: &mut crate::history::History,
+    depth: usize,
+) -> bool {
+    if depth > 8 {
+        arch_write(b"shell: blocks nested too deep\n");
+        return false;
+    }
+    let mut status = true;
+    while *index < limit {
+        let current = statement(block, ranges, *index);
+        if let Some((keyword, rest)) = crate::language::keyword(current) {
+            status = match keyword {
+                "if" => eval_if(block, ranges, index, limit, rest, history, depth),
+                "for" => eval_for(block, ranges, index, limit, rest, history, depth),
+                "while" => eval_while(block, ranges, index, limit, rest, false, history, depth),
+                "until" => eval_while(block, ranges, index, limit, rest, true, history, depth),
+                _ => {
+                    arch_write(b"shell: unexpected ");
+                    arch_write(keyword.as_bytes());
+                    arch_write(b"\n");
+                    *index += 1;
+                    false
+                }
+            };
+        } else {
+            *index += 1;
+            status = run_simple_line(current, history);
+        }
+        crate::language::state().last_status = status;
+    }
+    status
+}
+
+/// Execute one `if` / `elif` / `else` / `fi` construct.
+#[cfg(target_os = "none")]
+fn eval_if(
+    block: &[u8],
+    ranges: &[(u16, u16)],
+    index: &mut usize,
+    limit: usize,
+    condition: &[u8],
+    history: &mut crate::history::History,
+    depth: usize,
+) -> bool {
+    if condition.is_empty() {
+        arch_write(b"shell: if needs a condition\n");
+        *index += 1;
+        return false;
+    }
+    *index += 1;
+    let Some(then_rest) = take_keyword(block, ranges, limit, index, "then") else {
+        return false;
+    };
+    let condition_ok = run_simple_line(condition, history);
+    crate::language::state().last_status = condition_ok;
+    let mut taken = condition_ok;
+    let mut active = condition_ok;
+    let mut inline: Option<&[u8]> = if condition_ok { Some(then_rest) } else { None };
+    let mut status = true;
+    loop {
+        let stop = find_stop(block, ranges, *index, limit, &["elif", "else", "fi"]);
+        if active {
+            if let Some(rest) = inline
+                && !rest.is_empty()
+            {
+                status = run_simple_line(rest, history);
+                crate::language::state().last_status = status;
+            }
+            let mut cursor = *index;
+            status = eval_range(block, ranges, &mut cursor, stop, history, depth + 1);
+        }
+        *index = stop;
+        if *index >= limit {
+            arch_write(b"shell: if needs fi\n");
+            return false;
+        }
+        let current = statement(block, ranges, *index);
+        let Some((keyword, rest)) = crate::language::keyword(current) else {
+            arch_write(b"shell: if needs fi\n");
+            return false;
+        };
+        match keyword {
+            "elif" => {
+                *index += 1;
+                let Some(elif_rest) = take_keyword(block, ranges, limit, index, "then") else {
+                    return false;
+                };
+                if !taken {
+                    let ok = !rest.is_empty() && run_simple_line(rest, history);
+                    crate::language::state().last_status = ok;
+                    taken = ok;
+                    active = ok;
+                    inline = if ok { Some(elif_rest) } else { None };
+                } else {
+                    active = false;
+                    inline = None;
+                }
+            }
+            "else" => {
+                *index += 1;
+                let stop2 = find_stop(block, ranges, *index, limit, &["fi"]);
+                if !taken {
+                    if !rest.is_empty() {
+                        status = run_simple_line(rest, history);
+                        crate::language::state().last_status = status;
+                    }
+                    let mut cursor = *index;
+                    status = eval_range(block, ranges, &mut cursor, stop2, history, depth + 1);
+                }
+                *index = stop2;
+                if *index >= limit
+                    || !matches!(
+                        crate::language::keyword(statement(block, ranges, *index)),
+                        Some(("fi", _))
+                    )
+                {
+                    arch_write(b"shell: if needs fi\n");
+                    return false;
+                }
+                *index += 1;
+                return status;
+            }
+            "fi" => {
+                *index += 1;
+                return status;
+            }
+            _ => {
+                arch_write(b"shell: if needs fi\n");
+                return false;
+            }
+        }
+    }
+}
+
+/// Execute one `for <name> in <words>; do ...; done` construct.
+#[cfg(target_os = "none")]
+fn eval_for(
+    block: &[u8],
+    ranges: &[(u16, u16)],
+    index: &mut usize,
+    limit: usize,
+    header: &[u8],
+    history: &mut crate::history::History,
+    depth: usize,
+) -> bool {
+    *index += 1;
+    let mut end = 0usize;
+    while end < header.len() && header[end] != b' ' && header[end] != b'\t' {
+        end += 1;
+    }
+    if end == 0 {
+        arch_write(b"shell: for needs a name\n");
+        return false;
+    }
+    let name = &header[..end];
+    if !crate::language::valid_name(name) {
+        arch_write(b"shell: invalid for name\n");
+        return false;
+    }
+    let mut rest = &header[end..];
+    while let Some((first, tail)) = rest.split_first() {
+        if *first == b' ' || *first == b'\t' {
+            rest = tail;
+        } else {
+            break;
+        }
+    }
+    let mut items = [0u8; 128];
+    let mut items_len = 0usize;
+    let use_positional;
+    if rest.is_empty() {
+        use_positional = true;
+    } else {
+        let mut word_end = 0usize;
+        while word_end < rest.len() && rest[word_end] != b' ' && rest[word_end] != b'\t' {
+            word_end += 1;
+        }
+        if &rest[..word_end] != b"in" {
+            arch_write(b"shell: for expects in\n");
+            return false;
+        }
+        use_positional = false;
+        let mut after = &rest[word_end..];
+        while let Some((first, tail)) = after.split_first() {
+            if *first == b' ' || *first == b'\t' {
+                after = tail;
+            } else {
+                break;
+            }
+        }
+        match crate::language::state().expand(after, &mut items) {
+            Some(length) => items_len = length,
+            None => {
+                arch_write(b"shell: line too long after expansion\n");
+                return false;
+            }
+        }
+    }
+    let Some(do_rest) = take_keyword(block, ranges, limit, index, "do") else {
+        return false;
+    };
+    let body_start = *index;
+    let stop = find_stop(block, ranges, body_start, limit, &["done"]);
+    let mut status = true;
+    if use_positional {
+        let count = crate::language::state().positional.count();
+        for at in 0..count {
+            let mut item = [0u8; crate::language::POSITIONAL_BYTES];
+            let mut length = 0usize;
+            if let Some(value) = crate::language::state().positional.get(at) {
+                length = value.len().min(item.len());
+                item[..length].copy_from_slice(&value[..length]);
+            }
+            if !crate::language::state().vars.set(name, &item[..length]) {
+                arch_write(b"shell: cannot set variable\n");
+                status = false;
+                break;
+            }
+            status = run_for_body(block, ranges, body_start, stop, do_rest, history, depth);
+            crate::language::state().last_status = status;
+        }
+    } else {
+        let mut at = 0usize;
+        while at < items_len {
+            while at < items_len && (items[at] == b' ' || items[at] == b'\t') {
+                at += 1;
+            }
+            if at >= items_len {
+                break;
+            }
+            let start = at;
+            while at < items_len && items[at] != b' ' && items[at] != b'\t' {
+                at += 1;
+            }
+            let item = &items[start..at];
+            if !crate::language::state().vars.set(name, item) {
+                arch_write(b"shell: cannot set variable\n");
+                status = false;
+                break;
+            }
+            status = run_for_body(block, ranges, body_start, stop, do_rest, history, depth);
+            crate::language::state().last_status = status;
+        }
+    }
+    *index = stop;
+    if *index >= limit
+        || !matches!(
+            crate::language::keyword(statement(block, ranges, *index)),
+            Some(("done", _))
+        )
+    {
+        arch_write(b"shell: for needs done\n");
+        return false;
+    }
+    *index += 1;
+    status
+}
+
+/// Run a `for` body once, including any inline `do` command.
+#[cfg(target_os = "none")]
+fn run_for_body(
+    block: &[u8],
+    ranges: &[(u16, u16)],
+    body_start: usize,
+    body_end: usize,
+    do_rest: &[u8],
+    history: &mut crate::history::History,
+    depth: usize,
+) -> bool {
+    let mut status = true;
+    if !do_rest.is_empty() {
+        status = run_simple_line(do_rest, history);
+        crate::language::state().last_status = status;
+    }
+    let mut cursor = body_start;
+    let body_status = eval_range(block, ranges, &mut cursor, body_end, history, depth + 1);
+    if body_start < body_end {
+        body_status
+    } else {
+        status
+    }
+}
+
+/// Execute one `while` or `until` loop.
+#[cfg(target_os = "none")]
+#[allow(clippy::too_many_arguments)]
+fn eval_while(
+    block: &[u8],
+    ranges: &[(u16, u16)],
+    index: &mut usize,
+    limit: usize,
+    condition: &[u8],
+    until: bool,
+    history: &mut crate::history::History,
+    depth: usize,
+) -> bool {
+    if condition.is_empty() {
+        arch_write(b"shell: loop needs a condition\n");
+        *index += 1;
+        return false;
+    }
+    *index += 1;
+    let Some(do_rest) = take_keyword(block, ranges, limit, index, "do") else {
+        return false;
+    };
+    let body_start = *index;
+    let stop = find_stop(block, ranges, body_start, limit, &["done"]);
+    let mut status = true;
+    let mut rounds = 0usize;
+    loop {
+        let ok = run_simple_line(condition, history);
+        crate::language::state().last_status = ok;
+        let go = if until { !ok } else { ok };
+        if !go {
+            break;
+        }
+        rounds += 1;
+        if rounds > 512 {
+            arch_write(b"shell: loop limit reached\n");
+            status = false;
+            break;
+        }
+        if !do_rest.is_empty() {
+            status = run_simple_line(do_rest, history);
+            crate::language::state().last_status = status;
+        }
+        let mut cursor = body_start;
+        let body_status = eval_range(block, ranges, &mut cursor, stop, history, depth + 1);
+        if body_start < stop {
+            status = body_status;
+        }
+    }
+    *index = stop;
+    if *index >= limit
+        || !matches!(
+            crate::language::keyword(statement(block, ranges, *index)),
+            Some(("done", _))
+        )
+    {
+        arch_write(b"shell: loop needs done\n");
+        return false;
+    }
+    *index += 1;
+    status
+}
+
 /// Run every command a line carries, in order, applying `;`, `&&` and `||`.
 ///
 /// The line is split at its unquoted separators before any command parses it:
@@ -454,7 +893,7 @@ fn run_commands(first: Option<u8>) {
 /// `||` only after a failure.  A single `|` is a pipe, not a separator, and a
 /// `||` is consumed as one two-byte operator before the pipe scanner sees it.
 #[cfg(target_os = "none")]
-fn run_line(line: &[u8], history: &mut crate::history::History) -> bool {
+fn run_simple_line(line: &[u8], history: &mut crate::history::History) -> bool {
     let mut at = 0usize;
     let mut status = true;
     let mut gate = 0u8;
@@ -468,6 +907,7 @@ fn run_line(line: &[u8], history: &mut crate::history::History) -> bool {
         };
         if !segment.is_empty() && runs {
             status = run_segment(segment, history);
+            crate::language::state().last_status = status;
         }
         let Some(separator) = separator else {
             return status;
@@ -520,6 +960,22 @@ fn next_separator(line: &[u8]) -> (usize, Option<u8>, usize) {
 /// runs, so a path the filesystem refuses is a line that runs nothing.
 #[cfg(target_os = "none")]
 fn run_segment(line: &[u8], history: &mut crate::history::History) -> bool {
+    if line.is_empty() {
+        return true;
+    }
+    let mut aliased = [0u8; 128];
+    let mut expanded = [0u8; 128];
+    let source = match crate::language::state().alias_expand(line, &mut aliased) {
+        Some(length) => &aliased[..length],
+        None => line,
+    };
+    let line = match crate::language::state().expand(source, &mut expanded) {
+        Some(length) => &expanded[..length],
+        None => {
+            arch_write(b"shell: line too long after expansion\n");
+            return false;
+        }
+    };
     if line.is_empty() {
         return true;
     }

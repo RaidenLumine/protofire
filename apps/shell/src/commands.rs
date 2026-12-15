@@ -18,6 +18,7 @@
 //! global the shell did not hand it, which is what keeps a command testable
 //! in principle and the shell's state in one place in practice.
 
+use core::cell::UnsafeCell;
 use user_abi::AT_FDCWD;
 use user_abi::Error;
 use user_abi::OPEN_READ;
@@ -35,8 +36,10 @@ use user_abi::sys_kernel_log_size;
 use user_abi::sys_list_processes;
 use user_abi::sys_mount;
 use user_abi::sys_open;
+
 use user_abi::sys_read;
 use user_abi::sys_read_dir;
+use user_abi::sys_read_serial;
 use user_abi::sys_remove_path_at;
 use user_abi::sys_rename_at;
 use user_abi::sys_send_signal;
@@ -60,7 +63,7 @@ type Handler = fn(&[&[u8]], usize, &mut crate::history::History) -> bool;
 static HANDLERS: &[Handler] = &[
     help, exit, echo, pwd, cd, env, true_, false_, ls, cat, mkdir, rm, touch, mv, cp, stat, head,
     tail, wc, grep, sort, uniq, hexdump, ps, kill, dmesg, mount, umount, df, du, find, diff, uname,
-    uptime, sysinfo, history, sleep, test,
+    uptime, sysinfo, history, alias, unalias, export, shift, read, source, clear, sleep, test,
 ];
 
 // A handler without a row in the catalog is a command `help` never prints,
@@ -100,12 +103,19 @@ pub fn dispatch(argv: &[&[u8]], input: usize, history: &mut crate::history::Hist
 
 /// `help`: the table, one row a line.
 fn help(_argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
+    print_usage_table(crate::catalog::USAGES);
+    print_usage_table(crate::catalog::KEYWORDS);
+    true
+}
+
+/// Print one table of usage rows, usages in a twenty-column first column.
+fn print_usage_table(rows: &[crate::catalog::Usage]) {
     // One write a row: the console is shared with the kernel's own log, and
     // a row written a byte at a time was measured to let a kernel line land
     // inside it.  A row is at most a usage, its padding and a summary, which
-    // is inside this buffer.
-    for usage in crate::catalog::USAGES {
-        let mut row = [b' '; 72];
+    // fits this buffer.
+    for usage in rows {
+        let mut row = [b' '; 128];
         let usage_bytes = usage.usage.as_bytes();
         row[..usage_bytes.len()].copy_from_slice(usage_bytes);
         let summary_bytes = usage.summary.as_bytes();
@@ -114,7 +124,6 @@ fn help(_argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) 
         row[at + summary_bytes.len()] = b'\n';
         arch_write(&row[..at + summary_bytes.len() + 1]);
     }
-    true
 }
 
 /// `exit`: end the shell with success.
@@ -1259,6 +1268,289 @@ fn history(_argv: &[&[u8]], _input: usize, history: &mut crate::history::History
     true
 }
 
+/// `alias`: list, show, or define a command abbreviation.
+fn alias(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
+    let state = crate::language::state();
+    if argv.len() < 2 {
+        if state.aliases.count() == 0 {
+            arch_write(b"(no aliases defined)\n");
+            return true;
+        }
+        for index in 0..state.aliases.count() {
+            if let Some((name, value)) = state.aliases.entry(index) {
+                arch_write(b"alias ");
+                arch_write(name);
+                arch_write(b"='");
+                arch_write(value);
+                arch_write(b"'\n");
+            }
+        }
+        return true;
+    }
+    for arg in argv.iter().skip(1) {
+        if let Some(eq) = arg.iter().position(|byte| *byte == b'=') {
+            let name = &arg[..eq];
+            let value = &arg[eq + 1..];
+            if !crate::language::valid_name(name) {
+                arch_write(b"shell: alias: invalid name\n");
+                return false;
+            }
+            if !state.aliases.set(name, value) {
+                arch_write(b"shell: alias: table full or value too long\n");
+                return false;
+            }
+        } else {
+            match state.aliases.get(arg) {
+                Some(value) => {
+                    arch_write(b"alias ");
+                    arch_write(arg);
+                    arch_write(b"='");
+                    arch_write(value);
+                    arch_write(b"'\n");
+                }
+                None => {
+                    arch_write(b"shell: alias: not found: ");
+                    arch_write(arg);
+                    arch_write(b"\n");
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// `unalias`: remove one alias, or all of them with `-a`.
+fn unalias(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
+    if argv.len() < 2 {
+        arch_write(b"shell: unalias needs a name\n");
+        return false;
+    }
+    let state = crate::language::state();
+    for arg in argv.iter().skip(1) {
+        if *arg == b"-a".as_slice() {
+            state.aliases.clear();
+            continue;
+        }
+        if !state.aliases.remove(arg) {
+            arch_write(b"shell: unalias: not found: ");
+            arch_write(arg);
+            arch_write(b"\n");
+            return false;
+        }
+    }
+    true
+}
+
+/// `export`: set a shell variable, or show the ones set.
+fn export(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
+    let state = crate::language::state();
+    if argv.len() == 1 {
+        if state.vars.count() == 0 {
+            arch_write(b"(no variables)\n");
+            return true;
+        }
+        for index in 0..state.vars.count() {
+            if let Some((name, value)) = state.vars.entry(index) {
+                arch_write(name);
+                arch_write(b"=");
+                arch_write(value);
+                arch_write(b"\n");
+            }
+        }
+        return true;
+    }
+    for arg in argv.iter().skip(1) {
+        if let Some(eq) = arg.iter().position(|byte| *byte == b'=') {
+            let name = &arg[..eq];
+            let value = &arg[eq + 1..];
+            if !crate::language::valid_name(name) {
+                arch_write(b"shell: export: invalid name\n");
+                return false;
+            }
+            if !state.vars.set(name, value) {
+                arch_write(b"shell: export: table full or value too long\n");
+                return false;
+            }
+        } else if let Some(value) = state.vars.get(arg) {
+            arch_write(value);
+            arch_write(b"\n");
+        }
+    }
+    true
+}
+
+/// `shift`: drop positional parameters from the front.
+fn shift(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
+    let amount = if argv.len() > 1 {
+        match crate::catalog::parse_usize(argv[1]) {
+            Some(amount) if amount > 0 => amount,
+            _ => {
+                arch_write(b"shell: shift needs a positive number\n");
+                return false;
+            }
+        }
+    } else {
+        1
+    };
+    crate::language::state().positional.shift(amount);
+    true
+}
+
+/// `read`: read one line into a shell variable.
+fn read(argv: &[&[u8]], input: usize, _history: &mut crate::history::History) -> bool {
+    let Some(name) = argv.get(1) else {
+        arch_write(b"shell: read needs a name\n");
+        return false;
+    };
+    if !crate::language::valid_name(name) {
+        arch_write(b"shell: read: invalid name\n");
+        return false;
+    }
+    let mut value = [0u8; crate::language::VALUE_MAX];
+    let mut length = 0usize;
+    let mut any = false;
+    if input != crate::NO_INPUT {
+        let mut byte = [0u8; 1];
+        loop {
+            let answer = sys_read(input, &mut byte);
+            if user_abi::is_error(answer) {
+                arch_write(b"shell: read: cannot read input\n");
+                return false;
+            }
+            if answer == 0 {
+                break;
+            }
+            any = true;
+            if byte[0] == b'\n' {
+                break;
+            }
+            if byte[0] == b'\r' {
+                continue;
+            }
+            if length < value.len() {
+                value[length] = byte[0];
+                length += 1;
+            }
+        }
+    } else {
+        loop {
+            let mut byte = [0u8; 1];
+            let answer = sys_read_serial(&mut byte);
+            if user_abi::is_error(answer) || answer == 0 {
+                break;
+            }
+            any = true;
+            if byte[0] == b'\n' || byte[0] == b'\r' {
+                arch_write(b"\n");
+                break;
+            }
+            if length < value.len() {
+                value[length] = byte[0];
+                length += 1;
+            }
+            arch_write(&byte);
+        }
+    }
+    if !any {
+        arch_write(b"shell: read: end of input\n");
+        return false;
+    }
+    if !crate::language::state().vars.set(name, &value[..length]) {
+        arch_write(b"shell: read: cannot store value\n");
+        return false;
+    }
+    true
+}
+
+/// The longest source file this shell reads in one buffer.
+const SOURCE_BYTES: usize = 1024;
+
+/// How many `source` files may be nested.
+const SOURCE_DEPTH_MAX: usize = 4;
+
+struct SourceBuffers(UnsafeCell<[[u8; SOURCE_BYTES]; SOURCE_DEPTH_MAX]>);
+
+// SAFETY: the shell has one thread, and each nesting depth has its own slot.
+unsafe impl Sync for SourceBuffers {}
+
+static SOURCE_BUFFERS: SourceBuffers =
+    SourceBuffers(UnsafeCell::new([[0u8; SOURCE_BYTES]; SOURCE_DEPTH_MAX]));
+
+/// `source`: run the lines of a file in this shell.
+fn source(argv: &[&[u8]], _input: usize, history: &mut crate::history::History) -> bool {
+    let Some(path) = argv.get(1) else {
+        arch_write(b"shell: source needs a file\n");
+        return false;
+    };
+    let depth = crate::language::state().source_depth as usize;
+    if depth >= SOURCE_DEPTH_MAX {
+        arch_write(b"shell: source: nesting too deep\n");
+        return false;
+    }
+    let mut path_buffer = [0u8; PATH_BYTES];
+    let Some(name) = nul_path(path, &mut path_buffer) else {
+        arch_write(b"shell: path too long\n");
+        return false;
+    };
+    let descriptor = sys_open(name, OPEN_READ);
+    if user_abi::is_error(descriptor) {
+        arch_write(b"shell: cannot open ");
+        arch_write(path);
+        arch_write(b"\n");
+        return false;
+    }
+    let saved = crate::language::state().positional;
+    if argv.len() > 2 && !crate::language::state().positional.set(&argv[2..]) {
+        insist(sys_close(descriptor));
+        arch_write(b"shell: source: too many or too long arguments\n");
+        return false;
+    }
+    // SAFETY: `depth` is below the table's length and no other slot aliases
+    // it; the shell has one thread.
+    let buffer = unsafe { &mut (*SOURCE_BUFFERS.0.get())[depth] };
+    let mut filled = 0usize;
+    let mut failed = false;
+    loop {
+        if filled >= SOURCE_BYTES {
+            break;
+        }
+        let answer = sys_read(descriptor, &mut buffer[filled..]);
+        if user_abi::is_error(answer) {
+            failed = true;
+            break;
+        }
+        if answer == 0 {
+            break;
+        }
+        filled += answer;
+    }
+    insist(sys_close(descriptor));
+    if failed {
+        crate::language::state().positional = saved;
+        arch_write(b"shell: source: cannot read ");
+        arch_write(path);
+        arch_write(b"\n");
+        return false;
+    }
+    crate::language::state().source_depth += 1;
+    let worked = crate::run_line(&buffer[..filled], history);
+    crate::language::state().source_depth -= 1;
+    crate::language::state().positional = saved;
+    worked
+}
+
+/// `clear`: scroll the console by one screen.
+fn clear(_argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
+    // The console is also a framebuffer text grid that has no erase, so this
+    // cannot emit an ANSI clear; a screen of newlines pushes the old output
+    // away on the serial terminal and leaves the grid valid.
+    for _ in 0..24 {
+        arch_write(b"\n");
+    }
+    true
+}
+
 /// `sleep`: wait the given number of seconds.
 fn sleep(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     let Some(seconds) = argv.get(1) else {
@@ -1276,7 +1568,8 @@ fn sleep(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) 
 /// `test`: the few questions a line can ask about a path or two words.
 fn test(argv: &[&[u8]], _input: usize, _history: &mut crate::history::History) -> bool {
     match argv {
-        [_, flag, path] if **flag == *b"-f" => stat_kind(path) == Some(0),
+        // The ABI's kinds: 1 directory, 2 file, 3 device, 4 symlink.
+        [_, flag, path] if **flag == *b"-f" => stat_kind(path) == Some(2),
         [_, flag, path] if **flag == *b"-d" => stat_kind(path) == Some(1),
         [_, flag, path] if **flag == *b"-e" => stat_kind(path).is_some(),
         [_, left, operator, right] if **operator == *b"=" => *left == *right,
@@ -1303,7 +1596,11 @@ fn nul_path(path: &[u8], name: &mut [u8; PATH_BYTES]) -> Option<usize> {
     Some(name.as_ptr() as usize)
 }
 
-/// The kind of a path: 0 file, 1 directory, or `None` when it is not there.
+/// The kind of a path from its stat record, or `None` when it is not there.
+///
+/// The ABI's kinds are 1 directory, 2 file, 3 device and 4 symlink; this
+/// function used to document 0 as a file and `test -f` asked for it, so every
+/// file answered false and `until test -f` looped.
 fn stat_kind(path: &[u8]) -> Option<usize> {
     let mut buffer = [0u8; PATH_BYTES];
     let name = nul_path(path, &mut buffer)?;
