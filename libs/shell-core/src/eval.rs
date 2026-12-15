@@ -11,9 +11,8 @@
 //! which is why the evaluator and the command table cannot live apart.
 //!
 //! The line buffers are fixed arrays, as they were in the binary: a line is at
-//! most [`crate::line::LINE_MAX`] and a path [`PATH_BYTES`], and the shell's
-//! stack is one page.  The one allocation is `source`'s file buffer from the
-//! `brk` heap.
+//! most the caller's line buffer and a path 256 bytes, and the shell's stack is
+//! one page.  The one allocation is `source`'s file buffer from the `brk` heap.
 
 use crate::context::Context;
 use crate::sys::Output;
