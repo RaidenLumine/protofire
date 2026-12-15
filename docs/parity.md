@@ -200,4 +200,8 @@ block that already held somebody's data and writing `i_blocks` as zero.  The
 ext4 judge also runs the driver on 4 KiB volumes carrying `metadata_csum`,
 `64bit` and extent-mapped, hash-indexed directories, with and without
 `flex_bg`, and requires `e2fsck -fn` to accept what the driver wrote back.
+The btrfs judge asks `mkfs.btrfs` for `-O ^block-group-tree`, because
+btrfs-progs 6.19 turned that feature on by default while the driver does not
+read the separate block-group tree; the volume under test is the layout the
+driver reads and writes.
 

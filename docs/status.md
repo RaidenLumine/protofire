@@ -917,6 +917,18 @@ without the line there is no way to tell a device that has it from one that
 ignores a flush request, because the second fails by timing out rather than by
 answering.
 
+**A queue is counted in requests, and built to the size the transport
+programmed.**  `VirtioBlock::queue_depth` answered the descriptor count, but a
+data request takes three descriptors, so a flush counted three times as many
+writes as fit and stopped at `Busy` with dirty blocks unsent.  It now answers
+`(size / 3).max(1)` requests, and `BlockCache` treats `Busy` with its own
+writes in flight as a full queue: it stops topping the queue up, waits for
+those writes, and goes on with the rest.  `Transport::configure_queue` returns
+the size the transport actually programmed, because a legacy MMIO queue caps
+at one page's descriptors, and `VirtioBlock::new` builds its ring from that
+answer instead of the requested size.  Host tests fill the queue to the depth
+the driver names and flush with another caller holding part of it.
+
 The NVMe controller is also up, its namespace is a block device, and the
 namespace is **mounted**: the controller is found on the bus, BAR0 is mapped,
 it resets and enables, an admin pair identifies it and the namespace, an I/O
@@ -2216,6 +2228,16 @@ first batch write the shared page. With the old offsets `check-load
 --machine x86_64` still reported 4 of 4 cases passing; with the corrected
 offsets it named `fork-wait: fail answer`. The restored tree reported 4 of 4
 on x86_64, aarch64, riscv64 and riscv64-aia.
+
+**A damaged free block is refused rather than fed to the size-class mapping.**
+A free block reached through a bitmap bit can carry a zero, undersized or
+unaligned size header; `mapping` asserts its minimum size in debug and
+underflows in release, and scanning a volume with many small files is how such
+a header is reached.  `retry_class_size` rejects those sizes, logs the damage
+through the kernel diagnostic, and advances the search by the class the request
+derived, so the allocator answers `OutOfMemory` or keeps searching instead of
+panicking on corrupt metadata.  A host test pins the zero, undersized and
+unaligned cases and lets an honest size through.
 
 ## The interactive shell boot
 
