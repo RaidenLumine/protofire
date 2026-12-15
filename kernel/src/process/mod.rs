@@ -581,6 +581,38 @@ fn stat_kind_name(kind: usize) -> &'static str {
 #[cfg(target_os = "none")]
 const OPEN_PATH_MAX: usize = 128;
 
+/// Resolve a caller's relative path against the directory it changed to.
+///
+/// `Open` already does this before its registry call; the other path calls
+/// (stat, read_dir, mkdir, remove, rename, the `*At` forms) handed their path
+/// straight to the registry, which normalises against `/`.  A shell that
+/// `cd`'d to `/tmp/g` then listed `/` and expanded `*.txt` against `/`: the
+/// directory call was reading a different directory than `pwd` named.  This
+/// helper gives every path call the same base.
+#[cfg(target_os = "none")]
+fn resolve_caller_path<'a>(
+    path: Option<&'a str>,
+    storage: &'a mut [u8; OPEN_PATH_MAX],
+) -> Result<Option<&'a str>, ()> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    if path.starts_with('/') {
+        return Ok(Some(path));
+    }
+    let base = crate::scheduler::current_dir()
+        .and_then(|bytes| alloc::string::String::from_utf8(bytes).ok())
+        .unwrap_or_else(|| alloc::string::String::from("/"));
+    let resolved = fs::path::normalize_path(path, &base).map_err(|_| ())?;
+    let bytes = resolved.as_bytes();
+    if bytes.len() >= OPEN_PATH_MAX {
+        return Err(());
+    }
+    storage[..bytes.len()].copy_from_slice(bytes);
+    let text = core::str::from_utf8(&storage[..bytes.len()]).map_err(|_| ())?;
+    Ok(Some(text))
+}
+
 #[cfg(target_os = "none")]
 /// Hand a built context to the installed registry, and turn its answer into
 /// the outcome a program reads.
@@ -595,6 +627,14 @@ fn through_registry(
     second_path: Option<&str>,
     buffer: Option<&mut [u8]>,
 ) -> arch::CallOutcome {
+    let mut first_storage = [0u8; OPEN_PATH_MAX];
+    let mut second_storage = [0u8; OPEN_PATH_MAX];
+    let Ok(path) = resolve_caller_path(path, &mut first_storage) else {
+        return arch::CallOutcome::Return(abi::syscall::encode_error(abi::Error::InvalidArgument));
+    };
+    let Ok(second_path) = resolve_caller_path(second_path, &mut second_storage) else {
+        return arch::CallOutcome::Return(abi::syscall::encode_error(abi::Error::InvalidArgument));
+    };
     let mut arguments = crate::syscall::Arguments {
         context,
         path,
@@ -622,6 +662,14 @@ fn through_registry_with(
     buffer: Option<&mut [u8]>,
     second_buffer: Option<&[u8]>,
 ) -> arch::CallOutcome {
+    let mut first_storage = [0u8; OPEN_PATH_MAX];
+    let mut second_storage = [0u8; OPEN_PATH_MAX];
+    let Ok(path) = resolve_caller_path(path, &mut first_storage) else {
+        return arch::CallOutcome::Return(abi::syscall::encode_error(abi::Error::InvalidArgument));
+    };
+    let Ok(second_path) = resolve_caller_path(second_path, &mut second_storage) else {
+        return arch::CallOutcome::Return(abi::syscall::encode_error(abi::Error::InvalidArgument));
+    };
     let mut arguments = crate::syscall::Arguments {
         context,
         path,
