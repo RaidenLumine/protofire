@@ -95,9 +95,9 @@ pub(super) fn serve_info(
             && (number == SyscallNumber::GetSockName as usize
                 || number == SyscallNumber::GetPeerName as usize)
         {
-            arch::serial::write_str("protofire: process ");
-            arch::serial::write_u32(crate::scheduler::current_pid().unwrap_or(0));
-            arch::serial::write_str(if number == SyscallNumber::GetSockName as usize {
+            crate::process::diag::write_str("protofire: process ");
+            crate::process::diag::write_u32(crate::scheduler::current_pid().unwrap_or(0));
+            crate::process::diag::write_str(if number == SyscallNumber::GetSockName as usize {
                 " socket is "
             } else {
                 " peer is "
@@ -108,12 +108,12 @@ pub(super) fn serve_info(
                 destination[abi::network::SOCKADDR_IN_ADDRESS_OFFSET + 2],
                 destination[abi::network::SOCKADDR_IN_ADDRESS_OFFSET + 3],
             ]) as usize);
-            arch::serial::write_str(":");
-            arch::serial::write_u32(u16::from_be_bytes([
+            crate::process::diag::write_str(":");
+            crate::process::diag::write_u32(u16::from_be_bytes([
                 destination[abi::network::SOCKADDR_IN_PORT_OFFSET],
                 destination[abi::network::SOCKADDR_IN_PORT_OFFSET + 1],
             ]) as u32);
-            arch::serial::write_str("\n");
+            crate::process::diag::write_str("\n");
         }
         // The evidence, printed by the kernel because a program has no way to
         // print one.  The line names the call and the first word of what it
@@ -127,9 +127,9 @@ pub(super) fn serve_info(
         // it cost a boot to find.
         if let CallOutcome::Return(answer) = outcome {
             let refused = abi::syscall::is_error_status(answer);
-            arch::serial::write_str("protofire: process ");
-            arch::serial::write_u32(crate::scheduler::current_pid().unwrap_or(0));
-            arch::serial::write_str(match number {
+            crate::process::diag::write_str("protofire: process ");
+            crate::process::diag::write_u32(crate::scheduler::current_pid().unwrap_or(0));
+            crate::process::diag::write_str(match number {
                 n if n == SyscallNumber::GetTimeOfDay as usize => " read the clock, ",
                 n if n == SyscallNumber::GetRandom as usize => " drew random bytes, ",
                 n if n == SyscallNumber::SystemInfo as usize => " asked the system, ",
@@ -137,8 +137,8 @@ pub(super) fn serve_info(
                 n if n == SyscallNumber::Ipv6Status as usize => " asked the ipv6 side, ",
                 _ => " asked the ABI, ",
             });
-            arch::serial::write_u32(length as u32);
-            arch::serial::write_str(if refused {
+            crate::process::diag::write_u32(length as u32);
+            crate::process::diag::write_str(if refused {
                 " byte(s) asked, refused\n"
             } else {
                 " byte(s)\n"
