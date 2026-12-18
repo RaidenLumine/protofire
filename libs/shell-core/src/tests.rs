@@ -643,6 +643,55 @@ fn text_filters_read_the_line_input() {
     assert_eq!(sys.take_output(), "shell: grep needs a file or an input\n");
 }
 
+/// grep's flags fold case, invert, number and count, and combine in one run.
+#[test]
+fn grep_flags_filter_and_report() {
+    let sys = FakeSys::new();
+    sys.add_file(b"/tmp/s", b"Banana\nbanana\napple\n");
+
+    assert!(run(&sys, "grep -i banana /tmp/s"));
+    assert_eq!(sys.take_output(), "Banana\nbanana\n");
+    assert!(run(&sys, "grep -v banana /tmp/s"));
+    assert_eq!(sys.take_output(), "Banana\napple\n");
+    assert!(run(&sys, "grep -n banana /tmp/s"));
+    assert_eq!(sys.take_output(), "2:banana\n");
+    assert!(run(&sys, "grep -c banana /tmp/s"));
+    assert_eq!(sys.take_output(), "1\n");
+    assert!(run(&sys, "grep -iv apple /tmp/s"));
+    assert_eq!(sys.take_output(), "Banana\nbanana\n");
+
+    assert!(run(&sys, "grep -i -n APPLE /tmp/s"));
+    assert_eq!(sys.take_output(), "3:apple\n");
+
+    assert!(!run(&sys, "grep -z x /tmp/s"));
+    assert_eq!(sys.take_output(), "shell: grep: unknown option: -z\n");
+    assert!(run(&sys, "grep -- -i /tmp/s"));
+    assert_eq!(sys.take_output(), "");
+}
+
+/// wc selects its columns with -l/-w/-c, in a fixed order even when combined.
+#[test]
+fn wc_flags_select_columns() {
+    let sys = FakeSys::new();
+    sys.add_file(b"/tmp/s", b"b\nb\na\n");
+
+    assert!(run(&sys, "wc -l /tmp/s"));
+    assert_eq!(sys.take_output(), "3 /tmp/s\n");
+    assert!(run(&sys, "wc -w /tmp/s"));
+    assert_eq!(sys.take_output(), "3 /tmp/s\n");
+    assert!(run(&sys, "wc -c /tmp/s"));
+    assert_eq!(sys.take_output(), "6 /tmp/s\n");
+    assert!(run(&sys, "wc -lw /tmp/s"));
+    assert_eq!(sys.take_output(), "3 3 /tmp/s\n");
+    assert!(run(&sys, "wc -cl /tmp/s"));
+    assert_eq!(sys.take_output(), "3 6 /tmp/s\n");
+
+    assert!(run(&sys, "cat /tmp/s | wc -l"));
+    assert_eq!(sys.take_output(), "3\n");
+    assert!(!run(&sys, "wc -q /tmp/s"));
+    assert_eq!(sys.take_output(), "shell: wc: unknown option: -q\n");
+}
+
 /// An empty pattern matches every line and never calls `windows(0)`, which
 /// panics.  A trailing newline is not itself an empty line to print.
 #[test]

@@ -172,12 +172,12 @@ pub static COMMANDS: &[Command] = &[
         run: |ctx, argv| CmdResult::from_bool(tail(ctx, argv)),
     },
     Command {
-        usage: "wc [path]",
+        usage: "wc [-lwc] [path]",
         summary: "a text's lines, words and bytes",
         run: |ctx, argv| CmdResult::from_bool(wc(ctx, argv)),
     },
     Command {
-        usage: "grep <text> [path]",
+        usage: "grep [-ivnc] <text> [path]",
         summary: "the lines a text holds",
         run: |ctx, argv| CmdResult::from_bool(grep(ctx, argv)),
     },
@@ -809,8 +809,16 @@ fn tail(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
 }
 
 /// `wc`: a text's lines, words and bytes.
+///
+/// With no flags all three are printed, in that order.  `-l`, `-w` and `-c`
+/// select which columns appear; combined, they still print in that fixed
+/// order.  A named path is named after the columns; a line's input is not.
 fn wc(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
-    let path = argv.get(1).copied();
+    const ORDER: &[u8] = b"lwc";
+    let Some((mask, at)) = parse_short_flags(ctx, argv, ORDER, b"wc") else {
+        return false;
+    };
+    let path = argv.get(at).copied();
     let Some(text) = read_source(ctx, path, b"wc") else {
         return false;
     };
@@ -820,11 +828,21 @@ fn wc(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
         .split(|byte| byte.is_ascii_whitespace())
         .filter(|word| !word.is_empty())
         .count();
-    ctx.write_u32(lines as u32);
-    ctx.out(b" ");
-    ctx.write_u32(words as u32);
-    ctx.out(b" ");
-    ctx.write_u32(bytes.len() as u32);
+    let flag = |letter: u8| mask & (1 << ORDER.iter().position(|f| *f == letter).unwrap()) != 0;
+    let all = mask == 0;
+    let mut first = true;
+    let mut column = |ctx: &Context<'_>, value: usize, wanted: bool| {
+        if wanted || all {
+            if !first {
+                ctx.out(b" ");
+            }
+            ctx.write_u32(value as u32);
+            first = false;
+        }
+    };
+    column(ctx, lines, flag(b'l'));
+    column(ctx, words, flag(b'w'));
+    column(ctx, bytes.len(), flag(b'c'));
     if let Some(path) = path {
         ctx.out(b" ");
         ctx.out(path);
@@ -833,14 +851,42 @@ fn wc(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     true
 }
 
+/// What `grep` was asked to do, read from its flags before the pattern.
+struct GrepFlags {
+    ignore_case: bool,
+    invert: bool,
+    number: bool,
+    count: bool,
+}
+
+impl GrepFlags {
+    /// The flag order is the bit order `parse_short_flags` assigns.
+    const ORDER: &'static [u8] = b"ivnc";
+
+    fn from_mask(mask: u8) -> Self {
+        let bit =
+            |flag: u8| mask & (1 << Self::ORDER.iter().position(|f| *f == flag).unwrap()) != 0;
+        Self {
+            ignore_case: bit(b'i'),
+            invert: bit(b'v'),
+            number: bit(b'n'),
+            count: bit(b'c'),
+        }
+    }
+}
+
 /// Write the lines of one text that hold the pattern.
 ///
 /// An empty pattern matches every line, the way a substring of length zero is
 /// present in each one.  Calling `windows(0)` here would panic, which is why
-/// the empty case is taken before it.
-fn grep_text(ctx: &Context<'_>, text: &Text, pattern: &[u8]) {
+/// the empty case is taken before it.  `-c` reports the count instead of the
+/// lines; `-n` prefixes each line with its number; `-v` takes the lines the
+/// pattern does not match.
+fn grep_text(ctx: &Context<'_>, text: &Text, pattern: &[u8], flags: &GrepFlags) {
     let bytes = text.slice();
     let mut lines = bytes.split(|byte| *byte == b'\n').peekable();
+    let mut number = 0usize;
+    let mut count = 0usize;
     while let Some(line) = lines.next() {
         // A final newline ends the last line; it is not an empty line after
         // it.  That one empty tail would match an empty pattern and print a
@@ -851,35 +897,59 @@ fn grep_text(ctx: &Context<'_>, text: &Text, pattern: &[u8]) {
         {
             break;
         }
-        let matched =
-            pattern.is_empty() || line.windows(pattern.len()).any(|window| window == pattern);
-        if matched {
-            ctx.out(line);
-            ctx.out(b"\n");
+        number += 1;
+        let holds = if flags.ignore_case {
+            contains_folded(line, pattern)
+        } else {
+            pattern.is_empty() || line.windows(pattern.len()).any(|window| window == pattern)
+        };
+        if holds == flags.invert {
+            continue;
         }
+        count += 1;
+        if flags.count {
+            continue;
+        }
+        if flags.number {
+            ctx.write_u32(number as u32);
+            ctx.out(b":");
+        }
+        ctx.out(line);
+        ctx.out(b"\n");
+    }
+    if flags.count {
+        ctx.write_u32(count as u32);
+        ctx.out(b"\n");
     }
 }
 
 /// `grep`: the lines of each text that hold the pattern.
 ///
-/// With no path, `grep` reads the line's input, so `grep X f | grep Y` works.
+/// Flags come before the pattern: `-i` folds ASCII case, `-v` inverts the
+/// match, `-n` numbers lines and `-c` counts them.  With no path, `grep`
+/// reads the line's input, so `grep X f | grep Y` works.
 fn grep(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
-    let Some(pattern) = argv.get(1) else {
+    let Some((mask, at)) = parse_short_flags(ctx, argv, GrepFlags::ORDER, b"grep") else {
+        return false;
+    };
+    let Some(pattern) = argv.get(at) else {
         ctx.out(b"shell: grep needs a pattern\n");
         return false;
     };
-    if argv.len() >= 3 {
+    let flags = GrepFlags::from_mask(mask);
+    let paths = &argv[at + 1..];
+    if !paths.is_empty() {
         let mut worked = true;
-        for path in &argv[2..] {
+        for path in paths {
             let Some(text) = read_text(ctx, path) else {
                 worked = false;
                 continue;
             };
-            grep_text(ctx, &text, pattern);
+            grep_text(ctx, &text, pattern, &flags);
         }
         worked
     } else if let Some(input) = ctx.input {
-        grep_text(ctx, &fill_text(ctx, input), pattern);
+        grep_text(ctx, &fill_text(ctx, input), pattern, &flags);
         true
     } else {
         ctx.out(b"shell: grep needs a file or an input\n");
@@ -2211,6 +2281,56 @@ fn read_source(ctx: &Context<'_>, path: Option<&[u8]>, name: &[u8]) -> Option<Te
 /// A text filter's bytes when its path is its first argument.
 fn filter_text<'a>(ctx: &Context<'_>, argv: &'a [&'a [u8]], name: &[u8]) -> Option<Text> {
     read_source(ctx, argv.get(1).copied(), name)
+}
+
+/// A bit for each short flag a command accepts before its first plain word.
+///
+/// Combined runs such as `-iv` are accepted, `--` ends the options so a word
+/// beginning with `-` stays usable, and an unknown flag is refused rather
+/// than read as a pattern or path.  Bit `n` is the flag at `known[n]`.
+fn parse_short_flags(
+    ctx: &Context<'_>,
+    argv: &[&[u8]],
+    known: &[u8],
+    name: &[u8],
+) -> Option<(u8, usize)> {
+    let mut mask = 0u8;
+    let mut index = 1usize;
+    while let Some(arg) = argv.get(index) {
+        if arg.len() == 2 && arg[0] == b'-' && arg[1] == b'-' {
+            return Some((mask, index + 1));
+        }
+        if arg.len() > 1 && arg[0] == b'-' {
+            for flag in &arg[1..] {
+                let Some(bit) = known.iter().position(|known| known == flag) else {
+                    ctx.out(b"shell: ");
+                    ctx.out(name);
+                    ctx.out(b": unknown option: ");
+                    ctx.out(arg);
+                    ctx.out(b"\n");
+                    return None;
+                };
+                mask |= 1 << bit;
+            }
+            index += 1;
+            continue;
+        }
+        break;
+    }
+    Some((mask, index))
+}
+
+/// Whether a text holds a pattern under ASCII case folding.
+fn contains_folded(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    haystack.windows(needle.len()).any(|window| {
+        window
+            .iter()
+            .zip(needle.iter())
+            .all(|(byte, wanted)| byte.eq_ignore_ascii_case(wanted))
+    })
 }
 
 /// Copy an opened descriptor to the sink, answering its last byte.
