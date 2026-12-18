@@ -22,6 +22,7 @@ use alloc::vec;
 
 use crate::context::Context;
 use crate::sys::FileKind;
+use crate::sys::Permission;
 use crate::sys::ProcessInfo;
 use crate::sys::ProcessState;
 use crate::sys::ReadDir;
@@ -156,7 +157,7 @@ pub static COMMANDS: &[Command] = &[
     },
     Command {
         usage: "stat <path>",
-        summary: "a path's kind and size",
+        summary: "a path's kind, size, owner and mode",
         run: |ctx, argv| CmdResult::from_bool(stat(ctx, argv)),
     },
     Command {
@@ -233,6 +234,11 @@ pub static COMMANDS: &[Command] = &[
         usage: "find <dir> <pattern>",
         summary: "the paths a directory holds",
         run: |ctx, argv| CmdResult::from_bool(find(ctx, argv)),
+    },
+    Command {
+        usage: "tree [path]",
+        summary: "a directory's tree, branch by branch",
+        run: |ctx, argv| CmdResult::from_bool(tree(ctx, argv)),
     },
     Command {
         usage: "diff <a> <b>",
@@ -594,7 +600,50 @@ fn cp(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     worked
 }
 
-/// `stat`: a path's kind and size.
+/// The ten ASCII characters a mode prints as: `d` or `-`, then owner, group
+/// and other read/write/execute triples.
+///
+/// The ABI's ownership record has no file-type bit, so the first character
+/// comes from the stat kind instead of from the mode.
+fn mode_string(mode: u16, directory: bool) -> [u8; 10] {
+    let mut text = [b'-'; 10];
+    if directory {
+        text[0] = b'd';
+    }
+    for (slot, shift) in [6u16, 3, 0].into_iter().enumerate() {
+        let bits = (mode >> shift) & 0o7;
+        let at = 1 + slot * 3;
+        text[at] = if bits & 4 != 0 { b'r' } else { b'-' };
+        text[at + 1] = if bits & 2 != 0 { b'w' } else { b'-' };
+        text[at + 2] = if bits & 1 != 0 { b'x' } else { b'-' };
+    }
+    text
+}
+
+/// Append an unsigned decimal to a fixed row, stopping if it fills up.
+fn append_u32(row: &mut [u8], at: &mut usize, value: u32) {
+    let mut digits = [0u8; 10];
+    let mut filled = 0usize;
+    let mut left = value;
+    loop {
+        digits[filled] = b'0' + (left % 10) as u8;
+        filled += 1;
+        left /= 10;
+        if left == 0 {
+            break;
+        }
+    }
+    while filled > 0 {
+        filled -= 1;
+        if *at >= row.len() {
+            return;
+        }
+        row[*at] = digits[filled];
+        *at += 1;
+    }
+}
+
+/// `stat`: a path's kind, size, owner and mode.
 fn stat(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     let Some(path) = argv.get(1) else {
         ctx.out(b"shell: stat needs a path\n");
@@ -615,6 +664,18 @@ fn stat(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     });
     ctx.out(b" ");
     ctx.write_u32(answer.size as u32);
+    ctx.out(b" ");
+    match ctx.sys.permission_metadata(path) {
+        Some(permission) => {
+            let mode = mode_string(permission.mode, answer.kind == FileKind::Directory);
+            ctx.out(&mode);
+            ctx.out(b" ");
+            ctx.write_u32(permission.owner_uid);
+            ctx.out(b"/");
+            ctx.write_u32(permission.owner_gid);
+        }
+        None => ctx.out(b"---------- ?/?"),
+    }
     ctx.out(b" ");
     ctx.out(path);
     ctx.out(b"\n");
@@ -1192,6 +1253,201 @@ fn find(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     if !found {
         ctx.out(b"(no matches)\n");
     }
+    true
+}
+
+/// How deep a `tree` follows directories before it stops.
+const TREE_DEPTH: usize = 8;
+
+/// The tree's two counters, filled as entries are printed.
+struct TreeCounts {
+    dirs: u32,
+    files: u32,
+}
+
+/// Print one row of a tree: the ancestor guide columns, the elbow to this
+/// entry, its name, and a trailing slash for a directory.
+///
+/// One write for the whole row, the reason `print_row` writes a `help` line in
+/// one call: a row written a byte at a time lets a kernel log line land inside
+/// it.  The guide columns are `|   ` or four spaces, the elbow is `|-- ` or
+/// `` `-- ``, then `[<mode> <uid>/<gid>]` before the name.  Eight levels of
+/// guides, the permission block and a name fit the buffer; a longer name is
+/// cut, as it was before the block was added.
+fn tree_row(
+    ctx: &Context<'_>,
+    guides: u16,
+    depth: usize,
+    last: bool,
+    name: &[u8],
+    directory: bool,
+    permission: Option<Permission>,
+) {
+    let mut row = [b' '; 160];
+    let mut at = 0usize;
+    for level in 0..depth {
+        let piece: &[u8] = if guides & (1 << level) != 0 {
+            b"|   "
+        } else {
+            b"    "
+        };
+        row[at..at + piece.len()].copy_from_slice(piece);
+        at += piece.len();
+    }
+    let elbow: &[u8] = if last { b"`-- " } else { b"|-- " };
+    row[at..at + elbow.len()].copy_from_slice(elbow);
+    at += elbow.len();
+    row[at] = b'[';
+    at += 1;
+    match permission {
+        Some(permission) => {
+            row[at..at + 10].copy_from_slice(&mode_string(permission.mode, directory));
+            at += 10;
+            row[at] = b' ';
+            at += 1;
+            append_u32(&mut row, &mut at, permission.owner_uid);
+            row[at] = b'/';
+            at += 1;
+            append_u32(&mut row, &mut at, permission.owner_gid);
+        }
+        None => {
+            row[at..at + 14].copy_from_slice(b"---------- ?/?");
+            at += 14;
+        }
+    }
+    row[at..at + 2].copy_from_slice(b"] ");
+    at += 2;
+    let take = name.len().min(row.len().saturating_sub(at + 2));
+    row[at..at + take].copy_from_slice(&name[..take]);
+    at += take;
+    if directory {
+        row[at] = b'/';
+        at += 1;
+    }
+    row[at] = b'\n';
+    at += 1;
+    ctx.out(&row[..at]);
+}
+
+/// Whether directory `path` has an entry at or after `index`.
+///
+/// `read_dir` answers by index, so the tree can look ahead one entry to know
+/// whether the one it is printing is the last sibling.  `.` and `..` are not
+/// rows in the tree, so they are skipped here just as the walk skips them.
+fn tree_has_entry_at(ctx: &Context<'_>, path: &[u8], mut index: usize) -> bool {
+    let mut name = [0u8; 64];
+    loop {
+        match ctx.sys.read_dir(path, index, &mut name) {
+            ReadDir::Entry { len, .. } if len == 1 && name[0] == b'.' => index += 1,
+            ReadDir::Entry { len, .. } if len == 2 && name[0] == b'.' && name[1] == b'.' => {
+                index += 1
+            }
+            ReadDir::Entry { .. } => return true,
+            _ => return false,
+        }
+    }
+}
+
+/// Walk one directory, printing each entry as a row and recursing into
+/// directories.
+///
+/// The `guides` bitmap remembers, for each ancestor level, whether that level
+/// still had siblings after the branch taken to reach here: bit `level` set
+/// draws `|` in that column.  Keeping it in one word avoids a buffer per
+/// level on the shell's one-page stack.  The path is one caller buffer each
+/// level appends to and cuts back, as `du_walk` does.
+fn tree_walk(
+    ctx: &Context<'_>,
+    path: &mut [u8; PATH_BYTES],
+    len: &mut usize,
+    depth: usize,
+    guides: u16,
+    counts: &mut TreeCounts,
+) {
+    let mut name = [0u8; 64];
+    let mut index = 0usize;
+    loop {
+        len_min(path, len);
+        let mut listing = [0u8; PATH_BYTES];
+        let listing_len = *len;
+        listing[..listing_len].copy_from_slice(&path[..listing_len]);
+        let (kind, name_len) = match ctx.sys.read_dir(&listing[..listing_len], index, &mut name) {
+            ReadDir::Entry { kind, len } => (kind, len),
+            _ => return,
+        };
+        let entry = &name[..name_len];
+        if entry == b"." || entry == b".." {
+            index += 1;
+            continue;
+        }
+
+        let base = *len;
+        let need_slash = base > 0 && path[base - 1] != b'/';
+        let extra = name_len + usize::from(need_slash);
+        if base + extra >= PATH_BYTES {
+            index += 1;
+            continue;
+        }
+        let mut at = base;
+        if need_slash {
+            path[at] = b'/';
+            at += 1;
+        }
+        path[at..at + name_len].copy_from_slice(entry);
+        *len = at + name_len;
+
+        let last = !tree_has_entry_at(ctx, &listing[..listing_len], index + 1);
+        let permission = ctx.sys.permission_metadata(&path[..*len]);
+        tree_row(
+            ctx,
+            guides,
+            depth,
+            last,
+            entry,
+            kind == FileKind::Directory,
+            permission,
+        );
+        if kind == FileKind::Directory {
+            counts.dirs += 1;
+        } else {
+            counts.files += 1;
+        }
+
+        if kind == FileKind::Directory && depth + 1 < TREE_DEPTH {
+            let child_guides = if last { guides } else { guides | (1 << depth) };
+            tree_walk(ctx, path, len, depth + 1, child_guides, counts);
+        }
+        *len = base;
+        index += 1;
+    }
+}
+
+/// `tree`: a directory drawn as branches, with a count of what it held.
+fn tree(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
+    let path = argv.get(1).copied().unwrap_or(b".");
+    if stat_kind(ctx, path) != Some(FileKind::Directory) {
+        ctx.out(b"shell: not a directory: ");
+        ctx.out(path);
+        ctx.out(b"\n");
+        return false;
+    }
+    let mut buffer = [0u8; PATH_BYTES];
+    if path.len() >= PATH_BYTES {
+        ctx.out(b"shell: path too long\n");
+        return false;
+    }
+    buffer[..path.len()].copy_from_slice(path);
+    let mut len = path.len();
+    ctx.out(path);
+    ctx.out(b"\n");
+
+    let mut counts = TreeCounts { dirs: 0, files: 0 };
+    tree_walk(ctx, &mut buffer, &mut len, 0, 0, &mut counts);
+    ctx.out(b"\n");
+    ctx.write_u32(counts.dirs);
+    ctx.out(b" directories, ");
+    ctx.write_u32(counts.files);
+    ctx.out(b" files\n");
     true
 }
 

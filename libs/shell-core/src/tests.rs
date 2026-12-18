@@ -22,6 +22,7 @@ use crate::context::Context;
 use crate::history::History;
 use crate::sys::FileKind;
 use crate::sys::Output;
+use crate::sys::Permission;
 use crate::sys::ProcessInfo;
 use crate::sys::ProcessState;
 use crate::sys::ReadDir;
@@ -40,6 +41,7 @@ enum Descriptor {
 struct FakeSys {
     files: RefCell<BTreeMap<Vec<u8>, Vec<u8>>>,
     dirs: RefCell<BTreeSet<Vec<u8>>>,
+    permissions: RefCell<BTreeMap<Vec<u8>, Permission>>,
     cwd: RefCell<Vec<u8>>,
     descriptors: RefCell<BTreeMap<usize, Descriptor>>,
     next_descriptor: RefCell<usize>,
@@ -65,6 +67,7 @@ impl FakeSys {
         Self {
             files: RefCell::new(files),
             dirs: RefCell::new(dirs),
+            permissions: RefCell::new(BTreeMap::new()),
             cwd: RefCell::new(b"/".to_vec()),
             descriptors: RefCell::new(BTreeMap::new()),
             next_descriptor: RefCell::new(3),
@@ -86,6 +89,13 @@ impl FakeSys {
     fn add_file(&self, path: &[u8], content: &[u8]) {
         let resolved = self.resolve(path);
         self.files.borrow_mut().insert(resolved, content.to_vec());
+    }
+
+    /// Override the ownership and mode a path reports.
+    fn set_permission(&self, path: &[u8], permission: Permission) {
+        self.permissions
+            .borrow_mut()
+            .insert(self.resolve(path), permission);
     }
 
     fn take_output(&self) -> String {
@@ -277,6 +287,28 @@ impl Sys for FakeSys {
             kind: FileKind::File,
             size: bytes.len(),
         })
+    }
+
+    fn permission_metadata(&self, path: &[u8]) -> Option<Permission> {
+        let resolved = self.resolve(path);
+        if let Some(permission) = self.permissions.borrow().get(&resolved) {
+            return Some(*permission);
+        }
+        if self.dirs.borrow().contains(&resolved) {
+            return Some(Permission {
+                owner_uid: 0,
+                owner_gid: 0,
+                mode: 0o755,
+            });
+        }
+        self.files
+            .borrow()
+            .contains_key(&resolved)
+            .then_some(Permission {
+                owner_uid: 0,
+                owner_gid: 0,
+                mode: 0o644,
+            })
     }
 
     fn read_dir(&self, path: &[u8], index: usize, name: &mut [u8]) -> ReadDir {
@@ -517,7 +549,7 @@ fn filesystem_commands_round_trip() {
     assert!(run(&sys, "ls /tmp/t"));
     assert_eq!(sys.take_output(), "a\nc\n");
     assert!(run(&sys, "stat /tmp/t/c"));
-    assert_eq!(sys.take_output(), "file 6 /tmp/t/c\n");
+    assert_eq!(sys.take_output(), "file 6 -rw-r--r-- 0/0 /tmp/t/c\n");
     assert!(run(&sys, "rm /tmp/t/c"));
     assert!(run(&sys, "rm /tmp/t/a"));
     assert!(!run(&sys, "test -f /tmp/t/a"));
@@ -706,6 +738,98 @@ fn find_du_and_word_tests() {
     assert_eq!(sys.take_output(), "8\t/tmp/d\n");
     assert!(run(&sys, "test one = one"));
     assert!(!run(&sys, "test one = two"));
+}
+
+/// `tree` draws one directory with ASCII elbows, a trailing slash on
+/// directories, and a count of what it held.
+#[test]
+fn tree_draws_branches_and_counts() {
+    let sys = FakeSys::new();
+    sys.add_dir(b"/tmp/d");
+    sys.add_file(b"/tmp/d/one.txt", b"abc");
+    sys.add_dir(b"/tmp/d/sub");
+    sys.add_file(b"/tmp/d/sub/three.txt", b"a");
+    sys.add_file(b"/tmp/d/two.bin", b"abcd");
+    assert!(run(&sys, "tree /tmp/d"));
+    assert_eq!(
+        sys.take_output(),
+        "/tmp/d\n|-- [-rw-r--r-- 0/0] one.txt\n|-- [drwxr-xr-x 0/0] sub/\n|   `-- [-rw-r--r-- 0/0] three.txt\n`-- [-rw-r--r-- 0/0] two.bin\n\n1 directories, 3 files\n"
+    );
+}
+
+/// A guide column is drawn for every ancestor that still had siblings, so
+/// the `|` reaches down past a last child into its own subtree.
+#[test]
+fn tree_extends_guide_columns() {
+    let sys = FakeSys::new();
+    sys.add_dir(b"/tmp/g");
+    sys.add_dir(b"/tmp/g/a");
+    sys.add_dir(b"/tmp/g/a/b");
+    sys.add_file(b"/tmp/g/a/b/f", b"f");
+    sys.add_file(b"/tmp/g/a/c", b"c");
+    assert!(run(&sys, "tree /tmp/g"));
+    assert_eq!(
+        sys.take_output(),
+        "/tmp/g\n`-- [drwxr-xr-x 0/0] a/\n    |-- [drwxr-xr-x 0/0] b/\n    |   `-- [-rw-r--r-- 0/0] f\n    `-- [-rw-r--r-- 0/0] c\n\n2 directories, 2 files\n"
+    );
+}
+
+/// Ownership and mode come from the permission record, not from the stat
+/// record: `stat` and `tree` both show the override a path reports.
+#[test]
+fn permissions_drive_stat_and_tree_columns() {
+    let sys = FakeSys::new();
+    sys.add_dir(b"/tmp/p");
+    sys.add_file(b"/tmp/p/note", b"x");
+    sys.set_permission(
+        b"/tmp/p",
+        Permission {
+            owner_uid: 1000,
+            owner_gid: 1001,
+            mode: 0o700,
+        },
+    );
+    sys.set_permission(
+        b"/tmp/p/note",
+        Permission {
+            owner_uid: 7,
+            owner_gid: 8,
+            mode: 0o640,
+        },
+    );
+    assert!(run(&sys, "stat /tmp/p"));
+    assert_eq!(
+        sys.take_output(),
+        "directory 0 drwx------ 1000/1001 /tmp/p\n"
+    );
+    assert!(run(&sys, "stat /tmp/p/note"));
+    assert_eq!(sys.take_output(), "file 1 -rw-r----- 7/8 /tmp/p/note\n");
+    assert!(run(&sys, "tree /tmp/p"));
+    assert_eq!(
+        sys.take_output(),
+        "/tmp/p\n`-- [-rw-r----- 7/8] note\n\n0 directories, 1 files\n"
+    );
+}
+
+/// `tree` defaults to the current directory and refuses a path that is not a
+/// directory.
+#[test]
+fn tree_defaults_to_cwd_and_refuses_a_file() {
+    let sys = FakeSys::new();
+    sys.add_dir(b"/tmp/d");
+    sys.add_file(b"/tmp/d/one.txt", b"abc");
+    assert!(run(&sys, "cd /tmp/d"));
+    sys.take_output();
+    assert!(run(&sys, "tree"));
+    assert_eq!(
+        sys.take_output(),
+        ".\n`-- [-rw-r--r-- 0/0] one.txt\n\n0 directories, 1 files\n"
+    );
+    assert!(!run(&sys, "tree /tmp/d/one.txt"));
+    assert_eq!(
+        sys.take_output(),
+        "shell: not a directory: /tmp/d/one.txt\n"
+    );
 }
 
 /// `help` prints the command table and keywords, and the table's names are

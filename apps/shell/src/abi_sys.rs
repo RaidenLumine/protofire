@@ -17,6 +17,7 @@
 
 use shell_core::sys::FileKind;
 use shell_core::sys::Output;
+use shell_core::sys::Permission;
 use shell_core::sys::ProcessInfo;
 use shell_core::sys::ProcessState;
 use shell_core::sys::ReadDir;
@@ -44,6 +45,7 @@ use user_abi::sys_kernel_log_size;
 use user_abi::sys_list_processes;
 use user_abi::sys_mount;
 use user_abi::sys_open;
+use user_abi::sys_permission_metadata;
 use user_abi::sys_pipe;
 use user_abi::sys_read;
 use user_abi::sys_read_dir;
@@ -85,6 +87,11 @@ fn c_path(path: &[u8], buffer: &mut [u8; PATH_BYTES]) -> Option<usize> {
     buffer[..path.len()].copy_from_slice(path);
     buffer[path.len()] = 0;
     Some(buffer.as_ptr() as usize)
+}
+
+/// One little-endian field of a filled kernel record, read at an ABI offset.
+fn field<const N: usize>(record: &[u8], offset: usize) -> Option<[u8; N]> {
+    record.get(offset..offset.checked_add(N)?)?.try_into().ok()
 }
 
 /// One little-endian word of a filled kernel record.
@@ -214,6 +221,29 @@ impl Sys for AbiSys {
         Some(Stat {
             kind: kind_of(kind),
             size,
+        })
+    }
+
+    fn permission_metadata(&self, path: &[u8]) -> Option<Permission> {
+        let mut buffer = [0u8; PATH_BYTES];
+        let name = c_path(path, &mut buffer)?;
+        let mut record = [0u8; user_abi::PERMISSION_METADATA_RECORD_SIZE];
+        if user_abi::is_error(sys_permission_metadata(name, &mut record)) {
+            return None;
+        }
+        Some(Permission {
+            owner_uid: u32::from_le_bytes(field::<4>(
+                &record,
+                user_abi::PERMISSION_METADATA_RECORD_OWNER_UID_OFFSET,
+            )?),
+            owner_gid: u32::from_le_bytes(field::<4>(
+                &record,
+                user_abi::PERMISSION_METADATA_RECORD_OWNER_GID_OFFSET,
+            )?),
+            mode: u16::from_le_bytes(field::<2>(
+                &record,
+                user_abi::PERMISSION_METADATA_RECORD_MODE_OFFSET,
+            )?),
         })
     }
 

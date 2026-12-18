@@ -46,6 +46,19 @@ pub struct Stat {
     pub size: usize,
 }
 
+/// A path's owner and mode, as the shell reads them.
+///
+/// This stays separate from [`Stat`] on purpose: the public stat record keeps
+/// its two words, and ownership travels in its own record.  A command that
+/// only needs a kind or a size pays for one syscall; one that prints `ls -l`
+/// style columns asks for this as well.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Permission {
+    pub owner_uid: u32,
+    pub owner_gid: u32,
+    pub mode: u16,
+}
+
 /// One answer from a directory walk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadDir {
@@ -116,6 +129,9 @@ pub trait Sys {
 
     /// A path's kind and size, or `None` when it is not there.
     fn stat(&self, path: &[u8]) -> Option<Stat>;
+
+    /// A path's owner and mode, or `None` when it is not there.
+    fn permission_metadata(&self, path: &[u8]) -> Option<Permission>;
 
     /// Entry `index` of the directory at `path`, the name copied into `name`.
     fn read_dir(&self, path: &[u8], index: usize, name: &mut [u8]) -> ReadDir;

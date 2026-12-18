@@ -52,6 +52,13 @@ DROPPING_PATTERNS='.DS_Store Thumbs.db desktop.ini .directory *\#*#'
 # Directories whose whole contents are a build's output.
 PRODUCT_DIRECTORIES='target target-elf __pycache__'
 
+# A tool's own session state, not source.  The tree's convention is that
+# `.workbuddy` stays out of version control, so it must not be rescued with a
+# `!` rule: that would make an editor's `git add -A` commit what the convention
+# says to keep.  Naming it here is the "if a tool writes it, add a rule naming
+# that tool" way out that the failure below already points at.
+TOOL_DIRECTORIES='.workbuddy'
+
 matches() {
     # $1 is a path, $2 a whitespace-separated list of shell globs.
     path="$1"
@@ -66,7 +73,7 @@ matches() {
 
 in_product_directory() {
     path="$1"
-    for directory in $PRODUCT_DIRECTORIES; do
+    for directory in $PRODUCT_DIRECTORIES $TOOL_DIRECTORIES; do
         case $path in
             "$directory"|"$directory"/*|*/"$directory"/*)
                 return 0
