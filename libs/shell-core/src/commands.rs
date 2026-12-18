@@ -121,8 +121,8 @@ pub static COMMANDS: &[Command] = &[
         run: |ctx, argv| CmdResult::from_bool(false_(ctx, argv)),
     },
     Command {
-        usage: "ls [path]",
-        summary: "list a directory",
+        usage: "ls [-al] [path]",
+        summary: "list a directory, with -l adding owner and mode",
         run: |ctx, argv| CmdResult::from_bool(ls(ctx, argv)),
     },
     Command {
@@ -445,20 +445,54 @@ fn false_(_ctx: &mut Context<'_>, _argv: &[&[u8]]) -> bool {
 }
 
 /// `ls`: the entries of each path, or of the current directory.
+///
+/// `-a` is accepted but changes nothing: this shell already lists dot
+/// entries.  `-l` adds mode, owner and size, from the same records `stat`
+/// and `tree` read.  `--` ends the options so a path beginning with `-`
+/// stays a path.
 fn ls(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     let mut worked = true;
     let mut listed = false;
+    let mut long = false;
+    let mut options = true;
     for path in argv.iter().skip(1) {
-        if **path == *b"-a" {
+        if options && **path == *b"--" {
+            options = false;
             continue;
         }
+        if options && path.len() > 1 && path[0] == b'-' {
+            let mut known = true;
+            for flag in &path[1..] {
+                match *flag {
+                    b'a' => {}
+                    b'l' => long = true,
+                    _ => known = false,
+                }
+            }
+            if known {
+                continue;
+            }
+            ctx.out(b"shell: ls: unknown option: ");
+            ctx.out(path);
+            ctx.out(b"\n");
+            return false;
+        }
         listed = true;
-        if !list_directory(ctx, path) {
+        let done = if long {
+            list_directory_long(ctx, path)
+        } else {
+            list_directory(ctx, path)
+        };
+        if !done {
             worked = false;
         }
     }
     if !listed {
-        worked = list_directory(ctx, b".");
+        worked = if long {
+            list_directory_long(ctx, b".")
+        } else {
+            list_directory(ctx, b".")
+        };
     }
     worked
 }
@@ -2077,5 +2111,65 @@ fn list_directory(ctx: &Context<'_>, path: &[u8]) -> bool {
                 return false;
             }
         }
+    }
+}
+
+/// `ls -l`: one entry per row, with mode, owner and size before the name.
+///
+/// `read_dir` supplies a name and a kind; the stat and ownership records are
+/// asked for by that entry's full path, rebuilt in one buffer each row.  A
+/// missing record prints `?` rather than a zero someone could mistake for a
+/// real mode or size.
+fn list_directory_long(ctx: &Context<'_>, path: &[u8]) -> bool {
+    let mut name = [0u8; 64];
+    let mut full = [0u8; PATH_BYTES];
+    if path.len() >= full.len() {
+        ctx.out(b"shell: path too long\n");
+        return false;
+    }
+    full[..path.len()].copy_from_slice(path);
+    let mut base = path.len();
+    if base > 0 && full[base - 1] != b'/' {
+        full[base] = b'/';
+        base += 1;
+    }
+    let mut index = 0usize;
+    loop {
+        let (length, kind) = match ctx.sys.read_dir(path, index, &mut name) {
+            ReadDir::Entry { len, kind } => (len, kind),
+            ReadDir::End | ReadDir::NotFound => return true,
+            ReadDir::Error => {
+                ctx.out(b"shell: cannot list ");
+                ctx.out(path);
+                ctx.out(b"\n");
+                return false;
+            }
+        };
+        let take = length.min(full.len().saturating_sub(base + 1));
+        full[base..base + take].copy_from_slice(&name[..take]);
+        let entry = &full[..base + take];
+        let permission = ctx.sys.permission_metadata(entry);
+        match permission {
+            Some(permission) => ctx.out(&mode_string(permission.mode, kind == FileKind::Directory)),
+            None => ctx.out(b"----------"),
+        }
+        ctx.out(b" ");
+        match permission {
+            Some(permission) => {
+                ctx.write_u32(permission.owner_uid);
+                ctx.out(b"/");
+                ctx.write_u32(permission.owner_gid);
+            }
+            None => ctx.out(b"?/?"),
+        }
+        ctx.out(b" ");
+        match ctx.sys.stat(entry) {
+            Some(stat) => ctx.write_u32(stat.size as u32),
+            None => ctx.out(b"?"),
+        }
+        ctx.out(b" ");
+        ctx.out(&name[..length]);
+        ctx.out(b"\n");
+        index += 1;
     }
 }

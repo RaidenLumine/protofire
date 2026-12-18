@@ -2303,11 +2303,12 @@ program's bytes (RFC 0038): `WriteConsole` passes them as given and the screen
 draws one glyph per byte, its font covering `0x20` to `0x7e` only.  UTF-8 box
 characters would reach the screen as three bytes and draw three fallback
 boxes, so drawing plain text is the caller's decision, not the kernel's.
-Each row carries `[<mode> <uid>/<gid>]` before the name, and `stat <path>`
-prints the same mode and `uid/gid` after the kind and size.  Both read them
-through the separate `permission_metadata` syscall instead of widening the
-sixteen-byte stat record: ownership has its own ABI record, so a command that
-only wants a kind or a size still makes one syscall.  Timestamps are in
+Each row carries `[<mode> <uid>/<gid>]` before the name; `stat <path>` prints
+the same mode and `uid/gid` after the kind and size, and `ls -l` prints mode,
+`uid/gid` and size before each name.  All three read them through the separate
+`permission_metadata` syscall instead of widening the sixteen-byte stat
+record: ownership has its own ABI record, so a command that only wants a kind
+or a size still makes one syscall.  Timestamps are in
 `fs::Metadata` but no ABI record exposes them, so a `-D`-style column waits
 for a syscall addition, not a shell change.
 `if`/`then`/`elif`/`else`/`fi`, `for`/`in`/`do`/`done` and

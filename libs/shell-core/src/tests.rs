@@ -811,6 +811,49 @@ fn permissions_drive_stat_and_tree_columns() {
     );
 }
 
+/// `ls -l` reads the same ownership and stat records the other commands do,
+/// and options are parsed before any path is listed.
+#[test]
+fn ls_long_shows_mode_owner_and_size() {
+    let sys = FakeSys::new();
+    sys.add_dir(b"/tmp/l");
+    sys.add_file(b"/tmp/l/one.txt", b"abc");
+    sys.add_dir(b"/tmp/l/sub");
+    sys.set_permission(
+        b"/tmp/l/one.txt",
+        Permission {
+            owner_uid: 12,
+            owner_gid: 34,
+            mode: 0o640,
+        },
+    );
+    assert!(run(&sys, "ls -l /tmp/l"));
+    assert_eq!(
+        sys.take_output(),
+        "-rw-r----- 12/34 3 one.txt\ndrwxr-xr-x 0/0 0 sub\n"
+    );
+    assert!(run(&sys, "ls -al /tmp/l"));
+    assert_eq!(
+        sys.take_output(),
+        "-rw-r----- 12/34 3 one.txt\ndrwxr-xr-x 0/0 0 sub\n"
+    );
+    assert!(!run(&sys, "ls -z /tmp/l"));
+    assert_eq!(sys.take_output(), "shell: ls: unknown option: -z\n");
+}
+
+/// `--` ends option parsing, so a path that looks like a flag stays a path.
+#[test]
+fn ls_double_dash_keeps_a_dashed_path() {
+    let sys = FakeSys::new();
+    sys.add_dir(b"/tmp/l");
+    sys.add_dir(b"/tmp/l/-d");
+    sys.add_file(b"/tmp/l/-d/inside", b"x");
+    assert!(run(&sys, "cd /tmp/l"));
+    sys.take_output();
+    assert!(run(&sys, "ls -- -d"));
+    assert_eq!(sys.take_output(), "inside\n");
+}
+
 /// `tree` defaults to the current directory and refuses a path that is not a
 /// directory.
 #[test]
