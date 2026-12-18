@@ -162,12 +162,12 @@ pub static COMMANDS: &[Command] = &[
         run: |ctx, argv| CmdResult::from_bool(stat(ctx, argv)),
     },
     Command {
-        usage: "head [-n N] [path]",
+        usage: "head [-n N | -c N] [path]",
         summary: "a text's first ten lines",
         run: |ctx, argv| CmdResult::from_bool(head(ctx, argv)),
     },
     Command {
-        usage: "tail [-n N] [path]",
+        usage: "tail [-n N | -c N] [path]",
         summary: "a text's last ten lines",
         run: |ctx, argv| CmdResult::from_bool(tail(ctx, argv)),
     },
@@ -192,7 +192,7 @@ pub static COMMANDS: &[Command] = &[
         run: |ctx, argv| CmdResult::from_bool(uniq(ctx, argv)),
     },
     Command {
-        usage: "hexdump [path]",
+        usage: "hexdump [-n N] [path]",
         summary: "a text's bytes in hex",
         run: |ctx, argv| CmdResult::from_bool(hexdump(ctx, argv)),
     },
@@ -757,16 +757,20 @@ fn stat(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
 
 /// `head`: a text's first ten lines, or `-n N` of them.
 fn head(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
-    let Some((lines, path)) = text_target(ctx, argv, b"head") else {
+    let Some(limit) = text_target(ctx, argv, b"head") else {
         return false;
     };
-    let Some(text) = read_source(ctx, path, b"head") else {
+    let Some(text) = read_source(ctx, limit.path, b"head") else {
         return false;
     };
     let bytes = text.slice();
+    if limit.bytes {
+        ctx.out(&bytes[..limit.count.min(bytes.len())]);
+        return true;
+    }
     let mut at = 0;
     let mut shown = 0;
-    while at < bytes.len() && shown < lines {
+    while at < bytes.len() && shown < limit.count {
         let end = bytes[at..]
             .iter()
             .position(|byte| *byte == b'\n')
@@ -783,15 +787,19 @@ fn head(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
 
 /// `tail`: a text's last ten lines, or `-n N` of them.
 fn tail(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
-    let Some((lines, path)) = text_target(ctx, argv, b"tail") else {
+    let Some(limit) = text_target(ctx, argv, b"tail") else {
         return false;
     };
-    let Some(text) = read_source(ctx, path, b"tail") else {
+    let Some(text) = read_source(ctx, limit.path, b"tail") else {
         return false;
     };
     let bytes = text.slice();
+    if limit.bytes {
+        ctx.out(&bytes[bytes.len().saturating_sub(limit.count)..]);
+        return true;
+    }
     let total = bytes.iter().filter(|byte| **byte == b'\n').count();
-    let skip = total.saturating_sub(lines);
+    let skip = total.saturating_sub(limit.count);
     let mut at = 0;
     let mut seen = 0;
     while at < bytes.len() && seen < skip {
@@ -1077,10 +1085,20 @@ fn uniq(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
 
 /// `hexdump`: a text's bytes, sixteen to a line.
 fn hexdump(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
-    let Some(text) = filter_text(ctx, argv, b"hexdump") else {
+    let Some((flag, index)) = parse_value_flag(ctx, argv, b"n", b"hexdump") else {
         return false;
     };
-    let bytes = text.slice();
+    let Some(path) = one_path(ctx, argv, index, b"hexdump") else {
+        return false;
+    };
+    let Some(text) = read_source(ctx, path, b"hexdump") else {
+        return false;
+    };
+    let all = text.slice();
+    let bytes = match flag {
+        Some((_, count)) => &all[..count.min(all.len())],
+        None => all,
+    };
     let mut at = 0usize;
     while at < bytes.len() {
         let take = (bytes.len() - at).min(16);
@@ -2216,32 +2234,75 @@ fn stat_kind(ctx: &Context<'_>, path: &[u8]) -> Option<FileKind> {
     ctx.sys.stat(path).map(|stat| stat.kind)
 }
 
-/// The line count a `head` or `tail` line asked for, and its optional path.
+/// A value-taking short option found before an optional path.
 ///
-/// Both `-n N` and the default ten are accepted with or without a path: a line
-/// with no path reads its input, which `<` and `|` supply like a named file.
-fn text_target<'a>(
+/// Recognises `-n 5` and `-c 5`, with the value in the word after the flag.
+/// The flag byte and its value come back with the index of the next word, so
+/// the caller can take one optional path from there.  With no such option the
+/// flag is absent and the index is 1, leaving the first word as the path.
+fn parse_value_flag(
+    ctx: &Context<'_>,
+    argv: &[&[u8]],
+    known: &[u8],
+    name: &[u8],
+) -> Option<(Option<(u8, usize)>, usize)> {
+    let Some(first) = argv.get(1) else {
+        return Some((None, 1));
+    };
+    if first.len() != 2 || first[0] != b'-' || !known.contains(&first[1]) {
+        return Some((None, 1));
+    }
+    let flag = first[1];
+    let Some(value) = argv
+        .get(2)
+        .and_then(|word| crate::catalog::parse_usize(word))
+    else {
+        ctx.out(b"shell: ");
+        ctx.out(name);
+        ctx.out(b" needs a number after -");
+        ctx.out(&first[1..]);
+        ctx.out(b"\n");
+        return None;
+    };
+    Some((Some((flag, value)), 3))
+}
+
+/// One optional path starting at `at`, or a refusal if more words remain.
+fn one_path<'a>(
     ctx: &Context<'_>,
     argv: &'a [&'a [u8]],
+    at: usize,
     name: &[u8],
-) -> Option<(usize, Option<&'a [u8]>)> {
-    if argv.len() == 1 {
-        return Some((10, None));
+) -> Option<Option<&'a [u8]>> {
+    match argv.len() - at {
+        0 => Some(None),
+        1 => Some(Some(argv[at])),
+        _ => {
+            ctx.out(b"shell: ");
+            ctx.out(name);
+            ctx.out(b" accepts one file\n");
+            None
+        }
     }
-    if argv.len() == 2 && argv[1] != b"-n" {
-        return Some((10, Some(argv[1])));
-    }
-    if argv.len() == 3 && argv[1] == b"-n" {
-        return crate::catalog::parse_usize(argv[2]).map(|lines| (lines, None));
-    }
-    if argv.len() == 4 && argv[1] == b"-n" {
-        let lines = crate::catalog::parse_usize(argv[2])?;
-        return Some((lines, Some(argv[3])));
-    }
-    ctx.out(b"shell: ");
-    ctx.out(name);
-    ctx.out(b" accepts -n N and a file\n");
-    None
+}
+
+/// How much of a text `head` or `tail` shows, and from where.
+struct TextLimit<'a> {
+    count: usize,
+    bytes: bool,
+    path: Option<&'a [u8]>,
+}
+
+/// The amount a `head` or `tail` line asked for, and its optional path.
+///
+/// `-n N` counts lines and `-c N` counts bytes; both work with or without a
+/// path.  A line with no path reads its input, which `<` and `|` supply like
+/// a named file.  Without a flag the count is ten lines.
+fn text_target<'a>(ctx: &Context<'_>, argv: &'a [&'a [u8]], name: &[u8]) -> Option<TextLimit<'a>> {
+    let (flag, at) = parse_value_flag(ctx, argv, b"nc", name)?;
+    let (count, bytes) = flag.map_or((10, false), |(flag, value)| (value, flag == b'c'));
+    let path = one_path(ctx, argv, at, name)?;
+    Some(TextLimit { count, bytes, path })
 }
 
 /// A file's bytes, in one fixed buffer.
@@ -2313,11 +2374,6 @@ fn read_source(ctx: &Context<'_>, path: Option<&[u8]>, name: &[u8]) -> Option<Te
     ctx.out(name);
     ctx.out(b" needs a file or an input\n");
     None
-}
-
-/// A text filter's bytes when its path is its first argument.
-fn filter_text<'a>(ctx: &Context<'_>, argv: &'a [&'a [u8]], name: &[u8]) -> Option<Text> {
-    read_source(ctx, argv.get(1).copied(), name)
 }
 
 /// A bit for each short flag a command accepts before its first plain word.

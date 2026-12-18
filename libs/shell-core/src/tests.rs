@@ -718,6 +718,58 @@ fn sort_and_uniq_flags() {
     assert_eq!(sys.take_output(), "shell: sort: unknown option: -x\n");
 }
 
+/// Value-taking flags count bytes for head and tail, and cap hexdump's dump.
+#[test]
+fn value_flags_limit_bytes() {
+    let sys = FakeSys::new();
+    sys.add_file(b"/tmp/s", b"b\nb\na\n");
+
+    assert!(run(&sys, "head -c 3 /tmp/s"));
+    assert_eq!(sys.take_output(), "b\nb");
+    assert!(run(&sys, "head -c 2 < /tmp/s"));
+    assert_eq!(sys.take_output(), "b\n");
+    assert!(run(&sys, "cat /tmp/s | head -c 4"));
+    assert_eq!(sys.take_output(), "b\nb\n");
+    assert!(run(&sys, "head -c 0 /tmp/s"));
+    assert_eq!(sys.take_output(), "");
+    assert!(run(&sys, "head -c 20 /tmp/s"));
+    assert_eq!(sys.take_output(), "b\nb\na\n");
+
+    assert!(run(&sys, "tail -c 3 /tmp/s"));
+    assert_eq!(sys.take_output(), "\na\n");
+    assert!(run(&sys, "tail -c 2 < /tmp/s"));
+    assert_eq!(sys.take_output(), "a\n");
+    assert!(run(&sys, "cat /tmp/s | tail -c 4"));
+    assert_eq!(sys.take_output(), "b\na\n");
+    assert!(run(&sys, "tail -c 0 /tmp/s"));
+    assert_eq!(sys.take_output(), "");
+    assert!(run(&sys, "tail -c 20 /tmp/s"));
+    assert_eq!(sys.take_output(), "b\nb\na\n");
+
+    assert!(run(&sys, "hexdump -n 3 /tmp/s"));
+    let hex = sys.take_output();
+    assert!(hex.starts_with("0000: 62 0a 62"));
+    assert!(hex.ends_with("b.b\n"));
+    assert!(!hex.contains("61 0a"));
+    assert!(run(&sys, "hexdump -n 2 < /tmp/s"));
+    assert!(sys.take_output().ends_with("b.\n"));
+    assert!(run(&sys, "hexdump -n 0 /tmp/s"));
+    assert_eq!(sys.take_output(), "");
+
+    // A flag with no number is a need, not a file named `3`.
+    assert!(!run(&sys, "head -c /tmp/s"));
+    assert_eq!(sys.take_output(), "shell: head needs a number after -c\n");
+    assert!(!run(&sys, "hexdump -n x /tmp/s"));
+    assert_eq!(
+        sys.take_output(),
+        "shell: hexdump needs a number after -n\n"
+    );
+    assert!(!run(&sys, "tail -c 2 /tmp/s /tmp/r"));
+    assert_eq!(sys.take_output(), "shell: tail accepts one file\n");
+    assert!(!run(&sys, "head -c 2"));
+    assert_eq!(sys.take_output(), "shell: head needs a file or an input\n");
+}
+
 /// An empty pattern matches every line and never calls `windows(0)`, which
 /// panics.  A trailing newline is not itself an empty line to print.
 #[test]
