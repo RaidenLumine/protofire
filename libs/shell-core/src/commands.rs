@@ -162,38 +162,38 @@ pub static COMMANDS: &[Command] = &[
         run: |ctx, argv| CmdResult::from_bool(stat(ctx, argv)),
     },
     Command {
-        usage: "head <path>",
-        summary: "a file's first ten lines",
+        usage: "head [-n N] [path]",
+        summary: "a text's first ten lines",
         run: |ctx, argv| CmdResult::from_bool(head(ctx, argv)),
     },
     Command {
-        usage: "tail <path>",
-        summary: "a file's last ten lines",
+        usage: "tail [-n N] [path]",
+        summary: "a text's last ten lines",
         run: |ctx, argv| CmdResult::from_bool(tail(ctx, argv)),
     },
     Command {
-        usage: "wc <path>",
-        summary: "a file's lines, words and bytes",
+        usage: "wc [path]",
+        summary: "a text's lines, words and bytes",
         run: |ctx, argv| CmdResult::from_bool(wc(ctx, argv)),
     },
     Command {
-        usage: "grep <text> <path>",
-        summary: "the lines a file holds",
+        usage: "grep <text> [path]",
+        summary: "the lines a text holds",
         run: |ctx, argv| CmdResult::from_bool(grep(ctx, argv)),
     },
     Command {
-        usage: "sort <path>",
-        summary: "a file's lines in order",
+        usage: "sort [path]",
+        summary: "a text's lines in order",
         run: |ctx, argv| CmdResult::from_bool(sort(ctx, argv)),
     },
     Command {
-        usage: "uniq <path>",
-        summary: "a file's lines without repeats",
+        usage: "uniq [path]",
+        summary: "a text's lines without repeats",
         run: |ctx, argv| CmdResult::from_bool(uniq(ctx, argv)),
     },
     Command {
-        usage: "hexdump <path>",
-        summary: "a file's bytes in hex",
+        usage: "hexdump [path]",
+        summary: "a text's bytes in hex",
         run: |ctx, argv| CmdResult::from_bool(hexdump(ctx, argv)),
     },
     Command {
@@ -755,12 +755,12 @@ fn stat(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     true
 }
 
-/// `head`: a file's first ten lines, or `-n N` of them.
+/// `head`: a text's first ten lines, or `-n N` of them.
 fn head(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
-    let Some((path, lines)) = text_target(ctx, argv, b"head") else {
+    let Some((lines, path)) = text_target(ctx, argv, b"head") else {
         return false;
     };
-    let Some(text) = read_text(ctx, path) else {
+    let Some(text) = read_source(ctx, path, b"head") else {
         return false;
     };
     let bytes = text.slice();
@@ -781,12 +781,12 @@ fn head(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     true
 }
 
-/// `tail`: a file's last ten lines, or `-n N` of them.
+/// `tail`: a text's last ten lines, or `-n N` of them.
 fn tail(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
-    let Some((path, lines)) = text_target(ctx, argv, b"tail") else {
+    let Some((lines, path)) = text_target(ctx, argv, b"tail") else {
         return false;
     };
-    let Some(text) = read_text(ctx, path) else {
+    let Some(text) = read_source(ctx, path, b"tail") else {
         return false;
     };
     let bytes = text.slice();
@@ -808,13 +808,10 @@ fn tail(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     true
 }
 
-/// `wc`: a file's lines, words and bytes.
+/// `wc`: a text's lines, words and bytes.
 fn wc(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
-    let Some(path) = argv.get(1) else {
-        ctx.out(b"shell: wc needs a file\n");
-        return false;
-    };
-    let Some(text) = read_text(ctx, path) else {
+    let path = argv.get(1).copied();
+    let Some(text) = read_source(ctx, path, b"wc") else {
         return false;
     };
     let bytes = text.slice();
@@ -828,32 +825,66 @@ fn wc(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     ctx.write_u32(words as u32);
     ctx.out(b" ");
     ctx.write_u32(bytes.len() as u32);
-    ctx.out(b" ");
-    ctx.out(path);
+    if let Some(path) = path {
+        ctx.out(b" ");
+        ctx.out(path);
+    }
     ctx.out(b"\n");
     true
 }
 
-/// `grep`: the lines of each file that hold the pattern.
-fn grep(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
-    let (Some(pattern), true) = (argv.get(1), argv.len() >= 3) else {
-        ctx.out(b"shell: grep needs a pattern and a file\n");
-        return false;
-    };
-    let mut worked = true;
-    for path in &argv[2..] {
-        let Some(text) = read_text(ctx, path) else {
-            worked = false;
-            continue;
-        };
-        for line in text.slice().split(|byte| *byte == b'\n') {
-            if line.windows(pattern.len()).any(|window| window == *pattern) {
-                ctx.out(line);
-                ctx.out(b"\n");
-            }
+/// Write the lines of one text that hold the pattern.
+///
+/// An empty pattern matches every line, the way a substring of length zero is
+/// present in each one.  Calling `windows(0)` here would panic, which is why
+/// the empty case is taken before it.
+fn grep_text(ctx: &Context<'_>, text: &Text, pattern: &[u8]) {
+    let bytes = text.slice();
+    let mut lines = bytes.split(|byte| *byte == b'\n').peekable();
+    while let Some(line) = lines.next() {
+        // A final newline ends the last line; it is not an empty line after
+        // it.  That one empty tail would match an empty pattern and print a
+        // line the file does not hold.
+        if line.is_empty()
+            && lines.peek().is_none()
+            && (bytes.is_empty() || bytes.last() == Some(&b'\n'))
+        {
+            break;
+        }
+        let matched =
+            pattern.is_empty() || line.windows(pattern.len()).any(|window| window == pattern);
+        if matched {
+            ctx.out(line);
+            ctx.out(b"\n");
         }
     }
-    worked
+}
+
+/// `grep`: the lines of each text that hold the pattern.
+///
+/// With no path, `grep` reads the line's input, so `grep X f | grep Y` works.
+fn grep(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
+    let Some(pattern) = argv.get(1) else {
+        ctx.out(b"shell: grep needs a pattern\n");
+        return false;
+    };
+    if argv.len() >= 3 {
+        let mut worked = true;
+        for path in &argv[2..] {
+            let Some(text) = read_text(ctx, path) else {
+                worked = false;
+                continue;
+            };
+            grep_text(ctx, &text, pattern);
+        }
+        worked
+    } else if let Some(input) = ctx.input {
+        grep_text(ctx, &fill_text(ctx, input), pattern);
+        true
+    } else {
+        ctx.out(b"shell: grep needs a file or an input\n");
+        false
+    }
 }
 
 /// Split a text's lines into spans, up to the fixed table's size.
@@ -881,13 +912,9 @@ fn lines_of(text: &Text, spans: &mut [(u16, u16); 48]) -> usize {
     count
 }
 
-/// `sort`: a file's lines in ascending byte order.
+/// `sort`: a text's lines in ascending byte order.
 fn sort(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
-    let Some(path) = argv.get(1) else {
-        ctx.out(b"shell: sort needs a file\n");
-        return false;
-    };
-    let Some(text) = read_text(ctx, path) else {
+    let Some(text) = filter_text(ctx, argv, b"sort") else {
         return false;
     };
     let mut spans = [(0u16, 0u16); 48];
@@ -912,13 +939,9 @@ fn sort(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     true
 }
 
-/// `uniq`: a file's lines with adjacent repeats dropped.
+/// `uniq`: a text's lines with adjacent repeats dropped.
 fn uniq(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
-    let Some(path) = argv.get(1) else {
-        ctx.out(b"shell: uniq needs a file\n");
-        return false;
-    };
-    let Some(text) = read_text(ctx, path) else {
+    let Some(text) = filter_text(ctx, argv, b"uniq") else {
         return false;
     };
     let bytes = text.slice();
@@ -945,13 +968,9 @@ fn uniq(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     true
 }
 
-/// `hexdump`: a file's bytes, sixteen to a line.
+/// `hexdump`: a text's bytes, sixteen to a line.
 fn hexdump(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
-    let Some(path) = argv.get(1) else {
-        ctx.out(b"shell: hexdump needs a file\n");
-        return false;
-    };
-    let Some(text) = read_text(ctx, path) else {
+    let Some(text) = filter_text(ctx, argv, b"hexdump") else {
         return false;
     };
     let bytes = text.slice();
@@ -2090,22 +2109,31 @@ fn stat_kind(ctx: &Context<'_>, path: &[u8]) -> Option<FileKind> {
     ctx.sys.stat(path).map(|stat| stat.kind)
 }
 
-/// The file a `head` or `tail` line names, and how many lines it asked for.
+/// The line count a `head` or `tail` line asked for, and its optional path.
+///
+/// Both `-n N` and the default ten are accepted with or without a path: a line
+/// with no path reads its input, which `<` and `|` supply like a named file.
 fn text_target<'a>(
     ctx: &Context<'_>,
     argv: &'a [&'a [u8]],
     name: &[u8],
-) -> Option<(&'a [u8], usize)> {
-    if argv.len() == 2 {
-        return Some((argv[1], 10));
+) -> Option<(usize, Option<&'a [u8]>)> {
+    if argv.len() == 1 {
+        return Some((10, None));
+    }
+    if argv.len() == 2 && argv[1] != b"-n" {
+        return Some((10, Some(argv[1])));
+    }
+    if argv.len() == 3 && argv[1] == b"-n" {
+        return crate::catalog::parse_usize(argv[2]).map(|lines| (lines, None));
     }
     if argv.len() == 4 && argv[1] == b"-n" {
         let lines = crate::catalog::parse_usize(argv[2])?;
-        return Some((argv[3], lines));
+        return Some((lines, Some(argv[3])));
     }
     ctx.out(b"shell: ");
     ctx.out(name);
-    ctx.out(b" needs a file\n");
+    ctx.out(b" accepts -n N and a file\n");
     None
 }
 
@@ -2126,14 +2154,12 @@ impl Text {
     }
 }
 
-/// A file's bytes, or a line saying why they are not here.
-fn read_text(ctx: &Context<'_>, path: &[u8]) -> Option<Text> {
-    let Some(descriptor) = ctx.sys.open_read(path) else {
-        ctx.out(b"shell: cannot open ");
-        ctx.out(path);
-        ctx.out(b"\n");
-        return None;
-    };
+/// Read bytes from an already-open descriptor into one fixed buffer.
+///
+/// The caller owns the descriptor and closes it.  A line's input is a pipe end
+/// the evaluator owns, so a filter reading it borrows the descriptor here and
+/// leaves the close to the caller that opened it.
+fn fill_text(ctx: &Context<'_>, descriptor: usize) -> Text {
     let mut text = Text {
         bytes: [0u8; TEXT_BYTES],
         len: 0,
@@ -2147,8 +2173,44 @@ fn read_text(ctx: &Context<'_>, path: &[u8]) -> Option<Text> {
         }
         text.len += read;
     }
+    text
+}
+
+/// A file's bytes, or a line saying why they are not here.
+fn read_text(ctx: &Context<'_>, path: &[u8]) -> Option<Text> {
+    let Some(descriptor) = ctx.sys.open_read(path) else {
+        ctx.out(b"shell: cannot open ");
+        ctx.out(path);
+        ctx.out(b"\n");
+        return None;
+    };
+    let text = fill_text(ctx, descriptor);
     ctx.sys.close(descriptor);
     Some(text)
+}
+
+/// The bytes a text filter works on: an optional path, or the line's input.
+///
+/// A filter with no path reads the descriptor the line opened for `<` or the
+/// left half of a `|`.  That descriptor belongs to the evaluator, so it is
+/// borrowed and not closed here.  Without either, the filter says what it
+/// needs rather than working on an empty text.
+fn read_source(ctx: &Context<'_>, path: Option<&[u8]>, name: &[u8]) -> Option<Text> {
+    if let Some(path) = path {
+        return read_text(ctx, path);
+    }
+    if let Some(input) = ctx.input {
+        return Some(fill_text(ctx, input));
+    }
+    ctx.out(b"shell: ");
+    ctx.out(name);
+    ctx.out(b" needs a file or an input\n");
+    None
+}
+
+/// A text filter's bytes when its path is its first argument.
+fn filter_text<'a>(ctx: &Context<'_>, argv: &'a [&'a [u8]], name: &[u8]) -> Option<Text> {
+    read_source(ctx, argv.get(1).copied(), name)
 }
 
 /// Copy an opened descriptor to the sink, answering its last byte.

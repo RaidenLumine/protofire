@@ -611,6 +611,51 @@ fn text_filters_transform_a_file() {
     assert!(hex.ends_with("b.b.a.\n"));
 }
 
+/// Text filters read the line's input, whether it came from `<` or a `|`.
+///
+/// Only `cat` read `ctx.input` before this; `grep X f | wc` named no path for
+/// `wc`, so it answered a need for a file instead of counting the pipe.
+#[test]
+fn text_filters_read_the_line_input() {
+    let sys = FakeSys::new();
+    sys.add_file(b"/tmp/s", b"b\nb\na\n");
+
+    assert!(run(&sys, "wc < /tmp/s"));
+    assert_eq!(sys.take_output(), "3 3 6\n");
+    assert!(run(&sys, "cat /tmp/s | wc"));
+    assert_eq!(sys.take_output(), "3 3 6\n");
+
+    assert!(run(&sys, "cat /tmp/s | grep b"));
+    assert_eq!(sys.take_output(), "b\nb\n");
+    assert!(run(&sys, "sort < /tmp/s"));
+    assert_eq!(sys.take_output(), "a\nb\nb\n");
+    assert!(run(&sys, "cat /tmp/s | uniq"));
+    assert_eq!(sys.take_output(), "b\na\n");
+    assert!(run(&sys, "head -n 1 < /tmp/s"));
+    assert_eq!(sys.take_output(), "b\n");
+    assert!(run(&sys, "cat /tmp/s | tail -n 1"));
+    assert_eq!(sys.take_output(), "a\n");
+
+    // No path and no input is a need, not an empty answer.
+    assert!(!run(&sys, "wc"));
+    assert_eq!(sys.take_output(), "shell: wc needs a file or an input\n");
+    assert!(!run(&sys, "grep b"));
+    assert_eq!(sys.take_output(), "shell: grep needs a file or an input\n");
+}
+
+/// An empty pattern matches every line and never calls `windows(0)`, which
+/// panics.  A trailing newline is not itself an empty line to print.
+#[test]
+fn grep_empty_pattern_matches_every_line() {
+    let sys = FakeSys::new();
+    sys.add_file(b"/tmp/s", b"b\nb\na\n");
+    assert!(run(&sys, "grep \"\" /tmp/s"));
+    assert_eq!(sys.take_output(), "b\nb\na\n");
+    sys.add_file(b"/tmp/empty", b"");
+    assert!(run(&sys, "grep \"\" /tmp/empty"));
+    assert_eq!(sys.take_output(), "");
+}
+
 /// `diff` reports the lines two files disagree on and says so when equal.
 #[test]
 fn diff_prints_disagreements() {

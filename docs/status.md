@@ -2294,6 +2294,11 @@ prints that table: `help`, `exit`, `echo`, `pwd`, `cd`, `env`, `true`, `false`,
 `df`, `du`, `find`, `tree`, `diff`, `uname`, `uptime`, `sysinfo`, `history`,
 `alias`, `unalias`, `export`, `shift`, `read`, `source`, `clear`, `sleep` and
 `test`.
+The text filters `head`, `tail`, `wc`, `grep`, `sort`, `uniq` and `hexdump`
+read either a named path or the line's input, so `cat f | grep x | wc` counts
+the lines a pipe carried without naming a file; without a path or an input a
+filter says what it needs.  An empty `grep` pattern matches every line and
+never calls `windows(0)`, which would panic.
 `uname -a` answers `Protofire <version> <machine>`; the hostname and the rest
 of `uname -a`'s columns wait for a session model this tree does not serve yet.
 `tree [-D] [path]` walks a directory eight levels deep and prints ASCII elbows
