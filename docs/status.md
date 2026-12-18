@@ -2301,7 +2301,9 @@ filter says what it needs.  An empty `grep` pattern matches every line and
 never calls `windows(0)`, which would panic.  `grep` accepts combined `-i`
 (ASCII case folding), `-v` (invert), `-n` (line numbers) and `-c` (count only)
 before its pattern, and `--` ends those flags; `wc` accepts `-l`, `-w` and
-`-c` to select its columns, which still print in that fixed order.
+`-c` to select its columns, which still print in that fixed order.  `sort`
+accepts `-r` (reverse) and `-u` (drop adjacent duplicates after sorting), and
+`uniq -c` prefixes each run of equal adjacent lines with its count.
 `uname -a` answers `Protofire <version> <machine>`; the hostname and the rest
 of `uname -a`'s columns wait for a session model this tree does not serve yet.
 `tree [-D] [path]` walks a directory eight levels deep and prints ASCII elbows

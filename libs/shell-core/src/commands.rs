@@ -182,12 +182,12 @@ pub static COMMANDS: &[Command] = &[
         run: |ctx, argv| CmdResult::from_bool(grep(ctx, argv)),
     },
     Command {
-        usage: "sort [path]",
+        usage: "sort [-ru] [path]",
         summary: "a text's lines in order",
         run: |ctx, argv| CmdResult::from_bool(sort(ctx, argv)),
     },
     Command {
-        usage: "uniq [path]",
+        usage: "uniq [-c] [path]",
         summary: "a text's lines without repeats",
         run: |ctx, argv| CmdResult::from_bool(uniq(ctx, argv)),
     },
@@ -984,9 +984,15 @@ fn lines_of(text: &Text, spans: &mut [(u16, u16); 48]) -> usize {
 
 /// `sort`: a text's lines in ascending byte order.
 fn sort(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
-    let Some(text) = filter_text(ctx, argv, b"sort") else {
+    const ORDER: &[u8] = b"ru";
+    let Some((mask, at)) = parse_short_flags(ctx, argv, ORDER, b"sort") else {
         return false;
     };
+    let Some(text) = read_source(ctx, argv.get(at).copied(), b"sort") else {
+        return false;
+    };
+    let reverse = mask & 1 != 0;
+    let unique = mask & (1 << 1) != 0;
     let mut spans = [(0u16, 0u16); 48];
     let count = lines_of(&text, &mut spans);
     let bytes = text.slice();
@@ -1002,20 +1008,35 @@ fn sort(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
             at -= 1;
         }
     }
-    for span in &spans[..count] {
-        ctx.out(&bytes[span.0 as usize..span.1 as usize]);
-        ctx.out(b"\n");
+    let mut previous: Option<&[u8]> = None;
+    let mut index = 0usize;
+    while index < count {
+        let slot = if reverse { count - 1 - index } else { index };
+        let span = &spans[slot];
+        let line = &bytes[span.0 as usize..span.1 as usize];
+        if !unique || previous != Some(line) {
+            ctx.out(line);
+            ctx.out(b"\n");
+            previous = Some(line);
+        }
+        index += 1;
     }
     true
 }
 
 /// `uniq`: a text's lines with adjacent repeats dropped.
 fn uniq(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
-    let Some(text) = filter_text(ctx, argv, b"uniq") else {
+    const ORDER: &[u8] = b"c";
+    let Some((mask, at)) = parse_short_flags(ctx, argv, ORDER, b"uniq") else {
         return false;
     };
+    let Some(text) = read_source(ctx, argv.get(at).copied(), b"uniq") else {
+        return false;
+    };
+    let count_runs = mask & 1 != 0;
     let bytes = text.slice();
     let mut previous: Option<(usize, usize)> = None;
+    let mut repeats = 0usize;
     let mut at = 0usize;
     while at < bytes.len() {
         let end = bytes[at..]
@@ -1025,15 +1046,31 @@ fn uniq(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
         let current = &bytes[at..end];
         let same = previous.is_some_and(|(start, stop)| &bytes[start..stop] == current);
         if !same {
-            ctx.out(current);
-            ctx.out(b"\n");
+            if let Some((start, stop)) = previous {
+                if count_runs {
+                    ctx.write_u32(repeats as u32);
+                    ctx.out(b" ");
+                }
+                ctx.out(&bytes[start..stop]);
+                ctx.out(b"\n");
+            }
+            repeats = 0;
         }
+        repeats += 1;
         previous = Some((at, end));
         at = if end < bytes.len() {
             end + 1
         } else {
             bytes.len()
         };
+    }
+    if let Some((start, stop)) = previous {
+        if count_runs {
+            ctx.write_u32(repeats as u32);
+            ctx.out(b" ");
+        }
+        ctx.out(&bytes[start..stop]);
+        ctx.out(b"\n");
     }
     true
 }

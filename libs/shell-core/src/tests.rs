@@ -692,6 +692,32 @@ fn wc_flags_select_columns() {
     assert_eq!(sys.take_output(), "shell: wc: unknown option: -q\n");
 }
 
+/// sort reverses or drops adjacent duplicates after sorting; uniq -c counts
+/// each run of equal adjacent lines.
+#[test]
+fn sort_and_uniq_flags() {
+    let sys = FakeSys::new();
+    sys.add_file(b"/tmp/s", b"b\na\nb\n");
+
+    assert!(run(&sys, "sort /tmp/s"));
+    assert_eq!(sys.take_output(), "a\nb\nb\n");
+    assert!(run(&sys, "sort -r /tmp/s"));
+    assert_eq!(sys.take_output(), "b\nb\na\n");
+    assert!(run(&sys, "sort -u /tmp/s"));
+    assert_eq!(sys.take_output(), "a\nb\n");
+    assert!(run(&sys, "sort -ru /tmp/s"));
+    assert_eq!(sys.take_output(), "b\na\n");
+
+    sys.add_file(b"/tmp/r", b"a\na\nb\na\n");
+    assert!(run(&sys, "uniq -c /tmp/r"));
+    assert_eq!(sys.take_output(), "2 a\n1 b\n1 a\n");
+    assert!(run(&sys, "uniq /tmp/r"));
+    assert_eq!(sys.take_output(), "a\nb\na\n");
+
+    assert!(!run(&sys, "sort -x /tmp/s"));
+    assert_eq!(sys.take_output(), "shell: sort: unknown option: -x\n");
+}
+
 /// An empty pattern matches every line and never calls `windows(0)`, which
 /// panics.  A trailing newline is not itself an empty line to print.
 #[test]
