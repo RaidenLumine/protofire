@@ -27,6 +27,7 @@ use crate::sys::ProcessInfo;
 use crate::sys::ProcessState;
 use crate::sys::ReadDir;
 use crate::sys::SysError;
+use crate::sys::Timestamp;
 
 /// The longest path a command hands the kernel.
 const PATH_BYTES: usize = 256;
@@ -157,7 +158,7 @@ pub static COMMANDS: &[Command] = &[
     },
     Command {
         usage: "stat <path>",
-        summary: "a path's kind, size, owner and mode",
+        summary: "a path's kind, size, owner, mode and times",
         run: |ctx, argv| CmdResult::from_bool(stat(ctx, argv)),
     },
     Command {
@@ -236,7 +237,7 @@ pub static COMMANDS: &[Command] = &[
         run: |ctx, argv| CmdResult::from_bool(find(ctx, argv)),
     },
     Command {
-        usage: "tree [path]",
+        usage: "tree [-D] [path]",
         summary: "a directory's tree, branch by branch",
         run: |ctx, argv| CmdResult::from_bool(tree(ctx, argv)),
     },
@@ -447,9 +448,9 @@ fn false_(_ctx: &mut Context<'_>, _argv: &[&[u8]]) -> bool {
 /// `ls`: the entries of each path, or of the current directory.
 ///
 /// `-a` is accepted but changes nothing: this shell already lists dot
-/// entries.  `-l` adds mode, owner and size, from the same records `stat`
-/// and `tree` read.  `--` ends the options so a path beginning with `-`
-/// stays a path.
+/// entries.  `-l` adds mode, owner, size and modification time, from the same
+/// records `stat` and `tree` read.  `--` ends the options so a path beginning
+/// with `-` stays a path.
 fn ls(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     let mut worked = true;
     let mut listed = false;
@@ -677,7 +678,33 @@ fn append_u32(row: &mut [u8], at: &mut usize, value: u32) {
     }
 }
 
-/// `stat`: a path's kind, size, owner and mode.
+/// Append a `u64` as decimal, for epoch seconds in a tree row.
+fn append_u64(row: &mut [u8], at: &mut usize, value: u64) {
+    let mut digits = [0u8; 20];
+    let mut filled = 0usize;
+    let mut left = value;
+    loop {
+        digits[filled] = b'0' + (left % 10) as u8;
+        filled += 1;
+        left /= 10;
+        if left == 0 {
+            break;
+        }
+    }
+    while filled > 0 {
+        filled -= 1;
+        if *at >= row.len() {
+            return;
+        }
+        row[*at] = digits[filled];
+        *at += 1;
+    }
+}
+
+/// `stat`: a path's kind, size, owner, mode and three times.
+///
+/// The times are epoch seconds and come from `file_timestamps`, not from a
+/// clock: zero means the backend stored no such time.
 fn stat(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     let Some(path) = argv.get(1) else {
         ctx.out(b"shell: stat needs a path\n");
@@ -713,6 +740,18 @@ fn stat(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     ctx.out(b" ");
     ctx.out(path);
     ctx.out(b"\n");
+    match ctx.sys.file_timestamps(path) {
+        Some(timestamp) => {
+            ctx.out(b"created ");
+            ctx.write_u64(timestamp.created);
+            ctx.out(b"\nmodified ");
+            ctx.write_u64(timestamp.modified);
+            ctx.out(b"\naccessed ");
+            ctx.write_u64(timestamp.accessed);
+            ctx.out(b"\n");
+        }
+        None => ctx.out(b"timestamps unavailable\n"),
+    }
     true
 }
 
@@ -1299,15 +1338,24 @@ struct TreeCounts {
     files: u32,
 }
 
+/// What a tree row shows beside its name: the permission block and, with
+/// `-D`, the modification time.  One value keeps `tree_row` within seven
+/// arguments as both columns grew.
+struct TreeRowAttrs {
+    permission: Option<Permission>,
+    show_time: bool,
+    timestamp: Option<Timestamp>,
+}
+
 /// Print one row of a tree: the ancestor guide columns, the elbow to this
 /// entry, its name, and a trailing slash for a directory.
 ///
 /// One write for the whole row, the reason `print_row` writes a `help` line in
 /// one call: a row written a byte at a time lets a kernel log line land inside
 /// it.  The guide columns are `|   ` or four spaces, the elbow is `|-- ` or
-/// `` `-- ``, then `[<mode> <uid>/<gid>]` before the name.  Eight levels of
-/// guides, the permission block and a name fit the buffer; a longer name is
-/// cut, as it was before the block was added.
+/// `` `-- ``, then `[<mode> <uid>/<gid>]` and, with `-D`, the modification
+/// time before the name.  Eight levels of guides, the permission block, a
+/// `u64` time and a name fit the buffer; a longer name is cut.
 fn tree_row(
     ctx: &Context<'_>,
     guides: u16,
@@ -1315,9 +1363,14 @@ fn tree_row(
     last: bool,
     name: &[u8],
     directory: bool,
-    permission: Option<Permission>,
+    attrs: TreeRowAttrs,
 ) {
-    let mut row = [b' '; 160];
+    let TreeRowAttrs {
+        permission,
+        show_time,
+        timestamp,
+    } = attrs;
+    let mut row = [b' '; 192];
     let mut at = 0usize;
     for level in 0..depth {
         let piece: &[u8] = if guides & (1 << level) != 0 {
@@ -1351,6 +1404,20 @@ fn tree_row(
     }
     row[at..at + 2].copy_from_slice(b"] ");
     at += 2;
+    if show_time {
+        match timestamp {
+            Some(timestamp) => append_u64(&mut row, &mut at, timestamp.modified),
+            None => {
+                let mark = b"?";
+                row[at..at + mark.len()].copy_from_slice(mark);
+                at += mark.len();
+            }
+        }
+        if at < row.len() {
+            row[at] = b' ';
+            at += 1;
+        }
+    }
     let take = name.len().min(row.len().saturating_sub(at + 2));
     row[at..at + take].copy_from_slice(&name[..take]);
     at += take;
@@ -1397,6 +1464,7 @@ fn tree_walk(
     depth: usize,
     guides: u16,
     counts: &mut TreeCounts,
+    show_time: bool,
 ) {
     let mut name = [0u8; 64];
     let mut index = 0usize;
@@ -1432,6 +1500,11 @@ fn tree_walk(
 
         let last = !tree_has_entry_at(ctx, &listing[..listing_len], index + 1);
         let permission = ctx.sys.permission_metadata(&path[..*len]);
+        let timestamp = if show_time {
+            ctx.sys.file_timestamps(&path[..*len])
+        } else {
+            None
+        };
         tree_row(
             ctx,
             guides,
@@ -1439,7 +1512,11 @@ fn tree_walk(
             last,
             entry,
             kind == FileKind::Directory,
-            permission,
+            TreeRowAttrs {
+                permission,
+                show_time,
+                timestamp,
+            },
         );
         if kind == FileKind::Directory {
             counts.dirs += 1;
@@ -1449,7 +1526,7 @@ fn tree_walk(
 
         if kind == FileKind::Directory && depth + 1 < TREE_DEPTH {
             let child_guides = if last { guides } else { guides | (1 << depth) };
-            tree_walk(ctx, path, len, depth + 1, child_guides, counts);
+            tree_walk(ctx, path, len, depth + 1, child_guides, counts, show_time);
         }
         *len = base;
         index += 1;
@@ -1457,8 +1534,26 @@ fn tree_walk(
 }
 
 /// `tree`: a directory drawn as branches, with a count of what it held.
+///
+/// `-D` adds each entry's modification time as epoch seconds before its name;
+/// without it, rows keep their branch line, permission block and name.  The
+/// time comes from `file_timestamps`, so a backend that stored none shows `?`.
 fn tree(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
-    let path = argv.get(1).copied().unwrap_or(b".");
+    let mut show_time = false;
+    let mut path: &[u8] = b".";
+    for arg in argv.iter().skip(1) {
+        if *arg == *b"-D" {
+            show_time = true;
+            continue;
+        }
+        if !arg.is_empty() && arg[0] == b'-' {
+            ctx.out(b"shell: tree: unknown option: ");
+            ctx.out(arg);
+            ctx.out(b"\n");
+            return false;
+        }
+        path = arg;
+    }
     if stat_kind(ctx, path) != Some(FileKind::Directory) {
         ctx.out(b"shell: not a directory: ");
         ctx.out(path);
@@ -1476,7 +1571,7 @@ fn tree(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     ctx.out(b"\n");
 
     let mut counts = TreeCounts { dirs: 0, files: 0 };
-    tree_walk(ctx, &mut buffer, &mut len, 0, 0, &mut counts);
+    tree_walk(ctx, &mut buffer, &mut len, 0, 0, &mut counts, show_time);
     ctx.out(b"\n");
     ctx.write_u32(counts.dirs);
     ctx.out(b" directories, ");
@@ -2165,6 +2260,11 @@ fn list_directory_long(ctx: &Context<'_>, path: &[u8]) -> bool {
         ctx.out(b" ");
         match ctx.sys.stat(entry) {
             Some(stat) => ctx.write_u32(stat.size as u32),
+            None => ctx.out(b"?"),
+        }
+        ctx.out(b" ");
+        match ctx.sys.file_timestamps(entry) {
+            Some(timestamp) => ctx.write_u64(timestamp.modified),
             None => ctx.out(b"?"),
         }
         ctx.out(b" ");

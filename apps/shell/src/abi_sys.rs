@@ -24,6 +24,7 @@ use shell_core::sys::ReadDir;
 use shell_core::sys::Stat;
 use shell_core::sys::Sys;
 use shell_core::sys::SysError;
+use shell_core::sys::Timestamp;
 
 use user_abi::AT_FDCWD;
 use user_abi::CLOCK_MONOTONIC;
@@ -39,6 +40,7 @@ use user_abi::sys_current_dir;
 use user_abi::sys_env_count;
 use user_abi::sys_env_value_at;
 use user_abi::sys_exit;
+use user_abi::sys_file_timestamps;
 use user_abi::sys_get_time_of_day;
 use user_abi::sys_kernel_log;
 use user_abi::sys_kernel_log_size;
@@ -244,6 +246,21 @@ impl Sys for AbiSys {
                 &record,
                 user_abi::PERMISSION_METADATA_RECORD_MODE_OFFSET,
             )?),
+        })
+    }
+
+    fn file_timestamps(&self, path: &[u8]) -> Option<Timestamp> {
+        let mut buffer = [0u8; PATH_BYTES];
+        let name = c_path(path, &mut buffer)?;
+        let mut record = [0u8; user_abi::FILE_TIMESTAMPS_RECORD_SIZE];
+        if user_abi::is_error(sys_file_timestamps(name, &mut record)) {
+            return None;
+        }
+        let word = |offset: usize| field::<8>(&record, offset).map(u64::from_le_bytes);
+        Some(Timestamp {
+            created: word(user_abi::FILE_TIMESTAMPS_RECORD_CREATED_OFFSET)?,
+            modified: word(user_abi::FILE_TIMESTAMPS_RECORD_MODIFIED_OFFSET)?,
+            accessed: word(user_abi::FILE_TIMESTAMPS_RECORD_ACCESSED_OFFSET)?,
         })
     }
 

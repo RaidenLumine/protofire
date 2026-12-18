@@ -430,13 +430,19 @@ pub enum SyscallNumber {
     /// evidence; a program that is a person's terminal turns them off for its
     /// own pid.  RFC 0040 is the decision.
     SetDiagnosticQuiet = 206,
+    /// file_timestamps, the three epoch-second times of a path (#207).
+    ///
+    /// A sibling of `stat` that keeps the sixteen-byte stat record narrow: it
+    /// answers `created`, `modified` and `accessed` in a separate record, the
+    /// same way ownership took its own call.  RFC 0042 is the decision.
+    FileTimestamps = 207,
 }
 
 /// How many syscall numbers this build serves.
 ///
 /// The dispatch table is sized by it and a program's `SYSCALL_COUNT` must not
 /// exceed it, so it is public: it is the number both sides agree on.
-pub const PUBLIC_SYSCALL_COUNT: u32 = SyscallNumber::SetDiagnosticQuiet as u32 + 1;
+pub const PUBLIC_SYSCALL_COUNT: u32 = SyscallNumber::FileTimestamps as u32 + 1;
 
 #[cfg(test)]
 mod tests {
@@ -453,7 +459,7 @@ mod tests {
     fn the_public_range_ends_at_the_last_number() {
         assert_eq!(
             PUBLIC_SYSCALL_COUNT,
-            SyscallNumber::SetDiagnosticQuiet as u32 + 1
+            SyscallNumber::FileTimestamps as u32 + 1
         );
         // The last number this build serves, pinned so that appending one is a
         // deliberate edit here rather than a count that moved on its own.  The
@@ -470,6 +476,7 @@ mod tests {
         assert_eq!(SyscallNumber::ReadSerial as u32, 204);
         assert_eq!(SyscallNumber::WriteConsole as u32, 205);
         assert_eq!(SyscallNumber::SetDiagnosticQuiet as u32, 206);
+        assert_eq!(SyscallNumber::FileTimestamps as u32, 207);
     }
 
     /// A number, once assigned, never moves.

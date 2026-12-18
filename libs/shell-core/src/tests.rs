@@ -29,6 +29,7 @@ use crate::sys::ReadDir;
 use crate::sys::Stat;
 use crate::sys::Sys;
 use crate::sys::SysError;
+use crate::sys::Timestamp;
 
 enum Descriptor {
     ReadFile { data: Vec<u8>, at: usize },
@@ -42,6 +43,7 @@ struct FakeSys {
     files: RefCell<BTreeMap<Vec<u8>, Vec<u8>>>,
     dirs: RefCell<BTreeSet<Vec<u8>>>,
     permissions: RefCell<BTreeMap<Vec<u8>, Permission>>,
+    timestamps: RefCell<BTreeMap<Vec<u8>, Timestamp>>,
     cwd: RefCell<Vec<u8>>,
     descriptors: RefCell<BTreeMap<usize, Descriptor>>,
     next_descriptor: RefCell<usize>,
@@ -68,6 +70,7 @@ impl FakeSys {
             files: RefCell::new(files),
             dirs: RefCell::new(dirs),
             permissions: RefCell::new(BTreeMap::new()),
+            timestamps: RefCell::new(BTreeMap::new()),
             cwd: RefCell::new(b"/".to_vec()),
             descriptors: RefCell::new(BTreeMap::new()),
             next_descriptor: RefCell::new(3),
@@ -96,6 +99,13 @@ impl FakeSys {
         self.permissions
             .borrow_mut()
             .insert(self.resolve(path), permission);
+    }
+
+    /// Set the three times a path reports.
+    fn set_timestamps(&self, path: &[u8], timestamp: Timestamp) {
+        self.timestamps
+            .borrow_mut()
+            .insert(self.resolve(path), timestamp);
     }
 
     fn take_output(&self) -> String {
@@ -309,6 +319,24 @@ impl Sys for FakeSys {
                 owner_gid: 0,
                 mode: 0o644,
             })
+    }
+
+    fn file_timestamps(&self, path: &[u8]) -> Option<Timestamp> {
+        let resolved = self.resolve(path);
+        if let Some(timestamp) = self.timestamps.borrow().get(&resolved) {
+            return Some(*timestamp);
+        }
+        // A path that exists but was never stamped answers zero, the same way
+        // a backend with no clock does; a path that does not exist answers
+        // `None`.
+        if self.dirs.borrow().contains(&resolved) || self.files.borrow().contains_key(&resolved) {
+            return Some(Timestamp {
+                created: 0,
+                modified: 0,
+                accessed: 0,
+            });
+        }
+        None
     }
 
     fn read_dir(&self, path: &[u8], index: usize, name: &mut [u8]) -> ReadDir {
@@ -549,7 +577,10 @@ fn filesystem_commands_round_trip() {
     assert!(run(&sys, "ls /tmp/t"));
     assert_eq!(sys.take_output(), "a\nc\n");
     assert!(run(&sys, "stat /tmp/t/c"));
-    assert_eq!(sys.take_output(), "file 6 -rw-r--r-- 0/0 /tmp/t/c\n");
+    assert_eq!(
+        sys.take_output(),
+        "file 6 -rw-r--r-- 0/0 /tmp/t/c\ncreated 0\nmodified 0\naccessed 0\n"
+    );
     assert!(run(&sys, "rm /tmp/t/c"));
     assert!(run(&sys, "rm /tmp/t/a"));
     assert!(!run(&sys, "test -f /tmp/t/a"));
@@ -797,17 +828,33 @@ fn permissions_drive_stat_and_tree_columns() {
             mode: 0o640,
         },
     );
+    sys.set_timestamps(
+        b"/tmp/p/note",
+        Timestamp {
+            created: 1_700_000_000,
+            modified: 1_700_000_100,
+            accessed: 1_700_000_200,
+        },
+    );
     assert!(run(&sys, "stat /tmp/p"));
     assert_eq!(
         sys.take_output(),
-        "directory 0 drwx------ 1000/1001 /tmp/p\n"
+        "directory 0 drwx------ 1000/1001 /tmp/p\ncreated 0\nmodified 0\naccessed 0\n"
     );
     assert!(run(&sys, "stat /tmp/p/note"));
-    assert_eq!(sys.take_output(), "file 1 -rw-r----- 7/8 /tmp/p/note\n");
+    assert_eq!(
+        sys.take_output(),
+        "file 1 -rw-r----- 7/8 /tmp/p/note\ncreated 1700000000\nmodified 1700000100\naccessed 1700000200\n"
+    );
     assert!(run(&sys, "tree /tmp/p"));
     assert_eq!(
         sys.take_output(),
         "/tmp/p\n`-- [-rw-r----- 7/8] note\n\n0 directories, 1 files\n"
+    );
+    assert!(run(&sys, "tree -D /tmp/p"));
+    assert_eq!(
+        sys.take_output(),
+        "/tmp/p\n`-- [-rw-r----- 7/8] 1700000100 note\n\n0 directories, 1 files\n"
     );
 }
 
@@ -827,15 +874,23 @@ fn ls_long_shows_mode_owner_and_size() {
             mode: 0o640,
         },
     );
+    sys.set_timestamps(
+        b"/tmp/l/one.txt",
+        Timestamp {
+            created: 1_700_000_000,
+            modified: 1_700_000_300,
+            accessed: 1_700_000_400,
+        },
+    );
     assert!(run(&sys, "ls -l /tmp/l"));
     assert_eq!(
         sys.take_output(),
-        "-rw-r----- 12/34 3 one.txt\ndrwxr-xr-x 0/0 0 sub\n"
+        "-rw-r----- 12/34 3 1700000300 one.txt\ndrwxr-xr-x 0/0 0 0 sub\n"
     );
     assert!(run(&sys, "ls -al /tmp/l"));
     assert_eq!(
         sys.take_output(),
-        "-rw-r----- 12/34 3 one.txt\ndrwxr-xr-x 0/0 0 sub\n"
+        "-rw-r----- 12/34 3 1700000300 one.txt\ndrwxr-xr-x 0/0 0 0 sub\n"
     );
     assert!(!run(&sys, "ls -z /tmp/l"));
     assert_eq!(sys.take_output(), "shell: ls: unknown option: -z\n");
@@ -873,6 +928,30 @@ fn tree_defaults_to_cwd_and_refuses_a_file() {
         sys.take_output(),
         "shell: not a directory: /tmp/d/one.txt\n"
     );
+}
+
+/// `tree -D` prints modification time as epoch seconds, and an unknown flag
+/// fails the line.
+#[test]
+fn tree_d_shows_mtime_and_refuses_unknown_flags() {
+    let sys = FakeSys::new();
+    sys.add_dir(b"/tmp/c");
+    sys.add_file(b"/tmp/c/f", b"x");
+    sys.set_timestamps(
+        b"/tmp/c/f",
+        Timestamp {
+            created: 1_600_000_000,
+            modified: 1_600_000_500,
+            accessed: 1_600_000_900,
+        },
+    );
+    assert!(run(&sys, "tree -D /tmp/c"));
+    assert_eq!(
+        sys.take_output(),
+        "/tmp/c\n`-- [-rw-r--r-- 0/0] 1600000500 f\n\n0 directories, 1 files\n"
+    );
+    assert!(!run(&sys, "tree -L 2 /tmp/c"));
+    assert_eq!(sys.take_output(), "shell: tree: unknown option: -L\n");
 }
 
 /// `help` prints the command table and keywords, and the table's names are

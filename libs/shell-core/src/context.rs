@@ -57,6 +57,23 @@ impl<'a> Context<'a> {
         self.out(&digits[at..]);
     }
 
+    /// Write a 64-bit number as decimal, for values like epoch seconds that
+    /// do not fit a `u32`.
+    pub fn write_u64(&self, value: u64) {
+        let mut digits = [0u8; 20];
+        let mut at = digits.len();
+        let mut value = value;
+        loop {
+            at -= 1;
+            digits[at] = b'0' + (value % 10) as u8;
+            value /= 10;
+            if value == 0 {
+                break;
+            }
+        }
+        self.out(&digits[at..]);
+    }
+
     /// A child context for one command of a line: the same machine and
     /// history, a different input and output.
     pub fn child<'b>(&'b mut self, input: Option<usize>, output: Output) -> Context<'b> {

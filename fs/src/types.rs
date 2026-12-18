@@ -224,6 +224,10 @@ pub struct MetadataAbiCandidateView {
     pub owner_uid: OwnerId,
     pub owner_gid: GroupId,
     pub mode: PermissionMode,
+    /// Epoch seconds; zero means the backend has no such time.
+    pub created: u64,
+    pub modified: u64,
+    pub accessed: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -256,6 +260,10 @@ impl MetadataAbiCandidateView {
             owner_gid: self.owner_gid,
             mode: self.mode,
         }
+    }
+
+    pub const fn file_timestamps_record(self) -> fs_abi::FileTimestampsRecord {
+        fs_abi::FileTimestampsRecord::new(self.created, self.modified, self.accessed)
     }
 }
 
@@ -382,12 +390,24 @@ impl Metadata {
 
     /// Return the ABI candidate view for this metadata.
     pub const fn abi_candidate_view(&self) -> MetadataAbiCandidateView {
-        build_metadata_abi_candidate_view(self.kind, self.size, self.security)
+        build_metadata_abi_candidate_view(
+            self.kind,
+            self.size,
+            self.security,
+            self.created,
+            self.modified,
+            self.accessed,
+        )
     }
 
     /// Return the permission metadata record for this metadata.
     pub const fn permission_metadata_record(&self) -> PermissionMetadataRecord {
         self.abi_candidate_view().permission_metadata_record()
+    }
+
+    /// Return the three epoch-second times for this metadata.
+    pub const fn file_timestamps_record(&self) -> fs_abi::FileTimestampsRecord {
+        self.abi_candidate_view().file_timestamps_record()
     }
 
     /// Return an access query candidate view for the given security token.
@@ -475,8 +495,12 @@ impl DirectoryEntry {
     }
 
     /// Return the ABI candidate view for this entry.
+    ///
+    /// A directory entry carries no timestamps; the fields are zero.  A caller
+    /// that wants them stats the entry's path, which is the whole reason time
+    /// has its own record rather than riding in the directory record.
     pub const fn abi_candidate_view(&self) -> MetadataAbiCandidateView {
-        build_metadata_abi_candidate_view(self.kind, self.size, self.security)
+        build_metadata_abi_candidate_view(self.kind, self.size, self.security, 0, 0, 0)
     }
 
     /// Return the permission metadata record for this entry.
@@ -536,6 +560,9 @@ const fn build_metadata_abi_candidate_view(
     kind: NodeKind,
     size: usize,
     security: SecurityDescriptor,
+    created: u64,
+    modified: u64,
+    accessed: u64,
 ) -> MetadataAbiCandidateView {
     MetadataAbiCandidateView {
         kind: kind.public_abi_kind(),
@@ -543,6 +570,9 @@ const fn build_metadata_abi_candidate_view(
         owner_uid: security.owner_uid,
         owner_gid: security.owner_gid,
         mode: security.mode,
+        created,
+        modified,
+        accessed,
     }
 }
 
@@ -554,7 +584,7 @@ const fn build_metadata_access_query_context(
     security_token: SecurityToken,
 ) -> MetadataAccessQueryContext {
     MetadataAccessQueryContext {
-        metadata: build_metadata_abi_candidate_view(kind, size, security),
+        metadata: build_metadata_abi_candidate_view(kind, size, security, 0, 0, 0),
         access: security.access_query_for(required_access, security_token),
     }
 }
@@ -649,9 +679,41 @@ pub const fn default_mode_for_kind(kind: NodeKind) -> PermissionMode {
 #[cfg(test)]
 mod tests {
     use super::MAX_PERMISSION_MODE;
+    use super::Metadata;
+    use super::NodeKind;
     use super::SecurityDescriptor;
     use super::SecurityDescriptorUpdate;
     use abi::Error;
+
+    /// Timestamps reach the ABI record unchanged.
+    ///
+    /// The record is what the kernel writes into the syscall buffer; a view
+    /// that silently zeroed the values a backend read would make every file
+    /// look untouched on a mount whose filesystem does store times.
+    #[test]
+    fn timestamps_reach_the_abi_record_unchanged() {
+        let metadata = Metadata::new(NodeKind::File, 7).with_timestamps(
+            1_000_000_000,
+            1_000_000_001,
+            1_000_000_002,
+        );
+        let record = metadata.file_timestamps_record();
+        assert_eq!(record.created, 1_000_000_000);
+        assert_eq!(record.modified, 1_000_000_001);
+        assert_eq!(record.accessed, 1_000_000_002);
+    }
+
+    /// A directory entry, which stores no times, reports zero.
+    #[test]
+    fn a_directory_entry_has_no_timestamps() {
+        use super::DirectoryEntry;
+        let entry = DirectoryEntry::new(NodeKind::File, 1, alloc::string::String::from("x"));
+        let record = entry.abi_candidate_view().file_timestamps_record();
+        assert_eq!(
+            (record.created, record.modified, record.accessed),
+            (0, 0, 0)
+        );
+    }
 
     /// An update changes only the fields it names.
     ///

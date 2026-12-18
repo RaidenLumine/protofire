@@ -93,6 +93,7 @@ pub use handlers::dup2;
 pub use handlers::fallocate;
 pub use handlers::fcntl;
 pub use handlers::fdatasync;
+pub use handlers::file_timestamps;
 pub use handlers::filter_add_rule;
 pub use handlers::filter_get_stats;
 pub use handlers::filter_remove_rule;

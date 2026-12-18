@@ -400,6 +400,10 @@ fn install_registry(namespace: alloc::sync::Arc<fs::MountTable>) {
         ::syscall::SyscallNumber::PermissionMetadataFd,
         crate::syscall::permission_metadata_fd,
     );
+    table.register(
+        ::syscall::SyscallNumber::FileTimestamps,
+        crate::syscall::file_timestamps,
+    );
     // The per-descriptor flag.  `FD_CLOEXEC` is one bit, and it means what it
     // says now: `exec` closes the descriptors carrying it.
     table.register(

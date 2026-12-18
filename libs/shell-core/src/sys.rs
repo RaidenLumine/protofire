@@ -59,6 +59,19 @@ pub struct Permission {
     pub mode: u16,
 }
 
+/// A path's three epoch-second times, as the shell reads them.
+///
+/// A third sibling of [`Stat`]: the stat record stays two words, and times
+/// travel in their own.  A zero field means the backend stored no such time,
+/// which is not a date in 1970.  A command that only lists names pays for no
+/// extra syscall; one that prints modification time asks for this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timestamp {
+    pub created: u64,
+    pub modified: u64,
+    pub accessed: u64,
+}
+
 /// One answer from a directory walk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadDir {
@@ -132,6 +145,9 @@ pub trait Sys {
 
     /// A path's owner and mode, or `None` when it is not there.
     fn permission_metadata(&self, path: &[u8]) -> Option<Permission>;
+
+    /// A path's creation, modification and access times.
+    fn file_timestamps(&self, path: &[u8]) -> Option<Timestamp>;
 
     /// Entry `index` of the directory at `path`, the name copied into `name`.
     fn read_dir(&self, path: &[u8], index: usize, name: &mut [u8]) -> ReadDir;

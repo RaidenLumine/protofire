@@ -298,6 +298,13 @@ The calls a ring-3 program can make today, and the slots each carries:
 - **`Stat`**, `a0` the path, a NUL-terminated string; `a1` the record;
   `a2` its length, at least `FILE_STAT_SIZE`; `a3`-`a5` reserved zero.
   Answers zero, with the record filled.
+- **`FileTimestamps`**, `a0` the path, a NUL-terminated string; `a1` the
+  record; `a2` its length, at least `FILE_TIMESTAMPS_RECORD_SIZE` (24);
+  `a3`-`a5` reserved zero.  Answers zero, with the ABI's
+  `FileTimestampsRecord` filled: three little-endian `u64` epoch seconds at
+  offsets 0, 8 and 16 for created, modified and accessed.  A zero field means
+  the backend stored no such time, not a date in 1970.  This is a sibling of
+  `Stat`, not a widening of its sixteen-byte record; RFC 0042 is the decision.
 - **`StatFd`**, `a0` the descriptor; `a1` the record; `a2` its length, at
   least `FILE_STAT_SIZE`; `a3`-`a5` reserved zero.  Answers zero, with the same
   record `Stat` fills, for the file the descriptor holds.

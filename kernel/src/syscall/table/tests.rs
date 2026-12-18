@@ -3618,6 +3618,75 @@ fn the_three_ownership_forms_agree() {
     );
 }
 
+/// The timestamp read writes three words at the ABI's offsets.
+///
+/// A host tmpfs has no clock installed, so the values it stores are zero; the
+/// assertion is on the *shape* of the answer, a zero that means "unknown",
+/// written at the offsets the wire format fixes, rather than on a time the
+/// test would have to invent.  A handler that wrote one word, or wrote them in
+/// the wrong order, fails here.
+#[test]
+fn file_timestamps_writes_the_three_words_at_the_abi_offsets() {
+    let mut table = writable();
+    table.register(SyscallNumber::FileTimestamps, file_timestamps);
+    let flags = fs_abi::OPEN_FLAG_READ | fs_abi::OPEN_FLAG_WRITE | fs_abi::OPEN_FLAG_CREATE;
+    open_path(&mut table, "/stamped.txt", flags).expect("create");
+
+    let mut record = [0xA5u8; fs_abi::FILE_TIMESTAMPS_RECORD_SIZE];
+    assert_eq!(
+        call_with_path_buffer(
+            &mut table,
+            SyscallNumber::FileTimestamps,
+            "/stamped.txt",
+            &mut record
+        ),
+        Ok(0)
+    );
+    let word = |offset: usize| {
+        u64::from_le_bytes(record[offset..offset + 8].try_into().expect("eight bytes"))
+    };
+    // A host test leaves the tmpfs clock uninstalled, so all three are the
+    // backend's "no value" rather than a fabricated date.
+    assert_eq!(
+        word(fs_abi::FILE_TIMESTAMPS_RECORD_CREATED_OFFSET),
+        0,
+        "created, when the backend has no clock"
+    );
+    assert_eq!(
+        word(fs_abi::FILE_TIMESTAMPS_RECORD_MODIFIED_OFFSET),
+        0,
+        "modified"
+    );
+    assert_eq!(
+        word(fs_abi::FILE_TIMESTAMPS_RECORD_ACCESSED_OFFSET),
+        0,
+        "accessed"
+    );
+    // Every byte is written, including the ones a lazy handler might leave as
+    // the caller's 0xA5 fill.
+    assert_eq!(record, [0u8; fs_abi::FILE_TIMESTAMPS_RECORD_SIZE]);
+}
+
+/// A short record is refused rather than partly filled.
+#[test]
+fn file_timestamps_refuses_a_short_buffer() {
+    let mut table = writable();
+    table.register(SyscallNumber::FileTimestamps, file_timestamps);
+    let flags = fs_abi::OPEN_FLAG_READ | fs_abi::OPEN_FLAG_WRITE | fs_abi::OPEN_FLAG_CREATE;
+    open_path(&mut table, "/short.txt", flags).expect("create");
+
+    let mut record = [0u8; fs_abi::FILE_TIMESTAMPS_RECORD_SIZE - 1];
+    assert_eq!(
+        call_with_path_buffer(
+            &mut table,
+            SyscallNumber::FileTimestamps,
+            "/short.txt",
+            &mut record
+        ),
+        Err(Error::InvalidArgument)
+    );
+}
+
 /// An access query is a real reading of the mode bits.
 ///
 /// The caller's token is built from its MAC label and **not** from the kernel's

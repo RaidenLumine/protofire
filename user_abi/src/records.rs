@@ -194,3 +194,25 @@ pub fn stat_words(record: &[u8; 16]) -> (usize, usize) {
         usize::from_le_bytes(size_bytes),
     )
 }
+
+/// A `FileTimestampsRecord` is three `u64` words.
+pub const FILE_TIMESTAMPS_RECORD_BYTES: usize =
+    core::mem::size_of::<abi::fs::FileTimestampsRecord>();
+
+/// The three words of a filled `FileTimestampsRecord`: created, modified,
+/// accessed.  A zero is a backend that stored no such time.
+#[cfg(target_os = "none")]
+pub fn file_timestamps_words(record: &[u8; FILE_TIMESTAMPS_RECORD_BYTES]) -> (u64, u64, u64) {
+    let word = |at: usize| {
+        u64::from_le_bytes(
+            record[at..at + 8]
+                .try_into()
+                .expect("an eight-byte timestamp word"),
+        )
+    };
+    (
+        word(abi::fs::FILE_TIMESTAMPS_RECORD_CREATED_OFFSET),
+        word(abi::fs::FILE_TIMESTAMPS_RECORD_MODIFIED_OFFSET),
+        word(abi::fs::FILE_TIMESTAMPS_RECORD_ACCESSED_OFFSET),
+    )
+}

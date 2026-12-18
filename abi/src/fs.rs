@@ -103,6 +103,36 @@ pub const PERMISSION_METADATA_RECORD_RESERVED_OFFSET: usize =
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Fixed-size record returned by `file_timestamps`: three epoch-second times.
+///
+/// A zero field means the backend has no such time, not a date in 1970.  The
+/// fields are `u64` rather than `usize` so a 32-bit program reads the same
+/// value a 64-bit one does.
+pub struct FileTimestampsRecord {
+    pub created: u64,
+    pub modified: u64,
+    pub accessed: u64,
+}
+
+impl FileTimestampsRecord {
+    pub const fn new(created: u64, modified: u64, accessed: u64) -> Self {
+        Self {
+            created,
+            modified,
+            accessed,
+        }
+    }
+}
+
+pub const FILE_TIMESTAMPS_RECORD_SIZE: usize = size_of::<FileTimestampsRecord>();
+pub const FILE_TIMESTAMPS_RECORD_CREATED_OFFSET: usize = offset_of!(FileTimestampsRecord, created);
+pub const FILE_TIMESTAMPS_RECORD_MODIFIED_OFFSET: usize =
+    offset_of!(FileTimestampsRecord, modified);
+pub const FILE_TIMESTAMPS_RECORD_ACCESSED_OFFSET: usize =
+    offset_of!(FileTimestampsRecord, accessed);
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// Fixed-size header written at the start of a `read_dir` output buffer.
 ///
 /// The entry name bytes follow immediately after the header at `name_offset`
@@ -457,6 +487,7 @@ mod tests {
     #[test]
     fn documented_record_sizes_match_the_records() {
         use crate::fs::BlockDeviceInfoRecord;
+        use crate::fs::FileTimestampsRecord;
         use crate::fs::MountInfoRecord;
         use crate::process::ProcessSignalRecord;
         use crate::process::ProcessSpawnOptions;
@@ -467,6 +498,7 @@ mod tests {
             size_of::<FileStat>(),
             size_of::<AccessQueryRecord>(),
             size_of::<PermissionMetadataRecord>(),
+            size_of::<FileTimestampsRecord>(),
             size_of::<DirectoryEntryRecord>(),
             size_of::<MountInfoRecord>(),
             size_of::<BlockDeviceInfoRecord>(),
@@ -476,7 +508,7 @@ mod tests {
             size_of::<ProcessSpawnStringRef>(),
         );
         // The numbers a reader would look up, in the same order.
-        let documented = (16usize, 8, 12, 32, 368, 88, 48, 24, 56, 16);
+        let documented = (16usize, 8, 12, 24, 32, 368, 88, 48, 24, 56, 16);
         assert_eq!(actual, documented);
     }
     use crate::fs::ACCESS_QUERY_FLAG_BYPASSES_DISCRETIONARY_PERMISSIONS;
@@ -621,6 +653,27 @@ mod tests {
         assert_eq!(record.owner_gid, 1001);
         assert_eq!(record.mode, 0o664);
         assert_eq!(record.reserved, 0);
+    }
+
+    #[test]
+    fn file_timestamps_record_layout_matches_public_offsets() {
+        use crate::fs::FILE_TIMESTAMPS_RECORD_ACCESSED_OFFSET;
+        use crate::fs::FILE_TIMESTAMPS_RECORD_CREATED_OFFSET;
+        use crate::fs::FILE_TIMESTAMPS_RECORD_MODIFIED_OFFSET;
+        use crate::fs::FILE_TIMESTAMPS_RECORD_SIZE;
+        use crate::fs::FileTimestampsRecord;
+        let record = FileTimestampsRecord::new(1_000_000_000, 1_000_000_001, 1_000_000_002);
+        assert_eq!(FILE_TIMESTAMPS_RECORD_SIZE, 24);
+        assert_eq!(
+            FILE_TIMESTAMPS_RECORD_SIZE,
+            core::mem::size_of::<FileTimestampsRecord>()
+        );
+        assert_eq!(FILE_TIMESTAMPS_RECORD_CREATED_OFFSET, 0);
+        assert_eq!(FILE_TIMESTAMPS_RECORD_MODIFIED_OFFSET, 8);
+        assert_eq!(FILE_TIMESTAMPS_RECORD_ACCESSED_OFFSET, 16);
+        assert_eq!(record.created, 1_000_000_000);
+        assert_eq!(record.modified, 1_000_000_001);
+        assert_eq!(record.accessed, 1_000_000_002);
     }
 
     #[test]

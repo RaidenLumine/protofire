@@ -2296,21 +2296,25 @@ prints that table: `help`, `exit`, `echo`, `pwd`, `cd`, `env`, `true`, `false`,
 `test`.
 `uname -a` answers `Protofire <version> <machine>`; the hostname and the rest
 of `uname -a`'s columns wait for a session model this tree does not serve yet.
-`tree [path]` walks a directory eight levels deep and prints ASCII elbows
+`tree [-D] [path]` walks a directory eight levels deep and prints ASCII elbows
 (`|-- `, `` `-- ``) with a slash on directories and a `directories, files`
-count at the end.  The elbows are ASCII because the kernel does not decode a
+count at the end; `-D` adds each entry's modification time.  The elbows are ASCII because the kernel does not decode a
 program's bytes (RFC 0038): `WriteConsole` passes them as given and the screen
 draws one glyph per byte, its font covering `0x20` to `0x7e` only.  UTF-8 box
 characters would reach the screen as three bytes and draw three fallback
 boxes, so drawing plain text is the caller's decision, not the kernel's.
 Each row carries `[<mode> <uid>/<gid>]` before the name; `stat <path>` prints
 the same mode and `uid/gid` after the kind and size, and `ls -l` prints mode,
-`uid/gid` and size before each name.  All three read them through the separate
-`permission_metadata` syscall instead of widening the sixteen-byte stat
-record: ownership has its own ABI record, so a command that only wants a kind
-or a size still makes one syscall.  Timestamps are in
-`fs::Metadata` but no ABI record exposes them, so a `-D`-style column waits
-for a syscall addition, not a shell change.
+`uid/gid`, size and modification time before each name.  All three read
+ownership through the separate `permission_metadata` syscall instead of
+widening the sixteen-byte stat record: ownership has its own ABI record, so a
+command that only wants a kind or a size still makes one syscall.  Timestamps
+take the same shape: `FileTimestamps` (#207) returns `created`, `modified` and
+`accessed` as three epoch seconds in their own record, which the shell reads
+through `Sys::file_timestamps`.  `stat` prints all three, `ls -l` prints
+modification time, and `tree -D` adds it to each row; a zero means the backend
+stored no such time, not a 1970 date (RFC 0042).  ext4, FAT32, exFAT and a
+clocked tmpfs fill these values; the other backends report zero.
 `if`/`then`/`elif`/`else`/`fi`, `for`/`in`/`do`/`done` and
 `while`/`until`/`do`/`done` are syntax, listed after the commands; a block
 spans lines with a `> ` continuation prompt, expands `$NAME`, `$?`, `$#`,

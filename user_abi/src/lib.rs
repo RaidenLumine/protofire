@@ -60,6 +60,8 @@ pub const SYS_WRITE_DEBUG: usize = SyscallNumber::WriteDebug as usize;
 pub const SYS_WRITE_CONSOLE: usize = SyscallNumber::WriteConsole as usize;
 /// `SetDiagnosticQuiet`, whether the kernel's per-call lines are printed.
 pub const SYS_SET_DIAGNOSTIC_QUIET: usize = SyscallNumber::SetDiagnosticQuiet as usize;
+/// `FileTimestamps`, the three epoch-second times of a path.
+pub const SYS_FILE_TIMESTAMPS: usize = SyscallNumber::FileTimestamps as usize;
 /// `ListBlockDevices`, one disk the boot found.
 pub const SYS_LIST_BLOCK_DEVICES: usize = SyscallNumber::ListBlockDevices as usize;
 /// `Sync`, every mounted filesystem flushed.
@@ -119,6 +121,18 @@ pub const PERMISSION_METADATA_RECORD_OWNER_GID_OFFSET: usize =
 /// Where the mode sits.
 pub const PERMISSION_METADATA_RECORD_MODE_OFFSET: usize =
     abi::fs::PERMISSION_METADATA_RECORD_MODE_OFFSET;
+
+/// The timestamp record's size and the offsets a caller reads it with.
+pub const FILE_TIMESTAMPS_RECORD_SIZE: usize = abi::fs::FILE_TIMESTAMPS_RECORD_SIZE;
+/// Where the creation time sits.
+pub const FILE_TIMESTAMPS_RECORD_CREATED_OFFSET: usize =
+    abi::fs::FILE_TIMESTAMPS_RECORD_CREATED_OFFSET;
+/// Where the modification time sits.
+pub const FILE_TIMESTAMPS_RECORD_MODIFIED_OFFSET: usize =
+    abi::fs::FILE_TIMESTAMPS_RECORD_MODIFIED_OFFSET;
+/// Where the access time sits.
+pub const FILE_TIMESTAMPS_RECORD_ACCESSED_OFFSET: usize =
+    abi::fs::FILE_TIMESTAMPS_RECORD_ACCESSED_OFFSET;
 
 /// Where a packed record's value starts, from the record's own first byte.
 pub const XATTR_ENTRY_RECORD_VALUE_OFFSET_OFFSET: usize =
@@ -1042,6 +1056,23 @@ pub fn sys_access_query(path: usize, required: u16, record: &mut [u8]) -> usize 
 pub fn sys_permission_metadata(path: usize, record: &mut [u8]) -> usize {
     syscall6(
         SYS_PERMISSION_METADATA,
+        path,
+        record.as_mut_ptr() as usize,
+        record.len(),
+        0,
+        0,
+        0,
+    )
+}
+
+/// `file_timestamps(path, record)`: zero, with the record filled.
+///
+/// The record is the ABI's `FileTimestampsRecord`: three little-endian `u64`
+/// epoch seconds.  A zero field means the backend stored no such time.
+#[cfg(target_os = "none")]
+pub fn sys_file_timestamps(path: usize, record: &mut [u8]) -> usize {
+    syscall6(
+        SYS_FILE_TIMESTAMPS,
         path,
         record.as_mut_ptr() as usize,
         record.len(),

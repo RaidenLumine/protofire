@@ -92,6 +92,69 @@ fn stat_resolved(
     Ok(Dispatch::complete(0))
 }
 
+/// Read a path's creation, modification and access times.
+///
+/// Arguments: the path, the record, its length, then three reserved slots that
+/// must be zero.  The record is the ABI's [`fs_abi::FileTimestampsRecord`],
+/// twenty-four bytes of little-endian epoch seconds.  A zero field means the
+/// backend stored no such time, not a date in 1970.
+///
+/// This is a sibling of `stat` that keeps the sixteen-byte stat record narrow,
+/// the way `permission_metadata` keeps ownership out of it.  It reads the
+/// values stored on the medium, so it answers even on a machine with no wall
+/// clock; `GetTimeOfDay` is the wrong call for a file's mtime.
+pub fn file_timestamps(
+    table: &mut SyscallTable,
+    arguments: &mut Arguments<'_>,
+) -> Result<Dispatch> {
+    let path = arguments.path.ok_or(Error::InvalidArgument)?;
+    validate_zeroed_args(arguments.context, 3)?;
+    let resolved = table.resolve_at(fs_abi::AT_FDCWD, path, arguments.context.caller_pid)?;
+    file_timestamps_resolved(
+        table,
+        arguments.context,
+        &resolved,
+        arguments.buffer.as_deref_mut(),
+    )
+}
+
+/// The whole of a timestamp read, on a resolved path.
+fn file_timestamps_resolved(
+    table: &mut SyscallTable,
+    context: &SyscallContext,
+    resolved: &str,
+    buffer: Option<&mut [u8]>,
+) -> Result<Dispatch> {
+    // Read permission first, for the reason `stat` keeps that order: a denial
+    // and a "not found" are different answers, and the one that leaks less
+    // does not distinguish them.
+    let subject = context.identity.unwrap_or(mac::MAC_TYPE_UNLABELED);
+    mac::check_file(
+        subject,
+        resolved,
+        mac::MAC_CLASS_FILE,
+        mac::MAC_PERM_READ,
+        0,
+    )?;
+
+    let buffer = buffer.ok_or(Error::InvalidArgument)?;
+    if buffer.len() < fs_abi::FILE_TIMESTAMPS_RECORD_SIZE {
+        return Err(Error::InvalidArgument);
+    }
+
+    let namespace = table.namespace().ok_or(Error::NotFound)?;
+    let (filesystem, relative) = namespace.resolve(resolved)?;
+    let metadata = filesystem.stat(&relative)?;
+    let record = metadata.file_timestamps_record();
+    let at = fs_abi::FILE_TIMESTAMPS_RECORD_CREATED_OFFSET;
+    buffer[at..at + 8].copy_from_slice(&record.created.to_le_bytes());
+    let at = fs_abi::FILE_TIMESTAMPS_RECORD_MODIFIED_OFFSET;
+    buffer[at..at + 8].copy_from_slice(&record.modified.to_le_bytes());
+    let at = fs_abi::FILE_TIMESTAMPS_RECORD_ACCESSED_OFFSET;
+    buffer[at..at + 8].copy_from_slice(&record.accessed.to_le_bytes());
+    Ok(Dispatch::complete(0))
+}
+
 /// Read a path's ownership and mode.
 ///
 /// Arguments: the path, the record, its length, then three reserved slots that

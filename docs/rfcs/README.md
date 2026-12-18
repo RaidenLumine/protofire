@@ -118,6 +118,7 @@ its status says which of the two happened.
 <!-- rfcs-table:start -->
 | RFC | Status | Subject |
 |-----|--------|---------|
+| [0042](0042-expose-file-timestamps.md) | Implemented | Expose file timestamps to programs |
 | [0041](0041-make-the-quick-gate-the-daily-floor.md) | Implemented | Make the quick gate the daily floor |
 | [0040](0040-quiet-a-programs-diagnostics.md) | Implemented | Quiet a program's own diagnostics |
 | [0039](0039-port-the-old-shell-commands.md) | Implemented | Port the old shell's commands into a shell core |
