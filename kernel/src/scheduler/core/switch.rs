@@ -133,12 +133,19 @@ impl Scheduler {
         let mut exit_record = None;
         // Whether this exit belongs to a thread whose process survives it, and
         // which task takes the pages.  Computed **before** the mutable borrow
-        // of the task, because `surviving_thread` reads the whole table.
+        // of the task, because `surviving_thread` reads the whole table, so it
+        // cannot move into the `exiting` block below where that borrow is held.
+        // Gating it here instead still keeps the scan off every other switch:
+        // a yield or a tick never looks at `inherited_by`.
         #[cfg(target_os = "none")]
-        let inherited_by = leaving.and_then(|index| {
-            let pid = self.tasks.get(index)?.pid;
-            self.surviving_thread(index, pid)
-        });
+        let inherited_by = if exiting {
+            leaving.and_then(|index| {
+                let pid = self.tasks.get(index)?.pid;
+                self.surviving_thread(index, pid)
+            })
+        } else {
+            None
+        };
         if save
             && let Some(index) = leaving
             && let Some(task) = self.tasks.get_mut(index)
