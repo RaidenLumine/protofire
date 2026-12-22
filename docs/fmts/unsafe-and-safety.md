@@ -51,8 +51,8 @@ little else.
 
 - **MMIO and port I/O**, `read_volatile` / `write_volatile` on a device BAR,
   `in`/`out` instructions.  Found in `drivers/` and `arch/*/`.
-- **Inline assembly**, context switch, trap entry/exit, `stac`/`clac`, cache
-  and TLB maintenance.  Found in `arch/*/` and `abi/src/`.
+- **Inline assembly**, context switch, trap entry/exit, descriptor and control
+  register loads, cache and TLB maintenance.  Found in `arch/*/` and `abi/src/`.
 - **Raw pointer structures**, page-table walks, the frame bitmap, linked free
   lists, per-CPU areas.  Found in `memory/src/` and `kernel/src/devices/`.
 - **Global singleton slots**, the `install_global_unchecked` pattern (see
@@ -114,8 +114,8 @@ is then free to assume it holds:
 ```rust
 /// # Safety
 ///
-/// Must only be called after CR4.SMAP is written successfully.
-pub(crate) unsafe fn set_smap_active() {
+/// `self` must not be the installed address space.
+pub unsafe fn unmap_range(&mut self, base: usize, length: usize) -> usize {
 ```
 
 Both halves are required, and they are not interchangeable. An `unsafe fn` with
@@ -124,11 +124,12 @@ the signature instead of arguing the invariant provides no information.
 
 **Prefer a safe wrapper.** An `unsafe fn` is a last resort, the usual shape is
 an `unsafe` block *inside* a safe function that has established the precondition
-itself. `with_user_access_guard` is the model: the caller gets a safe closure API
-and never sees the `stac`/`clac` window. Expose an `unsafe fn` only when the
-precondition genuinely cannot be established at the call boundary (a layout the
-caller knows and the callee does not, an initialisation ordering the caller
-controls).
+itself. `copy_user_path` (`kernel/src/process/mod.rs`) is the model: the caller
+passes a pointer and a fixed-size stack buffer, and the function checks the
+range before it reads anything, so no caller performs a raw user-pointer read.
+Expose an `unsafe fn` only when the precondition genuinely cannot be established
+at the call boundary (a layout the caller knows and the callee does not, an
+initialisation ordering the caller controls).
 
 ### The ratchet, and the gate it became
 
@@ -194,12 +195,13 @@ the block. That promise is true of a `mov` *from* a control register and false
 of a `mov` *into* one: the write changes what every later access means, which
 is what it is for.
 
-`stac`/`clac` state the argument for EFLAGS.AC, and the rule generalises:
+A write to `cr3` states the argument for which translations later loads use,
+and the rule generalises:
 
 - **Instructions that change memory semantics omit `nomem`**, control-register
   writes (`cr0`, `cr3`, `cr4`), `wrmsr` when the register number is an argument
   (PAT, MTRR and EFER are memory-behaviour MSRs even though today's callers
-  write performance ones), `invlpg`, `invpcid`, `stac`/`clac`.
+  write performance ones), `invlpg`, `invpcid`, `sfence`, `tlbi`.
 - **Reads may claim it**, `mov` from a control register, `rdmsr`, `rdtsc`.
 - **When in doubt leave it out.** Omitting `nomem` costs scheduling freedom
   around one instruction; claiming it wrongly costs correctness, and the
@@ -261,25 +263,32 @@ the discipline:
   user-writable can change the mapping underneath you; do not cache a validated
   range across a point where the address space could have been modified.
 
-### The SMAP / PAN / SUM window
+### User-pointer access, and the window that keeps it valid
 
-x86_64 SMAP, AArch64's PAN, and RISC-V's SUM all forbid supervisor access to
-user pages unless a flag is set. The kernel does not disable these protections;
-it brackets the access instead:
+The kernel does not rely on a supervisor-access flag to keep a program's pages
+out of its own address space. It validates each pointer instead, and holds the
+address space still for the length of the call:
 
-- `with_user_access_guard` (`kernel/src/syscall/mod.rs`) is the portable
-  entry point. On host test targets it is a plain call of the closure.
-- Per architecture, the implementations live in
-  `arch/{x86_64,aarch64,riscv64}/user_access.rs`. The x86_64 version wraps
-  `stac`/`clac` in a RAII `UserAccessGuard` and tracks an `SMAP_ACTIVE` flag,
-  because those instructions raise `#UD` on hardware without SMAP.
-- **Validation happens outside the guard.** The page-table walk is a
-  kernel-internal operation and must not run with AC set. If you add a new
-  access helper, keep that ordering.
+- `user_range` (`kernel/src/address_space/mod.rs`) is the portable entry point.
+  It checks the range against the user window and, on a real machine, walks the
+  calling task's own page table page by page. A write is admitted only on a page
+  that is writable or one a fork left copy-on-write. On a host test target the
+  window check is the whole of what can be answered; the walk is the target's
+  and is exercised by a boot.
+- Every ring-3 call passes through `serve` (`kernel/src/process/mod.rs`), which
+  waits for any sibling's shootdown to finish **before** an argument is read.
+  A mapping change in a threaded process takes the opposite barrier:
+  `change_mappings` (`kernel/src/process/memory.rs`) holds the siblings' calls
+  for the length of the change, including its failure path. Together these mean
+  a range validated at the start of a call is still mapped when the call uses it.
+- **Validate once, then use the copy.** Helpers such as `copy_user_path` read a
+  user pointer into a kernel buffer after the check and hand the buffer on; no
+  code re-walks a validated range after a point where the address space could
+  have changed.
 
-Never open the window by hand around a region of code, a `stac` without a
-matching `clac` on every exit path, including the error paths, leaves the kernel
-able to read user memory for the rest of the time slice.
+If you add a helper that touches a user pointer, route it through `user_range`
+and place it behind `serve`, rather than opening a privileged access window by
+hand. There is no `stac`/`clac` guard in this tree to place it behind.
 
 ---
 
@@ -381,8 +390,8 @@ For every `unsafe` block in the diff:
 - [ ] No `panic!`/`unwrap` reachable on external input.
 - [ ] A boot refusal (if any) follows §9's shape: it prints the machine's
       answer, names the range, and lives only in the boot path.
-- [ ] User memory is validated through the `user_memory` helpers, with
-      validation outside the SMAP/PAN/SUM guard.
+- [ ] User pointers are checked with `user_range` and used behind `serve`'s
+      shootdown barrier, not re-read after the address space could change.
 - [ ] MMIO accesses are volatile, correctly sized, and ordered where required.
 - [ ] No configuration gained an undocumented block
       (`cargo check --workspace-unsafe-comments`).

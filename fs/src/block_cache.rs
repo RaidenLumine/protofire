@@ -77,7 +77,7 @@ pub const WRITE_BACK_AGE_TICKS: u64 = 600;
 
 /// Maximum number of cached blocks.  Increased from 64 to 512 to reduce
 /// eviction pressure under the write-back model, at a cost of 256 KiB of
-/// heap (512 × 512 bytes).  This is ~1.6% of the 16 MiB kernel heap.
+/// heap (512 × 512 bytes).  This is ~0.4% of the 64 MiB kernel heap.
 const CACHE_CAPACITY: usize = 512;
 
 /// Most blocks one read-ahead request covers.  The scratch buffer that holds
