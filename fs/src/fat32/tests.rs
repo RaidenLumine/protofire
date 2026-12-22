@@ -294,6 +294,34 @@ fn a_truncated_file_reads_nothing_past_its_new_end() {
     assert_eq!(&buffer[..read], b"all ", "and nothing past the new end");
 }
 
+/// A length a FAT32 entry cannot hold is refused before any allocation.
+///
+/// Casting `u64::MAX` to `u32` would make it a legal-looking 4 GiB length,
+/// and the extend path would try to allocate that many zero bytes first.
+/// The file and its on-disk entry must stay as they were.
+#[test]
+fn a_set_len_past_u32_max_does_not_change_the_file() {
+    use abi::Error;
+
+    let volume = mounted();
+    let node = volume.create_file("/cut.txt").expect("a create");
+    node.write(0, b"seed").expect("a write");
+
+    for huge in [u64::MAX, u32::MAX as u64 + 1] {
+        let result = node.set_len(huge);
+        assert!(matches!(result, Err(Error::InvalidArgument)));
+    }
+    assert_eq!(node.size(), 4);
+
+    let mut buffer = [0_u8; 8];
+    let read = node.read(0, &mut buffer).expect("a read");
+    assert_eq!(
+        &buffer[..read],
+        b"seed",
+        "the refused lengths left no bytes"
+    );
+}
+
 /// The driver reads a volume `mkfs.vfat` made, and writes it back.
 ///
 /// Every other test here mounts [`build_writable_image`], so the reader and

@@ -173,6 +173,28 @@ fn a_write_at_u64_max_does_not_change_the_file() {
     assert_eq!(&buf[..n], b"seed", "the refused write left no bytes");
 }
 
+/// A length no `Vec` can hold is refused before `resize` allocates it.
+///
+/// The extend path resizes one buffer to the whole new length, so a caller
+/// value past `isize::MAX` would abort the kernel rather than return.  The
+/// file and its stream entry must stay as they were.
+#[test]
+fn a_set_len_past_isize_max_does_not_change_the_file() {
+    use abi::Error;
+
+    let volume = mounted();
+    let vnode = volume.create_file("/cut.txt").expect("create_file");
+    vnode.write(0, b"seed").expect("write");
+
+    let result = vnode.set_len(u64::MAX);
+    assert!(matches!(result, Err(Error::InvalidArgument)));
+    assert_eq!(vnode.size(), 4);
+
+    let mut buf = [0u8; 8];
+    let n = vnode.read(0, &mut buf).expect("read");
+    assert_eq!(&buf[..n], b"seed", "the refused length left no bytes");
+}
+
 /// A directory created and found through the lookup.
 #[test]
 fn a_directory_created_and_found() {

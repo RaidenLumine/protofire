@@ -570,6 +570,14 @@ impl VNode for ExfatVNode {
             return Ok(());
         }
 
+        // `data.resize` allocates the whole new length at once.  A caller
+        // value past `isize::MAX` cannot name a Vec at all, and would abort
+        // the kernel here rather than return an error.  This is the same
+        // bound the `write` path applies to its end offset.
+        if length > isize::MAX as u64 {
+            return Err(Error::InvalidArgument);
+        }
+
         let mut data = if current_size > 0 && self.first_cluster >= FIRST_DATA_CLUSTER {
             fs.read_file_data(self.first_cluster, current_size, no_fat_chain)?
         } else {

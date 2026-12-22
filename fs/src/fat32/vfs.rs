@@ -559,6 +559,13 @@ impl VNode for FatVNode {
             return Err(Error::InvalidArgument);
         }
 
+        // A FAT32 file length is 32 bits.  Casting a larger caller value to
+        // `u32` would wrap it into a legal-looking size and make the extend
+        // path allocate gigabytes before the write rejects it.  Refuse the
+        // value here, the same bound `write` applies to the end offset.
+        if length > u32::MAX as u64 {
+            return Err(Error::InvalidArgument);
+        }
         let length = length as u32;
         let mut fs = self.fs.lock();
         let current_size = self.file_size.load(Ordering::Relaxed);
