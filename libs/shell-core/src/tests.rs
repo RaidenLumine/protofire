@@ -532,11 +532,13 @@ impl Sys for FakeSys {
 }
 
 fn run_with(sys: &FakeSys, history: &mut History, line: &[u8]) -> bool {
+    let mut records = crate::records::RecordBus::new();
     let mut ctx = Context {
         sys,
         history,
         input: None,
         output: Output::Console,
+        records: &mut records,
     };
     crate::eval::run_line(&mut ctx, line)
 }
@@ -1141,4 +1143,154 @@ fn help_prints_the_table() {
         names.push(command.name());
         assert!(!command.summary.is_empty());
     }
+}
+
+/// `ls --records` carries a record set through the pipe's structured channel,
+/// and the record operators filter, project, sort, count and format it.
+#[test]
+fn structured_pipeline_filters_projects_sorts_and_formats() {
+    use crate::records::Cell;
+
+    let sys = FakeSys::new();
+    sys.add_dir(b"/tmp/data");
+    sys.add_file(b"/tmp/data/a.txt", b"1234567890");
+    sys.add_file(b"/tmp/data/b.txt", b"12345");
+    sys.add_dir(b"/tmp/data/sub");
+
+    // Standalone, the flag renders a table so it reads the same at a terminal.
+    assert!(run(&sys, "ls --records /tmp/data"));
+    let out = sys.take_output();
+    assert!(
+        out.starts_with("name "),
+        "standalone renders a table: {out}"
+    );
+    assert!(out.contains("a.txt"));
+
+    assert!(run(&sys, "ls --records /tmp/data | where size gt 6"));
+    let out = sys.take_output();
+    assert!(out.starts_with("name "), "header row present: {out}");
+    assert!(out.contains("a.txt"), "entry above the threshold kept");
+    assert!(!out.contains("b.txt"), "entry below the threshold dropped");
+    assert!(!out.contains("sub"), "zero-byte directory is dropped");
+
+    assert!(run(&sys, "ls --records /tmp/data | select name,size"));
+    let out = sys.take_output();
+    assert!(out.starts_with("name "), "projection keeps its own header");
+    assert!(out.contains("a.txt"));
+    assert!(!out.contains("kind"), "unselected column is gone");
+
+    assert!(run(&sys, "ls --records /tmp/data | sort -r size"));
+    let out = sys.take_output();
+    let big = out.find("a.txt").expect("a.txt present");
+    let small = out.find("b.txt").expect("b.txt present");
+    assert!(
+        big < small,
+        "reverse sort puts the larger size first:\n{out}"
+    );
+
+    assert!(run(&sys, "ls --records /tmp/data | count"));
+    assert_eq!(sys.take_output(), "count\n3\n");
+
+    assert!(run(&sys, "ls --records /tmp/data | format csv"));
+    let out = sys.take_output();
+    assert!(out.starts_with("name,kind,size\n"));
+    assert!(out.contains("a.txt,file,10\n"));
+
+    // The record values really are typed: the size of the selected row is a
+    // number, not the text the table printed.
+    let mut set = crate::records::RecordSet::new(&crate::records::ENTRY_SCHEMA);
+    set.push_row(&[Cell::Text(b"a.txt"), Cell::Text(b"file"), Cell::Uint(10)])
+        .unwrap();
+    assert_eq!(
+        crate::records::where_filter(&set, "size", crate::records::CompareOp::Gt, b"9")
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+/// A record operator refuses text input instead of inventing columns.
+#[test]
+fn structured_operators_refuse_text_input() {
+    let sys = FakeSys::new();
+    assert!(!run(&sys, "where size gt 6"));
+    assert_eq!(sys.take_output(), "shell: where needs structured input\n");
+    assert!(!run(&sys, "count"));
+    assert_eq!(sys.take_output(), "shell: count needs structured input\n");
+}
+
+/// A chain carries records from stage to stage without rendering a table
+/// between the operators, and the last stage renders once.
+#[test]
+fn a_structured_chain_carries_records_through_every_stage() {
+    let sys = FakeSys::new();
+    sys.add_dir(b"/tmp/data");
+    sys.add_file(b"/tmp/data/a.txt", b"1234567890");
+    sys.add_file(b"/tmp/data/b.txt", b"12345");
+    sys.add_dir(b"/tmp/data/sub");
+
+    assert!(run(
+        &sys,
+        "ls --records /tmp/data | where kind eq file | sort -r name | select name"
+    ));
+    let out = sys.take_output();
+    assert!(
+        out.starts_with("name\n"),
+        "only the projected column: {out}"
+    );
+    assert!(!out.contains("kind"), "the dropped columns never return");
+    let b = out.find("b.txt").expect("b.txt present");
+    let a = out.find("a.txt").expect("a.txt present");
+    assert!(b < a, "reverse name sort puts b.txt first:\n{out}");
+
+    assert!(run(
+        &sys,
+        "ls --records /tmp/data | where size gt 0 | count"
+    ));
+    assert_eq!(sys.take_output(), "count\n2\n");
+
+    assert!(run(
+        &sys,
+        "ls --records /tmp/data | where size gt 6 | format json"
+    ));
+    let out = sys.take_output();
+    assert_eq!(
+        out,
+        "[{\"name\":\"a.txt\",\"kind\":\"file\",\"size\":10}]\n"
+    );
+}
+
+/// `ls --json` and `ls --csv` are text outputs, so a text pipe downstream
+/// still works; `ls --records` ahead of a text consumer renders its table
+/// rather than leaving the pipe empty.
+#[test]
+fn json_and_csv_are_text_outputs_and_text_consumers_still_see_bytes() {
+    let sys = FakeSys::new();
+    sys.add_dir(b"/tmp/data");
+    sys.add_file(b"/tmp/data/a.txt", b"1234567890");
+    sys.add_file(b"/tmp/data/b.txt", b"12345");
+
+    assert!(run(&sys, "ls --json /tmp/data"));
+    let out = sys.take_output();
+    assert!(out.starts_with("[{\"name\":\""), "json array: {out}");
+    assert!(out.contains("\"name\":\"a.txt\""));
+    assert!(out.contains("\"size\":10"));
+
+    assert!(run(&sys, "ls --csv /tmp/data"));
+    let out = sys.take_output();
+    assert!(out.starts_with("name,kind,size\n"));
+    assert!(out.contains("a.txt,file,10\n"));
+
+    assert!(run(&sys, "ls --records /tmp/data | grep a.txt"));
+    let out = sys.take_output();
+    assert!(out.contains("a.txt"), "the table reached grep: {out}");
+    assert!(!out.contains("b.txt"), "grep filtered the bytes: {out}");
+}
+
+/// A text chain of three stages splits the bytes across two pipes.
+#[test]
+fn a_three_stage_byte_pipe_carries_bytes_between_stages() {
+    let sys = FakeSys::new();
+    assert!(run(&sys, "echo piped | cat | cat"));
+    assert_eq!(sys.take_output(), "piped\n");
 }

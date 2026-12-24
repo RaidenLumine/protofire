@@ -332,11 +332,13 @@ fn run_serial_shell() {
         if crate::language::needs_continuation(crate::language::block_bytes()) {
             continue;
         }
+        let mut records = shell_core::records::RecordBus::new();
         let mut ctx = shell_core::context::Context {
             sys: &sys,
             history: &mut history,
             input: None,
             output: shell_core::sys::Output::Console,
+            records: &mut records,
         };
         let status = shell_core::eval::run_line(&mut ctx, crate::language::block_bytes());
         drop(ctx);
@@ -453,11 +455,13 @@ fn run_commands(first: Option<u8>) {
                 // it runs, because a command that exits (`exit`) never comes
                 // back to record it.
                 history.remember(&line[..filled]);
+                let mut records = shell_core::records::RecordBus::new();
                 let mut ctx = shell_core::context::Context {
                     sys: &sys,
                     history: &mut history,
                     input: None,
                     output: shell_core::sys::Output::Console,
+                    records: &mut records,
                 };
                 shell_core::eval::run_line(&mut ctx, &line[..filled]);
                 filled = 0;

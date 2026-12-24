@@ -20,6 +20,7 @@
 //! than copying it.
 
 use crate::history::History;
+use crate::records::RecordBus;
 use crate::sys::Output;
 use crate::sys::Sys;
 
@@ -33,6 +34,8 @@ pub struct Context<'a> {
     pub input: Option<usize>,
     /// Where this command's bytes go.
     pub output: Output,
+    /// The structured channel a pipe carries beside its bytes.
+    pub records: &'a mut RecordBus,
 }
 
 impl<'a> Context<'a> {
@@ -82,6 +85,7 @@ impl<'a> Context<'a> {
             history: &mut *self.history,
             input,
             output,
+            records: &mut *self.records,
         }
     }
 }

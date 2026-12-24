@@ -19,8 +19,20 @@
 //! command against a fake filesystem and read the exact bytes it printed.
 
 use alloc::vec;
+use alloc::vec::Vec;
 
 use crate::context::Context;
+use crate::records::Cell;
+use crate::records::ENTRY_SCHEMA;
+use crate::records::RecordSet;
+use crate::records::count_rows;
+use crate::records::format_csv;
+use crate::records::format_json;
+use crate::records::format_table;
+use crate::records::parse_compare_op;
+use crate::records::select_fields;
+use crate::records::sort_rows;
+use crate::records::where_filter;
 use crate::sys::FileKind;
 use crate::sys::Permission;
 use crate::sys::ProcessInfo;
@@ -122,8 +134,8 @@ pub static COMMANDS: &[Command] = &[
         run: |ctx, argv| CmdResult::from_bool(false_(ctx, argv)),
     },
     Command {
-        usage: "ls [-al] [path]",
-        summary: "list a directory, with -l adding owner and mode",
+        usage: "ls [-al] [--records|--csv|--json] [path]",
+        summary: "list a directory, -l adding owner and mode, --json structured",
         run: |ctx, argv| CmdResult::from_bool(ls(ctx, argv)),
     },
     Command {
@@ -185,6 +197,26 @@ pub static COMMANDS: &[Command] = &[
         usage: "sort [-ru] [path]",
         summary: "a text's lines in order",
         run: |ctx, argv| CmdResult::from_bool(sort(ctx, argv)),
+    },
+    Command {
+        usage: "where <field> <op> <value>",
+        summary: "keep the structured rows a comparison holds",
+        run: |ctx, argv| CmdResult::from_bool(where_(ctx, argv)),
+    },
+    Command {
+        usage: "select <fields>",
+        summary: "keep only the named structured fields",
+        run: |ctx, argv| CmdResult::from_bool(select_(ctx, argv)),
+    },
+    Command {
+        usage: "count",
+        summary: "count the structured rows",
+        run: |ctx, argv| CmdResult::from_bool(count(ctx, argv)),
+    },
+    Command {
+        usage: "format <table|csv|json>",
+        summary: "render structured rows as text",
+        run: |ctx, argv| CmdResult::from_bool(format(ctx, argv)),
     },
     Command {
         usage: "uniq [-c] [path]",
@@ -445,20 +477,44 @@ fn false_(_ctx: &mut Context<'_>, _argv: &[&[u8]]) -> bool {
     false
 }
 
+/// Which text form a `ls` flag asks for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ListRender {
+    /// Text rows, or records on the pipe's structured channel when the next
+    /// stage reads them.
+    Records,
+    Csv,
+    Json,
+}
+
 /// `ls`: the entries of each path, or of the current directory.
 ///
 /// `-a` is accepted but changes nothing: this shell already lists dot
 /// entries.  `-l` adds mode, owner, size and modification time, from the same
-/// records `stat` and `tree` read.  `--` ends the options so a path beginning
-/// with `-` stays a path.
+/// records `stat` and `tree` read.  `--records` builds the entry rows, and
+/// `--csv`/`--json` render those rows as machine-readable text.  `--` ends
+/// the options so a path beginning with `-` stays a path.
 fn ls(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     let mut worked = true;
     let mut listed = false;
     let mut long = false;
+    let mut render: Option<ListRender> = None;
     let mut options = true;
     for path in argv.iter().skip(1) {
         if options && **path == *b"--" {
             options = false;
+            continue;
+        }
+        if options && **path == *b"--records" {
+            render = Some(ListRender::Records);
+            continue;
+        }
+        if options && **path == *b"--csv" {
+            render = Some(ListRender::Csv);
+            continue;
+        }
+        if options && **path == *b"--json" {
+            render = Some(ListRender::Json);
             continue;
         }
         if options && path.len() > 1 && path[0] == b'-' {
@@ -479,7 +535,9 @@ fn ls(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
             return false;
         }
         listed = true;
-        let done = if long {
+        let done = if let Some(form) = render {
+            list_directory_records(ctx, path, form)
+        } else if long {
             list_directory_long(ctx, path)
         } else {
             list_directory(ctx, path)
@@ -489,7 +547,9 @@ fn ls(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
         }
     }
     if !listed {
-        worked = if long {
+        worked = if let Some(form) = render {
+            list_directory_records(ctx, b".", form)
+        } else if long {
             list_directory_long(ctx, b".")
         } else {
             list_directory(ctx, b".")
@@ -992,6 +1052,37 @@ fn lines_of(text: &Text, spans: &mut [(u16, u16); 48]) -> usize {
 
 /// `sort`: a text's lines in ascending byte order.
 fn sort(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
+    if let Some(set) = ctx.records.take() {
+        let mut reverse = false;
+        let mut field: Option<&[u8]> = None;
+        for word in argv.iter().skip(1) {
+            if **word == *b"-r" {
+                reverse = true;
+            } else if field.is_none() {
+                field = Some(*word);
+            }
+        }
+        let Some(field) = field else {
+            ctx.out(b"shell: sort: needs a field\n");
+            return false;
+        };
+        let Ok(field) = core::str::from_utf8(field) else {
+            ctx.out(b"shell: sort: field name is not text\n");
+            return false;
+        };
+        return match sort_rows(&set, field, reverse) {
+            Ok(sorted) => {
+                emit_records(ctx, sorted);
+                true
+            }
+            Err(message) => {
+                ctx.out(b"shell: sort: ");
+                ctx.out(message.as_bytes());
+                ctx.out(b"\n");
+                false
+            }
+        };
+    }
     const ORDER: &[u8] = b"ru";
     let Some((mask, at)) = parse_short_flags(ctx, argv, ORDER, b"sort") else {
         return false;
@@ -2547,4 +2638,207 @@ fn list_directory_long(ctx: &Context<'_>, path: &[u8]) -> bool {
         ctx.out(b"\n");
         index += 1;
     }
+}
+
+/// `ls --records`: one structured row per entry, with name, kind and size.
+///
+/// In a pipe whose next stage reads records the set goes on the context's
+/// record channel, so the next command takes it without text ever being
+/// rendered.  Otherwise it is rendered as a table, or as the machine form
+/// `--csv`/`--json` named, so the same flag reads the same at a terminal.
+fn list_directory_records(ctx: &mut Context<'_>, path: &[u8], form: ListRender) -> bool {
+    let mut name = [0u8; 64];
+    let mut full = [0u8; PATH_BYTES];
+    if path.len() >= full.len() {
+        ctx.out(b"shell: path too long\n");
+        return false;
+    }
+    full[..path.len()].copy_from_slice(path);
+    let mut base = path.len();
+    if base > 0 && full[base - 1] != b'/' {
+        full[base] = b'/';
+        base += 1;
+    }
+    let mut set = RecordSet::new(&ENTRY_SCHEMA);
+    let mut index = 0usize;
+    loop {
+        let (length, kind) = match ctx.sys.read_dir(path, index, &mut name) {
+            ReadDir::Entry { len, kind } => (len, kind),
+            ReadDir::End | ReadDir::NotFound => break,
+            ReadDir::Error => {
+                ctx.out(b"shell: cannot list ");
+                ctx.out(path);
+                ctx.out(b"\n");
+                return false;
+            }
+        };
+        let take = length.min(full.len().saturating_sub(base + 1));
+        full[base..base + take].copy_from_slice(&name[..take]);
+        let entry = &full[..base + take];
+        let size = ctx
+            .sys
+            .stat(entry)
+            .map(|stat| stat.size as u64)
+            .unwrap_or(0);
+        let row = [
+            Cell::Text(&name[..length]),
+            Cell::Text(crate::records::kind_name(kind)),
+            Cell::Uint(size),
+        ];
+        if let Err(message) = set.push_row(&row) {
+            ctx.out(b"shell: ls: ");
+            ctx.out(message.as_bytes());
+            ctx.out(b"\n");
+            return false;
+        }
+        index += 1;
+    }
+    match form {
+        ListRender::Csv => {
+            let out = format_csv(&set);
+            ctx.out(&out);
+        }
+        ListRender::Json => {
+            let out = format_json(&set);
+            ctx.out(&out);
+        }
+        ListRender::Records => {
+            if ctx.records.piped() && ctx.records.next_structured() {
+                ctx.records.put(set);
+            } else {
+                let out = format_table(&set);
+                ctx.out(&out);
+            }
+        }
+    }
+    true
+}
+
+/// The structured rows a record operator consumes, or a diagnostic naming
+/// the command that needed them.
+fn structured_input(ctx: &mut Context<'_>, command: &[u8]) -> Option<RecordSet> {
+    match ctx.records.take() {
+        Some(set) => Some(set),
+        None => {
+            ctx.out(b"shell: ");
+            ctx.out(command);
+            ctx.out(b" needs structured input\n");
+            None
+        }
+    }
+}
+
+/// Hand a record operator's result to the next stage that reads records, or
+/// render it as a table when this stage ends the line.
+fn emit_records(ctx: &mut Context<'_>, set: RecordSet) {
+    if ctx.records.next_structured() {
+        ctx.records.put(set);
+    } else {
+        let out = format_table(&set);
+        ctx.out(&out);
+    }
+}
+
+/// `where <field> <op> <value>`: keep the rows one comparison holds.
+fn where_(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
+    let Some(set) = structured_input(ctx, b"where") else {
+        return false;
+    };
+    let (Some(field), Some(op_token), Some(literal)) = (argv.get(1), argv.get(2), argv.get(3))
+    else {
+        ctx.out(b"shell: usage: where <field> <op> <value>\n");
+        return false;
+    };
+    let Ok(field) = core::str::from_utf8(field) else {
+        ctx.out(b"shell: where: field name is not text\n");
+        return false;
+    };
+    let Some(op) = parse_compare_op(op_token) else {
+        ctx.out(b"shell: where: unknown operator: ");
+        ctx.out(op_token);
+        ctx.out(b"\n");
+        return false;
+    };
+    match where_filter(&set, field, op, literal) {
+        Ok(filtered) => {
+            emit_records(ctx, filtered);
+            true
+        }
+        Err(message) => {
+            ctx.out(b"shell: where: ");
+            ctx.out(message.as_bytes());
+            ctx.out(b"\n");
+            false
+        }
+    }
+}
+
+/// `select <field>[,<field>...]`: project the named fields in order.
+fn select_(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
+    let Some(set) = structured_input(ctx, b"select") else {
+        return false;
+    };
+    if argv.len() < 2 {
+        ctx.out(b"shell: usage: select <field>[,<field>...]\n");
+        return false;
+    }
+    let mut names = Vec::new();
+    for word in argv.iter().skip(1) {
+        let Ok(text) = core::str::from_utf8(word) else {
+            ctx.out(b"shell: select: field name is not text\n");
+            return false;
+        };
+        for name in text.split(',') {
+            if !name.is_empty() {
+                names.push(name);
+            }
+        }
+    }
+    if names.is_empty() {
+        ctx.out(b"shell: select needs a field\n");
+        return false;
+    }
+    match select_fields(&set, &names) {
+        Ok(projected) => {
+            emit_records(ctx, projected);
+            true
+        }
+        Err(message) => {
+            ctx.out(b"shell: select: ");
+            ctx.out(message.as_bytes());
+            ctx.out(b"\n");
+            false
+        }
+    }
+}
+
+/// `count`: the number of structured rows, as one row.
+fn count(ctx: &mut Context<'_>, _argv: &[&[u8]]) -> bool {
+    let Some(set) = structured_input(ctx, b"count") else {
+        return false;
+    };
+    let counted = count_rows(&set);
+    emit_records(ctx, counted);
+    true
+}
+
+/// `format <table|csv|json>`: render structured rows as text.
+fn format(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
+    let Some(set) = structured_input(ctx, b"format") else {
+        return false;
+    };
+    let kind = argv.get(1).copied().unwrap_or(b"table");
+    let out = match kind {
+        b"table" => format_table(&set),
+        b"csv" => format_csv(&set),
+        b"json" => format_json(&set),
+        _ => {
+            ctx.out(b"shell: format: unknown kind: ");
+            ctx.out(kind);
+            ctx.out(b"\n");
+            return false;
+        }
+    };
+    ctx.out(&out);
+    true
 }

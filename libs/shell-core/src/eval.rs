@@ -639,12 +639,14 @@ fn run_segment(ctx: &mut Context<'_>, line: &[u8]) -> bool {
     if line.is_empty() {
         return true;
     }
-    if let Ok(Some((left_line, right_line))) = crate::line::split_pipe(line) {
-        return run_pipe(ctx, left_line, right_line);
-    } else if let Err(error) = crate::line::split_pipe(line) {
-        ctx.out(error.message());
-        ctx.out(b"\n");
-        return false;
+    match crate::line::split_pipe(line) {
+        Ok(Some(stages)) => return run_pipe(ctx, &stages),
+        Ok(None) => {}
+        Err(error) => {
+            ctx.out(error.message());
+            ctx.out(b"\n");
+            return false;
+        }
     }
 
     let mut words = [0u8; crate::line::WORDS_BYTES];
@@ -717,74 +719,92 @@ fn run_segment(ctx: &mut Context<'_>, line: &[u8]) -> bool {
     worked
 }
 
-/// Run a line that named a `|`: the left command's output becomes the right
-/// command's input.
-fn run_pipe(ctx: &mut Context<'_>, left_line: &[u8], right_line: &[u8]) -> bool {
-    let mut left_words = [0u8; crate::line::WORDS_BYTES];
-    let mut left_path = [0u8; PATH_BYTES];
-    let mut right_words = [0u8; crate::line::WORDS_BYTES];
-    let mut right_path = [0u8; PATH_BYTES];
-    let (left, right) = match (
-        crate::line::parse(left_line, &mut left_words, &mut left_path),
-        crate::line::parse(right_line, &mut right_words, &mut right_path),
-    ) {
-        (Ok(left), Ok(right)) => (left, right),
-        (Err(error), _) | (_, Err(error)) => {
-            ctx.out(error.message());
-            ctx.out(b"\n");
-            return false;
-        }
-    };
-    if !left.output.is_empty()
-        || !left.input.is_empty()
-        || !right.output.is_empty()
-        || !right.input.is_empty()
-    {
-        ctx.out(b"shell: a pipe carries a command, and a redirection names another\n");
-        return false;
-    }
-    let (left_spans, left_argc) =
-        match crate::line::tokenize(&left_line[..left.command_end], &mut left_words) {
-            Ok(answer) => answer,
-            Err(error) => {
-                ctx.out(error.message());
-                ctx.out(b"\n");
-                return false;
-            }
-        };
-    let (right_spans, right_argc) =
-        match crate::line::tokenize(&right_line[..right.command_end], &mut right_words) {
-            Ok(answer) => answer,
-            Err(error) => {
-                ctx.out(error.message());
-                ctx.out(b"\n");
-                return false;
-            }
-        };
-    let mut left_argv: [&[u8]; crate::line::MAX_ARGV] = [&[]; crate::line::MAX_ARGV];
-    let mut right_argv: [&[u8]; crate::line::MAX_ARGV] = [&[]; crate::line::MAX_ARGV];
-    for index in 0..left_argc {
-        left_argv[index] = &left_words[left_spans[index].clone()];
-    }
-    for index in 0..right_argc {
-        right_argv[index] = &right_words[right_spans[index].clone()];
-    }
-
-    let Some((read_end, write_end)) = ctx.sys.pipe() else {
-        ctx.out(b"shell: cannot make a pipe\n");
-        return false;
-    };
-    {
-        let mut left_ctx = ctx.child(None, Output::Descriptor(write_end));
-        crate::commands::dispatch(&mut left_ctx, &left_argv[..left_argc]);
-    }
-    ctx.sys.close(write_end);
-
+/// Run a line that named one or more `|`s: each stage's output becomes the
+/// next stage's input, and records ride the context's structured channel
+/// beside the bytes when the next stage reads them.
+fn run_pipe(ctx: &mut Context<'_>, stages: &[&[u8]]) -> bool {
+    ctx.records.begin_pipe();
     let output = ctx.output;
-    let worked = {
-        let mut right_ctx = ctx.child(Some(read_end), output);
-        crate::commands::dispatch(&mut right_ctx, &right_argv[..right_argc]).succeeded()
-    };
-    ctx.sys.close(read_end);
+    let mut input: Option<usize> = None;
+    let mut worked = true;
+    for (index, stage) in stages.iter().enumerate() {
+        let stage = *stage;
+        let last = index + 1 == stages.len();
+        let mut words = [0u8; crate::line::WORDS_BYTES];
+        let mut path = [0u8; PATH_BYTES];
+        let parsed = match crate::line::parse(stage, &mut words, &mut path) {
+            Ok(parsed) => parsed,
+            Err(error) => {
+                ctx.out(error.message());
+                ctx.out(b"\n");
+                worked = false;
+                break;
+            }
+        };
+        if !parsed.output.is_empty() || !parsed.input.is_empty() {
+            ctx.out(b"shell: a pipe carries a command, and a redirection names another\n");
+            worked = false;
+            break;
+        }
+        let (spans, argc) = match crate::line::tokenize(&stage[..parsed.command_end], &mut words) {
+            Ok(answer) => answer,
+            Err(error) => {
+                ctx.out(error.message());
+                ctx.out(b"\n");
+                worked = false;
+                break;
+            }
+        };
+        let mut argv: [&[u8]; crate::line::MAX_ARGV] = [&[]; crate::line::MAX_ARGV];
+        for at in 0..argc {
+            argv[at] = &words[spans[at].clone()];
+        }
+        let next_structured = !last && next_stage_reads_records(stages[index + 1]);
+        ctx.records.set_next_structured(next_structured);
+        let (stage_input, stage_output, next_read) = if last {
+            (input, output, None)
+        } else {
+            let Some((read_end, write_end)) = ctx.sys.pipe() else {
+                ctx.out(b"shell: cannot make a pipe\n");
+                worked = false;
+                break;
+            };
+            (input, Output::Descriptor(write_end), Some(read_end))
+        };
+        worked = {
+            let mut child = ctx.child(stage_input, stage_output);
+            crate::commands::dispatch(&mut child, &argv[..argc]).succeeded()
+        };
+        if let Output::Descriptor(write_end) = stage_output {
+            ctx.sys.close(write_end);
+        }
+        if let Some(read_end) = input {
+            ctx.sys.close(read_end);
+        }
+        input = next_read;
+    }
+    if let Some(read_end) = input {
+        ctx.sys.close(read_end);
+    }
+    ctx.records.end_pipe();
     worked
+}
+
+/// Whether a stage's command reads the structured channel instead of bytes.
+///
+/// These are the commands that take a record set from the context; every
+/// other command reads its input descriptor, so a record producer before one
+/// of them renders text rather than leaving the pipe empty.
+fn next_stage_reads_records(stage: &[u8]) -> bool {
+    let mut words = [0u8; crate::line::WORDS_BYTES];
+    let Ok((spans, argc)) = crate::line::tokenize(stage, &mut words) else {
+        return false;
+    };
+    if argc == 0 {
+        return false;
+    }
+    matches!(
+        &words[spans[0].clone()],
+        b"where" | b"select" | b"count" | b"format" | b"sort"
+    )
 }

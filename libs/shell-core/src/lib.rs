@@ -34,6 +34,7 @@ pub mod glob;
 pub mod history;
 pub mod language;
 pub mod line;
+pub mod records;
 pub mod sys;
 
 #[cfg(test)]

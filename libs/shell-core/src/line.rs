@@ -42,6 +42,8 @@
 //! was lost.  A quote that changes nothing would be a syntax, not a fix, which
 //! is why the gate types exactly that line.
 
+use alloc::vec::Vec;
+
 /// The longest a dequoted line may be, in bytes.
 ///
 /// One line's worth, because dequoting only ever removes bytes: what it writes
@@ -61,8 +63,6 @@ pub enum Error {
     TwoOfAKind,
     /// A `|` with a command missing on one side of it.
     EmptyPipe,
-    /// A second `|`, which is a chain this shell does not run.
-    PipeChain,
     /// A dequoted run longer than the buffer it was read into.
     TooLong,
 }
@@ -79,7 +79,6 @@ impl Error {
             Self::EmptyRedirect => b"shell: a redirection needs a path",
             Self::TwoOfAKind => b"shell: one < and one > is the most a line carries",
             Self::EmptyPipe => b"shell: a pipe needs a command on both sides",
-            Self::PipeChain => b"shell: one | is the most a line carries",
             Self::TooLong => b"shell: line too long",
         }
     }
@@ -279,39 +278,54 @@ pub fn parse(line: &[u8], words: &mut [u8], path: &mut [u8]) -> Result<Parsed, E
     })
 }
 
-/// The two command lines a pipe splits a line into.
-pub type PipeSides<'a> = (&'a [u8], &'a [u8]);
-
-/// Split a line at its unquoted `|`, answering the two command lines.
+/// Split a line at its unquoted `|`s, answering every command stage in order.
 ///
-/// A pipe is one command's output becoming another command's input, and the
+/// A pipe is one command's output becoming the next command's input, and the
 /// split is quote-aware by the same [`find`] the redirections walk through: a
 /// `|` inside quotes is a character the argument carries, which is what makes
 /// `echo "a | b"` a print and not a pipe.  `None` is a line with no pipe in it,
 /// which is the common case and the one every line before this function took.
-pub fn split_pipe(line: &[u8]) -> Result<Option<PipeSides<'_>>, Error> {
-    let Some(at) = find(line, b'|') else {
+/// Each stage is trimmed of the spaces around its pipe, so `a|b` and `a | b`
+/// are the same two commands.  A pipe with a command missing on either side is
+/// refused rather than skipped.
+pub fn split_pipe(line: &[u8]) -> Result<Option<Vec<&[u8]>>, Error> {
+    if find(line, b'|').is_none() {
         return Ok(None);
-    };
-    let mut left_end = at;
-    while left_end > 0 && line[left_end - 1] == b' ' {
-        left_end -= 1;
     }
-    let mut right_start = at + 1;
-    while right_start < line.len() && line[right_start] == b' ' {
-        right_start += 1;
+    let mut stages = Vec::new();
+    let mut rest = line;
+    loop {
+        match find(rest, b'|') {
+            None => {
+                let last = trim_trailing_spaces(rest);
+                if last.is_empty() {
+                    return Err(Error::EmptyPipe);
+                }
+                stages.push(last);
+                return Ok(Some(stages));
+            }
+            Some(at) => {
+                let stage = trim_trailing_spaces(&rest[..at]);
+                let mut next_start = at + 1;
+                while next_start < rest.len() && rest[next_start] == b' ' {
+                    next_start += 1;
+                }
+                if stage.is_empty() || next_start == rest.len() {
+                    return Err(Error::EmptyPipe);
+                }
+                stages.push(stage);
+                rest = &rest[next_start..];
+            }
+        }
     }
-    if left_end == 0 || right_start == line.len() {
-        return Err(Error::EmptyPipe);
+}
+
+fn trim_trailing_spaces(line: &[u8]) -> &[u8] {
+    let mut end = line.len();
+    while end > 0 && line[end - 1] == b' ' {
+        end -= 1;
     }
-    let right = &line[right_start..];
-    // One pipe per line.  A second `|` would make the right side's argument
-    // carry a command this shell never runs, which is a silence worse than a
-    // refusal.
-    if find(right, b'|').is_some() {
-        return Err(Error::PipeChain);
-    }
-    Ok(Some((&line[..left_end], right)))
+    &line[..end]
 }
 
 /// Copy a run into `out` starting at `at`, without its quotes, answering where
@@ -689,25 +703,34 @@ mod tests {
         );
     }
 
-    /// A `|` splits the line in two, and a quoted one is a character.
+    /// A `|` splits the line into stages, and a quoted one is a character.
     #[test]
     fn a_pipe_splits_the_line_and_a_quoted_one_is_a_character() {
         assert_eq!(
             split_pipe(b"echo piped | cat").expect("one pipe"),
-            Some(((&b"echo piped"[..]), (&b"cat"[..])))
+            Some(alloc::vec![&b"echo piped"[..], &b"cat"[..]])
         );
         // The split trims the spaces each side carries, which is what makes
         // `echo piped|cat` and the spaced form the same two commands.
         assert_eq!(
             split_pipe(b"echo piped |cat").expect("one pipe"),
-            Some(((&b"echo piped"[..]), (&b"cat"[..])))
+            Some(alloc::vec![&b"echo piped"[..], &b"cat"[..]])
         );
         assert_eq!(split_pipe(b"echo \"a | b\"").expect("no pipe"), None);
         // A `|` with a command missing on a side is refused.
         assert_eq!(split_pipe(b"| cat").err(), Some(Error::EmptyPipe));
         assert_eq!(split_pipe(b"echo hi |").err(), Some(Error::EmptyPipe));
-        // A second `|` is a chain this shell does not run.
-        assert_eq!(split_pipe(b"a | b | c").err(), Some(Error::PipeChain));
+        assert_eq!(split_pipe(b"echo hi | | cat").err(), Some(Error::EmptyPipe));
+        // Every stage of a chain is kept, in order.
+        assert_eq!(
+            split_pipe(b"a | b |c").expect("a chain"),
+            Some(alloc::vec![&b"a"[..], &b"b"[..], &b"c"[..]])
+        );
+        // A quoted pipe inside one stage does not split that stage.
+        assert_eq!(
+            split_pipe(b"echo \"a | b\" | cat").expect("one pipe"),
+            Some(alloc::vec![&b"echo \"a | b\""[..], &b"cat"[..]])
+        );
     }
 
     /// A command segment becomes words, with a quoted run one word.
