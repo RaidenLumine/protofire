@@ -1294,3 +1294,115 @@ fn a_three_stage_byte_pipe_carries_bytes_between_stages() {
     assert!(run(&sys, "echo piped | cat | cat"));
     assert_eq!(sys.take_output(), "piped\n");
 }
+
+/// `stat --records` and `stat --json` expose the rows the text layout
+/// prints, and the set feeds the record operators.
+#[test]
+fn stat_emits_a_record_row() {
+    let sys = FakeSys::new();
+    sys.add_dir(b"/tmp/r");
+    sys.add_file(b"/tmp/r/note.txt", b"abc");
+    sys.set_permission(
+        b"/tmp/r/note.txt",
+        Permission {
+            owner_uid: 7,
+            owner_gid: 8,
+            mode: 0o640,
+        },
+    );
+    sys.set_timestamps(
+        b"/tmp/r/note.txt",
+        Timestamp {
+            created: 1_700_000_000,
+            modified: 1_700_000_100,
+            accessed: 1_700_000_200,
+        },
+    );
+    assert!(run(&sys, "stat --json /tmp/r/note.txt"));
+    let out = sys.take_output();
+    assert!(out.contains("\"name\":\"/tmp/r/note.txt\""), "{out}");
+    assert!(out.contains("\"kind\":\"file\""), "{out}");
+    assert!(out.contains("\"size\":3"), "{out}");
+    assert!(out.contains("\"mode\":416"), "0o640 is 416: {out}");
+    assert!(out.contains("\"uid\":7"), "{out}");
+    assert!(out.contains("\"gid\":8"), "{out}");
+    assert!(out.contains("\"modified\":1700000100"), "{out}");
+
+    assert!(run(
+        &sys,
+        "stat --records /tmp/r/note.txt | where size eq 3 | select name,kind"
+    ));
+    let out = sys.take_output();
+    assert!(out.starts_with("name "), "{out}");
+    assert!(out.contains("note.txt"), "{out}");
+    assert!(
+        !out.contains("mode"),
+        "the projection drops unselected columns: {out}"
+    );
+}
+
+/// `ps` and `df` emit their table rows as structured sets and still render
+/// a table at a terminal.
+#[test]
+fn ps_and_df_emit_their_rows() {
+    let sys = FakeSys::new();
+    assert!(run(&sys, "ps --json"));
+    let out = sys.take_output();
+    assert!(
+        out.starts_with("[{\"pid\":1,\"parent\":0,\"state\":\"runnable\",\"status\":0}"),
+        "{out}"
+    );
+
+    assert!(run(
+        &sys,
+        "ps --records | where state eq finished | select pid"
+    ));
+    assert_eq!(sys.take_output(), "pid\n2\n");
+
+    assert!(run(&sys, "df --json"));
+    let out = sys.take_output();
+    assert!(out.contains("\"device\":\"rootfs\""), "{out}");
+    assert!(out.contains("\"target\":\"rootfs\""), "{out}");
+
+    assert!(run(&sys, "ps --records"));
+    assert!(sys.take_output().starts_with("pid "));
+}
+
+/// `find` and `tree` collect their walks into record sets instead of
+/// printing labels and branch lines.
+#[test]
+fn find_and_tree_emit_records() {
+    let sys = FakeSys::new();
+    sys.add_dir(b"/tmp/w");
+    sys.add_file(b"/tmp/w/one.txt", b"abc");
+    sys.add_dir(b"/tmp/w/sub");
+    sys.add_file(b"/tmp/w/sub/three.txt", b"a");
+
+    assert!(run(
+        &sys,
+        "find --records /tmp/w txt | where kind eq file | count"
+    ));
+    assert_eq!(sys.take_output(), "count\n2\n");
+
+    assert!(run(&sys, "find --json /tmp/w txt"));
+    let out = sys.take_output();
+    assert!(
+        out.contains("\"path\":\"/tmp/w/one.txt\",\"kind\":\"file\""),
+        "{out}"
+    );
+
+    assert!(run(
+        &sys,
+        "tree --records /tmp/w | where kind eq directory | select path"
+    ));
+    let out = sys.take_output();
+    assert!(out.contains("/tmp/w/sub"), "{out}");
+    assert!(!out.contains("one.txt"), "filtered to directories: {out}");
+
+    assert!(run(&sys, "tree --json /tmp/w"));
+    let out = sys.take_output();
+    assert!(
+        out.contains("\"path\":\"/tmp/w/sub/three.txt\",\"kind\":\"file\",\"depth\":1"),
+        "{out}"
+    );
+}

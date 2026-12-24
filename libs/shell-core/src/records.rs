@@ -31,7 +31,7 @@ pub const TEXT_BUDGET: usize = 16 * 1024;
 /// How many rows one record set may hold.
 pub const ROW_BUDGET: usize = 512;
 /// How many fields one record set may hold.
-pub const FIELD_BUDGET: usize = 8;
+pub const FIELD_BUDGET: usize = 12;
 
 /// A field's type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,6 +83,138 @@ pub static COUNT_SCHEMA: Schema = Schema {
         ty: Ty::Uint,
     }],
 };
+
+/// One file's stat row, as `stat --records` emits it.
+pub static STAT_SCHEMA: Schema = Schema {
+    name: "stat",
+    fields: &[
+        FieldDef {
+            name: "name",
+            ty: Ty::Text,
+        },
+        FieldDef {
+            name: "kind",
+            ty: Ty::Text,
+        },
+        FieldDef {
+            name: "size",
+            ty: Ty::Uint,
+        },
+        FieldDef {
+            name: "mode",
+            ty: Ty::Uint,
+        },
+        FieldDef {
+            name: "uid",
+            ty: Ty::Uint,
+        },
+        FieldDef {
+            name: "gid",
+            ty: Ty::Uint,
+        },
+        FieldDef {
+            name: "created",
+            ty: Ty::Uint,
+        },
+        FieldDef {
+            name: "modified",
+            ty: Ty::Uint,
+        },
+        FieldDef {
+            name: "accessed",
+            ty: Ty::Uint,
+        },
+    ],
+};
+
+/// One process row, as `ps --records` emits it.
+pub static PROCESS_SCHEMA: Schema = Schema {
+    name: "process",
+    fields: &[
+        FieldDef {
+            name: "pid",
+            ty: Ty::Uint,
+        },
+        FieldDef {
+            name: "parent",
+            ty: Ty::Uint,
+        },
+        FieldDef {
+            name: "state",
+            ty: Ty::Text,
+        },
+        FieldDef {
+            name: "status",
+            ty: Ty::Uint,
+        },
+    ],
+};
+
+/// One mounted filesystem, as `df --records` emits it.
+pub static MOUNT_SCHEMA: Schema = Schema {
+    name: "mount",
+    fields: &[
+        FieldDef {
+            name: "device",
+            ty: Ty::Text,
+        },
+        FieldDef {
+            name: "kind",
+            ty: Ty::Text,
+        },
+        FieldDef {
+            name: "target",
+            ty: Ty::Text,
+        },
+    ],
+};
+
+/// One path a `find` matched.
+pub static FOUND_SCHEMA: Schema = Schema {
+    name: "found",
+    fields: &[
+        FieldDef {
+            name: "path",
+            ty: Ty::Text,
+        },
+        FieldDef {
+            name: "kind",
+            ty: Ty::Text,
+        },
+    ],
+};
+
+/// One entry of a `tree` walk, with its depth under the root.
+pub static TREE_SCHEMA: Schema = Schema {
+    name: "tree",
+    fields: &[
+        FieldDef {
+            name: "path",
+            ty: Ty::Text,
+        },
+        FieldDef {
+            name: "kind",
+            ty: Ty::Text,
+        },
+        FieldDef {
+            name: "depth",
+            ty: Ty::Uint,
+        },
+    ],
+};
+
+/// A process state as `ps` names it.
+pub fn process_state_name(state: crate::sys::ProcessState) -> &'static [u8] {
+    use crate::sys::ProcessState;
+    match state {
+        ProcessState::Runnable => b"runnable",
+        ProcessState::Sleeping => b"sleeping",
+        ProcessState::Blocked => b"blocked",
+        ProcessState::Waiting => b"waiting",
+        ProcessState::Finished => b"finished",
+        ProcessState::Unknown => b"unknown",
+    }
+}
 
 /// A directory entry's kind as the text the shell already prints.
 pub fn kind_name(kind: crate::sys::FileKind) -> &'static [u8] {

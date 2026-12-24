@@ -24,19 +24,25 @@ use alloc::vec::Vec;
 use crate::context::Context;
 use crate::records::Cell;
 use crate::records::ENTRY_SCHEMA;
+use crate::records::FOUND_SCHEMA;
+use crate::records::MOUNT_SCHEMA;
+use crate::records::PROCESS_SCHEMA;
 use crate::records::RecordSet;
+use crate::records::STAT_SCHEMA;
+use crate::records::TREE_SCHEMA;
 use crate::records::count_rows;
 use crate::records::format_csv;
 use crate::records::format_json;
 use crate::records::format_table;
+use crate::records::kind_name;
 use crate::records::parse_compare_op;
+use crate::records::process_state_name;
 use crate::records::select_fields;
 use crate::records::sort_rows;
 use crate::records::where_filter;
 use crate::sys::FileKind;
 use crate::sys::Permission;
 use crate::sys::ProcessInfo;
-use crate::sys::ProcessState;
 use crate::sys::ReadDir;
 use crate::sys::SysError;
 use crate::sys::Timestamp;
@@ -169,7 +175,7 @@ pub static COMMANDS: &[Command] = &[
         run: |ctx, argv| CmdResult::from_bool(cp(ctx, argv)),
     },
     Command {
-        usage: "stat <path>",
+        usage: "stat [--records|--csv|--json] <path>",
         summary: "a path's kind, size, owner, mode and times",
         run: |ctx, argv| CmdResult::from_bool(stat(ctx, argv)),
     },
@@ -229,7 +235,7 @@ pub static COMMANDS: &[Command] = &[
         run: |ctx, argv| CmdResult::from_bool(hexdump(ctx, argv)),
     },
     Command {
-        usage: "ps",
+        usage: "ps [--records|--csv|--json]",
         summary: "the processes",
         run: |ctx, argv| CmdResult::from_bool(ps(ctx, argv)),
     },
@@ -254,7 +260,7 @@ pub static COMMANDS: &[Command] = &[
         run: |ctx, argv| CmdResult::from_bool(umount(ctx, argv)),
     },
     Command {
-        usage: "df",
+        usage: "df [--records|--csv|--json]",
         summary: "the mounted filesystems",
         run: |ctx, argv| CmdResult::from_bool(df(ctx, argv)),
     },
@@ -264,12 +270,12 @@ pub static COMMANDS: &[Command] = &[
         run: |ctx, argv| CmdResult::from_bool(du(ctx, argv)),
     },
     Command {
-        usage: "find <dir> <pattern>",
+        usage: "find [--records|--csv|--json] [dir] <pattern>",
         summary: "the paths a directory holds",
         run: |ctx, argv| CmdResult::from_bool(find(ctx, argv)),
     },
     Command {
-        usage: "tree [-D] [path]",
+        usage: "tree [-D] [--records|--csv|--json] [path]",
         summary: "a directory's tree, branch by branch",
         run: |ctx, argv| CmdResult::from_bool(tree(ctx, argv)),
     },
@@ -477,14 +483,50 @@ fn false_(_ctx: &mut Context<'_>, _argv: &[&[u8]]) -> bool {
     false
 }
 
-/// Which text form a `ls` flag asks for.
+/// What form a table command's output takes.
+///
+/// `Text` is the command's own column layout.  `Records` is the structured
+/// rows: on the pipe's channel when the next stage reads records, else a
+/// table.  `Csv` and `Json` render those rows as text either way.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ListRender {
-    /// Text rows, or records on the pipe's structured channel when the next
-    /// stage reads them.
+enum RecordForm {
+    Text,
     Records,
     Csv,
     Json,
+}
+
+/// The form a `--records`/`--csv`/`--json` word names, if it names one.
+fn record_form_flag(arg: &[u8]) -> Option<RecordForm> {
+    match arg {
+        b"--records" => Some(RecordForm::Records),
+        b"--csv" => Some(RecordForm::Csv),
+        b"--json" => Some(RecordForm::Json),
+        _ => None,
+    }
+}
+
+/// Hand a producer's record set to the next stage that reads records, or
+/// render it as the form the flags asked for.
+fn emit_produced_records(ctx: &mut Context<'_>, set: RecordSet, form: RecordForm) {
+    match form {
+        RecordForm::Csv => {
+            let out = format_csv(&set);
+            ctx.out(&out);
+        }
+        RecordForm::Json => {
+            let out = format_json(&set);
+            ctx.out(&out);
+        }
+        RecordForm::Records | RecordForm::Text => {
+            if ctx.records.piped() && ctx.records.next_structured() {
+                ctx.records.put(set);
+            } else {
+                let out = format_table(&set);
+                ctx.out(&out);
+            }
+        }
+    }
 }
 
 /// `ls`: the entries of each path, or of the current directory.
@@ -498,23 +540,15 @@ fn ls(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     let mut worked = true;
     let mut listed = false;
     let mut long = false;
-    let mut render: Option<ListRender> = None;
+    let mut render: Option<RecordForm> = None;
     let mut options = true;
     for path in argv.iter().skip(1) {
         if options && **path == *b"--" {
             options = false;
             continue;
         }
-        if options && **path == *b"--records" {
-            render = Some(ListRender::Records);
-            continue;
-        }
-        if options && **path == *b"--csv" {
-            render = Some(ListRender::Csv);
-            continue;
-        }
-        if options && **path == *b"--json" {
-            render = Some(ListRender::Json);
+        if options && let Some(form) = record_form_flag(path) {
+            render = Some(form);
             continue;
         }
         if options && path.len() > 1 && path[0] == b'-' {
@@ -764,9 +798,27 @@ fn append_u64(row: &mut [u8], at: &mut usize, value: u64) {
 /// `stat`: a path's kind, size, owner, mode and three times.
 ///
 /// The times are epoch seconds and come from `file_timestamps`, not from a
-/// clock: zero means the backend stored no such time.
+/// clock: zero means the backend stored no such time.  `--records`, `--csv`
+/// and `--json` emit the same facts as a one-row `stat` set; a missing
+/// permission or time record is a null field, not a zero someone could read
+/// as real.
 fn stat(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
-    let Some(path) = argv.get(1) else {
+    let mut form = RecordForm::Text;
+    let mut path: Option<&[u8]> = None;
+    for arg in argv.iter().skip(1) {
+        if let Some(picked) = record_form_flag(arg) {
+            form = picked;
+            continue;
+        }
+        if !arg.is_empty() && arg[0] == b'-' {
+            ctx.out(b"shell: stat: unknown option: ");
+            ctx.out(arg);
+            ctx.out(b"\n");
+            return false;
+        }
+        path = Some(arg);
+    }
+    let Some(path) = path else {
         ctx.out(b"shell: stat needs a path\n");
         return false;
     };
@@ -776,6 +828,50 @@ fn stat(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
         ctx.out(b"\n");
         return false;
     };
+    if form == RecordForm::Text {
+        print_stat_text(ctx, path, answer);
+        return true;
+    }
+    let (mode, uid, gid) = match ctx.sys.permission_metadata(path) {
+        Some(permission) => (
+            Cell::Uint(permission.mode as u64),
+            Cell::Uint(permission.owner_uid as u64),
+            Cell::Uint(permission.owner_gid as u64),
+        ),
+        None => (Cell::Null, Cell::Null, Cell::Null),
+    };
+    let (created, modified, accessed) = match ctx.sys.file_timestamps(path) {
+        Some(timestamp) => (
+            Cell::Uint(timestamp.created),
+            Cell::Uint(timestamp.modified),
+            Cell::Uint(timestamp.accessed),
+        ),
+        None => (Cell::Null, Cell::Null, Cell::Null),
+    };
+    let mut set = RecordSet::new(&STAT_SCHEMA);
+    let row = [
+        Cell::Text(path),
+        Cell::Text(kind_name(answer.kind)),
+        Cell::Uint(answer.size as u64),
+        mode,
+        uid,
+        gid,
+        created,
+        modified,
+        accessed,
+    ];
+    if let Err(message) = set.push_row(&row) {
+        ctx.out(b"shell: stat: ");
+        ctx.out(message.as_bytes());
+        ctx.out(b"\n");
+        return false;
+    }
+    emit_produced_records(ctx, set, form);
+    true
+}
+
+/// `stat`'s own column layout: one line of facts, then the three times.
+fn print_stat_text(ctx: &Context<'_>, path: &[u8], answer: crate::sys::Stat) {
     ctx.out(match answer.kind {
         FileKind::Directory => b"directory".as_slice(),
         FileKind::File => b"file".as_slice(),
@@ -812,7 +908,6 @@ fn stat(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
         }
         None => ctx.out(b"timestamps unavailable\n"),
     }
-    true
 }
 
 /// `head`: a text's first ten lines, or `-n N` of them.
@@ -1233,30 +1328,56 @@ fn hexdump(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
 }
 
 /// `ps`: the process table, one record to a line.
-fn ps(ctx: &mut Context<'_>, _argv: &[&[u8]]) -> bool {
+///
+/// `--records`, `--csv` and `--json` emit the same rows as a `process` set.
+fn ps(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
+    let mut form = RecordForm::Text;
+    for arg in argv.iter().skip(1) {
+        if let Some(picked) = record_form_flag(arg) {
+            form = picked;
+            continue;
+        }
+        ctx.out(b"shell: ps: unknown argument: ");
+        ctx.out(arg);
+        ctx.out(b"\n");
+        return false;
+    }
     let mut table = [ProcessInfo::default(); 8];
     let Ok(count) = ctx.sys.process_table(&mut table) else {
         ctx.out(b"shell: cannot list processes\n");
         return false;
     };
-    ctx.out(b"pid parent state status\n");
-    for info in table.iter().take(count.min(table.len())) {
-        ctx.write_u32(info.pid as u32);
-        ctx.out(b" ");
-        ctx.write_u32(info.parent as u32);
-        ctx.out(b" ");
-        ctx.out(match info.state {
-            ProcessState::Runnable => b"runnable".as_slice(),
-            ProcessState::Sleeping => b"sleeping".as_slice(),
-            ProcessState::Blocked => b"blocked".as_slice(),
-            ProcessState::Waiting => b"waiting".as_slice(),
-            ProcessState::Finished => b"finished".as_slice(),
-            ProcessState::Unknown => b"unknown".as_slice(),
-        });
-        ctx.out(b" ");
-        ctx.write_u32(info.status as u32);
-        ctx.out(b"\n");
+    let rows = &table[..count.min(table.len())];
+    if form == RecordForm::Text {
+        ctx.out(b"pid parent state status\n");
+        for info in rows {
+            ctx.write_u32(info.pid as u32);
+            ctx.out(b" ");
+            ctx.write_u32(info.parent as u32);
+            ctx.out(b" ");
+            ctx.out(process_state_name(info.state));
+            ctx.out(b" ");
+            ctx.write_u32(info.status as u32);
+            ctx.out(b"\n");
+        }
+        return true;
     }
+    let mut set = RecordSet::new(&PROCESS_SCHEMA);
+    for info in rows {
+        let row = [
+            Cell::Uint(info.pid as u64),
+            Cell::Uint(info.parent as u64),
+            Cell::Text(process_state_name(info.state)),
+            Cell::Uint(info.status as u64),
+        ];
+        if let Err(message) = set.push_row(&row) {
+            ctx.out(b"shell: ps: ");
+            ctx.out(message.as_bytes());
+            ctx.out(b"\n");
+            return false;
+        }
+    }
+    emit_produced_records(ctx, set, form);
     true
 }
 
@@ -1356,11 +1477,27 @@ fn umount(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
 }
 
 /// `df`: the mounted filesystems, read from `/proc/mounts`.
-fn df(ctx: &mut Context<'_>, _argv: &[&[u8]]) -> bool {
+///
+/// `--records`, `--csv` and `--json` emit the same rows as a `mount` set.
+fn df(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
+    let mut form = RecordForm::Text;
+    for arg in argv.iter().skip(1) {
+        if let Some(picked) = record_form_flag(arg) {
+            form = picked;
+            continue;
+        }
+        ctx.out(b"shell: df: unknown argument: ");
+        ctx.out(arg);
+        ctx.out(b"\n");
+        return false;
+    }
     let Some(text) = read_text(ctx, b"/proc/mounts") else {
         return false;
     };
-    ctx.out(b"Filesystem      Type     Mounted on\n");
+    if form == RecordForm::Text {
+        ctx.out(b"Filesystem      Type     Mounted on\n");
+    }
+    let mut set = RecordSet::new(&MOUNT_SCHEMA);
     for line in text.slice().split(|byte| *byte == b'\n') {
         let mut fields = line
             .split(|byte| byte.is_ascii_whitespace())
@@ -1369,12 +1506,25 @@ fn df(ctx: &mut Context<'_>, _argv: &[&[u8]]) -> bool {
         else {
             continue;
         };
-        ctx.out(device);
-        ctx.out(b" ");
-        ctx.out(kind);
-        ctx.out(b" ");
-        ctx.out(path);
-        ctx.out(b"\n");
+        if form == RecordForm::Text {
+            ctx.out(device);
+            ctx.out(b" ");
+            ctx.out(kind);
+            ctx.out(b" ");
+            ctx.out(path);
+            ctx.out(b"\n");
+        } else {
+            let row = [Cell::Text(device), Cell::Text(kind), Cell::Text(path)];
+            if let Err(message) = set.push_row(&row) {
+                ctx.out(b"shell: df: ");
+                ctx.out(message.as_bytes());
+                ctx.out(b"\n");
+                return false;
+            }
+        }
+    }
+    if form != RecordForm::Text {
+        emit_produced_records(ctx, set, form);
     }
     true
 }
@@ -1468,7 +1618,10 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
             .any(|window| window == needle)
 }
 
-/// Walk a directory, printing the paths whose name holds `pattern`.
+/// Walk a directory, printing the paths whose name holds `pattern`, or
+/// pushing them into `records` when a record form asked for rows.
+///
+/// Answers `false` when the record set is full, which stops the walk.
 fn find_walk(
     ctx: &Context<'_>,
     path: &mut [u8; PATH_BYTES],
@@ -1476,7 +1629,8 @@ fn find_walk(
     pattern: &[u8],
     depth: usize,
     found: &mut bool,
-) {
+    mut records: Option<&mut RecordSet>,
+) -> bool {
     let mut name = [0u8; 64];
     let mut index = 0usize;
     loop {
@@ -1484,7 +1638,7 @@ fn find_walk(
         let mut prefix = [0u8; PATH_BYTES];
         let prefix_len = *len;
         if prefix_len > PATH_BYTES {
-            return;
+            return true;
         }
         prefix[..prefix_len].copy_from_slice(&path[..prefix_len]);
         let prefix = &prefix[..prefix_len];
@@ -1493,7 +1647,7 @@ fn find_walk(
             len: name_len,
         } = ctx.sys.read_dir(prefix, index, &mut name)
         else {
-            return;
+            return true;
         };
         let entry_name = &name[..name_len];
         if entry_name != b"." && entry_name != b".." {
@@ -1510,21 +1664,42 @@ fn find_walk(
                 let child_len = at + name_len;
                 *len = child_len;
                 if contains(&path[at..child_len], pattern) {
-                    let label: &[u8] = match kind {
-                        FileKind::Directory => b"[dir]",
-                        FileKind::File => b"[file]",
-                        FileKind::Device => b"[dev]",
-                        FileKind::Symlink => b"[lnk]",
-                        FileKind::Other => b"[?]",
-                    };
-                    ctx.out(label);
-                    ctx.out(b" ");
-                    ctx.out(&path[..child_len]);
-                    ctx.out(b"\n");
                     *found = true;
+                    match records.as_deref_mut() {
+                        Some(set) => {
+                            let row = [Cell::Text(&path[..child_len]), Cell::Text(kind_name(kind))];
+                            if set.push_row(&row).is_err() {
+                                return false;
+                            }
+                        }
+                        None => {
+                            let label: &[u8] = match kind {
+                                FileKind::Directory => b"[dir]",
+                                FileKind::File => b"[file]",
+                                FileKind::Device => b"[dev]",
+                                FileKind::Symlink => b"[lnk]",
+                                FileKind::Other => b"[?]",
+                            };
+                            ctx.out(label);
+                            ctx.out(b" ");
+                            ctx.out(&path[..child_len]);
+                            ctx.out(b"\n");
+                        }
+                    }
                 }
-                if kind == FileKind::Directory && depth < 8 {
-                    find_walk(ctx, path, len, pattern, depth + 1, found);
+                if kind == FileKind::Directory
+                    && depth < 8
+                    && !find_walk(
+                        ctx,
+                        path,
+                        len,
+                        pattern,
+                        depth + 1,
+                        found,
+                        records.as_deref_mut(),
+                    )
+                {
+                    return false;
                 }
                 *len = base;
             }
@@ -1534,10 +1709,28 @@ fn find_walk(
 }
 
 /// `find`: the paths a directory holds whose name matches a pattern.
+///
+/// `--records`, `--csv` and `--json` emit the matches as a `found` set of
+/// path and kind.
 fn find(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
-    let (dir, pattern) = match argv {
-        [_, pattern] => (b".".as_slice(), *pattern),
-        [_, dir, pattern] => (*dir, *pattern),
+    let mut form = RecordForm::Text;
+    let mut positional: [Option<&[u8]>; 2] = [None, None];
+    let mut count = 0usize;
+    for arg in argv.iter().skip(1) {
+        if let Some(picked) = record_form_flag(arg) {
+            form = picked;
+            continue;
+        }
+        if count == positional.len() {
+            ctx.out(b"shell: find needs a directory and a pattern\n");
+            return false;
+        }
+        positional[count] = Some(arg);
+        count += 1;
+    }
+    let (dir, pattern) = match count {
+        1 => (b".".as_slice(), positional[0].unwrap_or(b"")),
+        2 => (positional[0].unwrap_or(b""), positional[1].unwrap_or(b"")),
         _ => {
             ctx.out(b"shell: find needs a directory and a pattern\n");
             return false;
@@ -1557,7 +1750,27 @@ fn find(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     buffer[..dir.len()].copy_from_slice(dir);
     let mut len = dir.len();
     let mut found = false;
-    find_walk(ctx, &mut buffer, &mut len, pattern, 0, &mut found);
+    let mut set = if form == RecordForm::Text {
+        None
+    } else {
+        Some(RecordSet::new(&FOUND_SCHEMA))
+    };
+    if !find_walk(
+        ctx,
+        &mut buffer,
+        &mut len,
+        pattern,
+        0,
+        &mut found,
+        set.as_mut(),
+    ) {
+        ctx.out(b"shell: find: record set is full\n");
+        return false;
+    }
+    if let Some(set) = set {
+        emit_produced_records(ctx, set, form);
+        return true;
+    }
     if !found {
         ctx.out(b"(no matches)\n");
     }
@@ -1684,14 +1897,22 @@ fn tree_has_entry_at(ctx: &Context<'_>, path: &[u8], mut index: usize) -> bool {
     }
 }
 
+/// Where a tree walk sends its rows: console text with an optional time
+/// column, or a record set of path, kind and depth.
+struct TreeSink<'a> {
+    show_time: bool,
+    records: Option<&'a mut RecordSet>,
+}
+
 /// Walk one directory, printing each entry as a row and recursing into
-/// directories.
+/// directories, or collecting the rows in `sink.records`.
 ///
 /// The `guides` bitmap remembers, for each ancestor level, whether that level
 /// still had siblings after the branch taken to reach here: bit `level` set
 /// draws `|` in that column.  Keeping it in one word avoids a buffer per
 /// level on the shell's one-page stack.  The path is one caller buffer each
-/// level appends to and cuts back, as `du_walk` does.
+/// level appends to and cuts back, as `du_walk` does.  Answers `false` when
+/// the record set is full, which stops the walk.
 fn tree_walk(
     ctx: &Context<'_>,
     path: &mut [u8; PATH_BYTES],
@@ -1699,8 +1920,8 @@ fn tree_walk(
     depth: usize,
     guides: u16,
     counts: &mut TreeCounts,
-    show_time: bool,
-) {
+    sink: &mut TreeSink<'_>,
+) -> bool {
     let mut name = [0u8; 64];
     let mut index = 0usize;
     loop {
@@ -1710,7 +1931,7 @@ fn tree_walk(
         listing[..listing_len].copy_from_slice(&path[..listing_len]);
         let (kind, name_len) = match ctx.sys.read_dir(&listing[..listing_len], index, &mut name) {
             ReadDir::Entry { kind, len } => (kind, len),
-            _ => return,
+            _ => return true,
         };
         let entry = &name[..name_len];
         if entry == b"." || entry == b".." {
@@ -1733,26 +1954,42 @@ fn tree_walk(
         path[at..at + name_len].copy_from_slice(entry);
         *len = at + name_len;
 
-        let last = !tree_has_entry_at(ctx, &listing[..listing_len], index + 1);
-        let permission = ctx.sys.permission_metadata(&path[..*len]);
-        let timestamp = if show_time {
-            ctx.sys.file_timestamps(&path[..*len])
+        let collecting = sink.records.is_some();
+        let last = if collecting {
+            false
         } else {
-            None
+            !tree_has_entry_at(ctx, &listing[..listing_len], index + 1)
         };
-        tree_row(
-            ctx,
-            guides,
-            depth,
-            last,
-            entry,
-            kind == FileKind::Directory,
-            TreeRowAttrs {
-                permission,
-                show_time,
-                timestamp,
-            },
-        );
+        if let Some(set) = sink.records.as_deref_mut() {
+            let row = [
+                Cell::Text(&path[..*len]),
+                Cell::Text(kind_name(kind)),
+                Cell::Uint(depth as u64),
+            ];
+            if set.push_row(&row).is_err() {
+                return false;
+            }
+        } else {
+            let permission = ctx.sys.permission_metadata(&path[..*len]);
+            let timestamp = if sink.show_time {
+                ctx.sys.file_timestamps(&path[..*len])
+            } else {
+                None
+            };
+            tree_row(
+                ctx,
+                guides,
+                depth,
+                last,
+                entry,
+                kind == FileKind::Directory,
+                TreeRowAttrs {
+                    permission,
+                    show_time: sink.show_time,
+                    timestamp,
+                },
+            );
+        }
         if kind == FileKind::Directory {
             counts.dirs += 1;
         } else {
@@ -1761,7 +1998,9 @@ fn tree_walk(
 
         if kind == FileKind::Directory && depth + 1 < TREE_DEPTH {
             let child_guides = if last { guides } else { guides | (1 << depth) };
-            tree_walk(ctx, path, len, depth + 1, child_guides, counts, show_time);
+            if !tree_walk(ctx, path, len, depth + 1, child_guides, counts, sink) {
+                return false;
+            }
         }
         *len = base;
         index += 1;
@@ -1773,12 +2012,19 @@ fn tree_walk(
 /// `-D` adds each entry's modification time as epoch seconds before its name;
 /// without it, rows keep their branch line, permission block and name.  The
 /// time comes from `file_timestamps`, so a backend that stored none shows `?`.
+/// `--records`, `--csv` and `--json` emit each entry as a `tree` row of path,
+/// kind and depth instead of drawing branches.
 fn tree(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     let mut show_time = false;
+    let mut form = RecordForm::Text;
     let mut path: &[u8] = b".";
     for arg in argv.iter().skip(1) {
         if *arg == *b"-D" {
             show_time = true;
+            continue;
+        }
+        if let Some(picked) = record_form_flag(arg) {
+            form = picked;
             continue;
         }
         if !arg.is_empty() && arg[0] == b'-' {
@@ -1802,11 +2048,31 @@ fn tree(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     }
     buffer[..path.len()].copy_from_slice(path);
     let mut len = path.len();
-    ctx.out(path);
-    ctx.out(b"\n");
-
     let mut counts = TreeCounts { dirs: 0, files: 0 };
-    tree_walk(ctx, &mut buffer, &mut len, 0, 0, &mut counts, show_time);
+    let mut set = if form == RecordForm::Text {
+        None
+    } else {
+        Some(RecordSet::new(&TREE_SCHEMA))
+    };
+    if form == RecordForm::Text {
+        ctx.out(path);
+        ctx.out(b"\n");
+    }
+    let worked = {
+        let mut sink = TreeSink {
+            show_time,
+            records: set.as_mut(),
+        };
+        tree_walk(ctx, &mut buffer, &mut len, 0, 0, &mut counts, &mut sink)
+    };
+    if !worked {
+        ctx.out(b"shell: tree: record set is full\n");
+        return false;
+    }
+    if let Some(set) = set {
+        emit_produced_records(ctx, set, form);
+        return true;
+    }
     ctx.out(b"\n");
     ctx.write_u32(counts.dirs);
     ctx.out(b" directories, ");
@@ -2646,7 +2912,7 @@ fn list_directory_long(ctx: &Context<'_>, path: &[u8]) -> bool {
 /// record channel, so the next command takes it without text ever being
 /// rendered.  Otherwise it is rendered as a table, or as the machine form
 /// `--csv`/`--json` named, so the same flag reads the same at a terminal.
-fn list_directory_records(ctx: &mut Context<'_>, path: &[u8], form: ListRender) -> bool {
+fn list_directory_records(ctx: &mut Context<'_>, path: &[u8], form: RecordForm) -> bool {
     let mut name = [0u8; 64];
     let mut full = [0u8; PATH_BYTES];
     if path.len() >= full.len() {
@@ -2682,7 +2948,7 @@ fn list_directory_records(ctx: &mut Context<'_>, path: &[u8], form: ListRender) 
             .unwrap_or(0);
         let row = [
             Cell::Text(&name[..length]),
-            Cell::Text(crate::records::kind_name(kind)),
+            Cell::Text(kind_name(kind)),
             Cell::Uint(size),
         ];
         if let Err(message) = set.push_row(&row) {
@@ -2693,24 +2959,7 @@ fn list_directory_records(ctx: &mut Context<'_>, path: &[u8], form: ListRender) 
         }
         index += 1;
     }
-    match form {
-        ListRender::Csv => {
-            let out = format_csv(&set);
-            ctx.out(&out);
-        }
-        ListRender::Json => {
-            let out = format_json(&set);
-            ctx.out(&out);
-        }
-        ListRender::Records => {
-            if ctx.records.piped() && ctx.records.next_structured() {
-                ctx.records.put(set);
-            } else {
-                let out = format_table(&set);
-                ctx.out(&out);
-            }
-        }
-    }
+    emit_produced_records(ctx, set, form);
     true
 }
 
