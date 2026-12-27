@@ -85,12 +85,20 @@ const CACHE_CAPACITY: usize = 512;
 /// much as on request size.
 const PREFETCH_RUN_BLOCKS: usize = 4;
 
-/// The most times one queued write is polled before a flush gives up on it.
+/// The most polls one flush makes in total across every write it has in
+/// flight.
 ///
 /// A bound, like the read path's: a device that never completes a write must
 /// not hang a flush for ever, and the error it returns is the caller's to
-/// retry.
+/// retry.  One budget for the whole batch, not one per pending write: a
+/// stalled device that timed out every queued write in turn would spend the
+/// queue's depth times the limit inside a single flush.
+#[cfg(not(test))]
 const FLUSH_POLL_LIMIT: u32 = 50_000_000;
+
+/// The same limit, small enough that a test's stalled device reaches it.
+#[cfg(test)]
+const FLUSH_POLL_LIMIT: u32 = 1_000;
 
 /// One write a flush has handed to the device and not yet retired.
 struct PendingWrite {
@@ -288,7 +296,7 @@ impl BlockCache {
         if lookahead == 0 {
             self.device.read_blocks(lba, buffer)?;
             self.inc_misses();
-            self.insert(lba, buffer, false);
+            self.insert(lba, buffer, false)?;
             return Ok(());
         }
 
@@ -302,7 +310,7 @@ impl BlockCache {
         self.inc_misses();
         for i in 0..blocks {
             let offset = i * BLOCK_SIZE;
-            self.insert(lba + i as u64, &run[offset..offset + BLOCK_SIZE], false);
+            self.insert(lba + i as u64, &run[offset..offset + BLOCK_SIZE], false)?;
             if i > 0 {
                 // The caller's own block is the miss; the rest are lookahead.
                 self.inc_prefetches_issued();
@@ -358,8 +366,7 @@ impl BlockCache {
         }
 
         // Not present, insert as dirty.
-        self.insert(lba, data, true);
-        Ok(())
+        self.insert(lba, data, true)
     }
 
     /// Write every dirty cached block to the underlying device.
@@ -419,6 +426,10 @@ impl BlockCache {
         let mut attempted: Vec<u64> = Vec::new();
         let mut flushed = 0usize;
         let mut failure: Option<abi::Error> = None;
+        // One waiting budget for the whole flush, shared by every write it
+        // keeps in flight.  A per-write budget multiplies a stalled device's
+        // timeout by the queue depth.
+        let mut polls_left = FLUSH_POLL_LIMIT;
 
         loop {
             // Top up only while nothing has failed: a flush that has seen one
@@ -438,7 +449,7 @@ impl BlockCache {
             // polls is a slot nobody frees, so the queue is drained before
             // this returns even on the error path.
             let write = pending.remove(0);
-            match self.wait_for_write(write.ticket) {
+            match self.wait_for_write(write.ticket, &mut polls_left) {
                 Ok(()) => {
                     if self.retire_write(&write) {
                         flushed += 1;
@@ -508,17 +519,20 @@ impl BlockCache {
         Ok(())
     }
 
-    /// Wait for one queued write, bounded so a wedged device cannot hang a
-    /// flush for ever.
-    fn wait_for_write(&self, ticket: Ticket) -> Result<()> {
-        let mut polls = 0u32;
+    /// Wait for one queued write, spending from the flush's shared budget.
+    ///
+    /// When the budget is gone the call still polls once, so a completion the
+    /// device delivered during an earlier wait is taken and its descriptors
+    /// are released, then answers `TimedOut`; the remaining queued writes each
+    /// cost one poll instead of another full limit.
+    fn wait_for_write(&self, ticket: Ticket, polls_left: &mut u32) -> Result<()> {
         loop {
             match self.device.poll(ticket) {
                 RequestState::Pending => {
-                    polls += 1;
-                    if polls > FLUSH_POLL_LIMIT {
+                    if *polls_left == 0 {
                         return Err(abi::Error::TimedOut);
                     }
+                    *polls_left -= 1;
                     core::hint::spin_loop();
                 }
                 RequestState::Done(result) => return result,
@@ -607,7 +621,7 @@ impl BlockCache {
             data.len() == BLOCK_SIZE,
             "populate_clean data must be BLOCK_SIZE bytes"
         );
-        self.insert(lba, data, false);
+        let _ = self.insert(lba, data, false);
     }
 
     /// Read-ahead the next `count` blocks after `start_lba`, on their own.
@@ -668,7 +682,7 @@ impl BlockCache {
             }
             for i in 0..chunk {
                 let offset = i * BLOCK_SIZE;
-                self.insert(lba + i as u64, &buffer[offset..offset + BLOCK_SIZE], false);
+                let _ = self.insert(lba + i as u64, &buffer[offset..offset + BLOCK_SIZE], false);
                 self.inc_prefetches_issued();
             }
             lba += chunk as u64;
@@ -703,20 +717,22 @@ impl BlockCache {
     ///
     /// If the cache is full, eviction prefers clean entries first so that
     /// dirty data is not prematurely flushed.  When a dirty entry must be
-    /// evicted its contents are written to the device first.
-    fn insert(&self, lba: u64, data: &[u8], dirty: bool) {
+    /// evicted its contents are written to the device first; a write that
+    /// fails leaves the victim in the cache and answers the device's error,
+    /// so dirty data is not lost silently.
+    fn insert(&self, lba: u64, data: &[u8], dirty: bool) -> Result<()> {
         loop {
             let mut slots = self.slots.lock();
 
             // An LBA already in the index owns its slot; no walk needed.
             if let Some(&slot) = slots.index.get(&lba) {
                 slots.fill(slot, lba, data, dirty);
-                return;
+                return Ok(());
             }
 
             if let Some(slot) = slots.free.pop() {
                 slots.fill(slot, lba, data, dirty);
-                return;
+                return Ok(());
             }
 
             // Cache is full, choose an eviction victim.  Prefer the
@@ -738,17 +754,26 @@ impl BlockCache {
                     .expect("cache capacity must be > 0")
             });
 
-            let victim_lba = slots.entries[victim_idx].lba;
-            let flush_data = slots.entries[victim_idx].data;
-            let victim_dirty = slots.entries[victim_idx].dirty;
+            let victim = slots.entries[victim_idx].clone();
             // The slot is empty under the lock; the write happens below,
             // outside it, exactly as it did before the index existed.
-            slots.index.remove(&victim_lba);
+            slots.index.remove(&victim.lba);
             slots.release(victim_idx);
             drop(slots);
 
-            if victim_dirty {
-                let _ = self.device.write_blocks(victim_lba, &flush_data);
+            if victim.dirty
+                && let Err(error) = self.device.write_blocks(victim.lba, &victim.data)
+            {
+                let mut slots = self.slots.lock();
+                if let Some(at) = slots.free.iter().position(|&slot| slot == victim_idx) {
+                    slots.free.swap_remove(at);
+                    let victim_lba = victim.lba;
+                    slots.entries[victim_idx] = victim;
+                    slots.index.insert(victim_lba, victim_idx);
+                }
+                return Err(error);
+            }
+            if victim.dirty {
                 self.inc_dirty_writebacks();
             }
             self.inc_evictions();
@@ -1653,5 +1678,117 @@ mod tests {
         let mut buf = [0_u8; BLOCK_SIZE];
         device.read_blocks(0, &mut buf).unwrap();
         assert_eq!(buf, make_test_data(0xBB));
+    }
+
+    /// A device that accepts writes and never completes them.
+    struct StuckWriteDevice {
+        storage: TestMutex<Vec<u8>>,
+        next_ticket: AtomicU64,
+        polls: AtomicU64,
+        depth: u16,
+    }
+
+    impl StuckWriteDevice {
+        fn new(num_blocks: u64, depth: u16) -> Arc<Self> {
+            Arc::new(Self {
+                storage: TestMutex::new(vec![0_u8; num_blocks as usize * BLOCK_SIZE]),
+                next_ticket: AtomicU64::new(0),
+                polls: AtomicU64::new(0),
+                depth,
+            })
+        }
+    }
+
+    impl BlockDevice for StuckWriteDevice {
+        fn name(&self) -> &str {
+            "stuck-writes"
+        }
+
+        fn block_count(&self) -> u64 {
+            (self.storage.lock().len() / BLOCK_SIZE) as u64
+        }
+
+        fn is_read_only(&self) -> bool {
+            false
+        }
+
+        fn read_blocks(&self, lba: u64, buffer: &mut [u8]) -> Result<()> {
+            let storage = self.storage.lock();
+            let start = lba as usize * BLOCK_SIZE;
+            buffer.copy_from_slice(&storage[start..start + buffer.len()]);
+            Ok(())
+        }
+
+        fn write_blocks(&self, _lba: u64, _data: &[u8]) -> Result<()> {
+            Err(Error::TimedOut)
+        }
+    }
+
+    impl QueuedBlockDevice for StuckWriteDevice {
+        fn as_block_device(&self) -> &dyn BlockDevice {
+            self
+        }
+
+        fn queue_depth(&self) -> u16 {
+            self.depth
+        }
+
+        fn submit_write(&self, _lba: u64, _data: &[u8]) -> Result<Ticket> {
+            Ok(Ticket::new(
+                self.next_ticket.fetch_add(1, Ordering::Relaxed),
+            ))
+        }
+
+        fn poll(&self, _ticket: Ticket) -> RequestState {
+            self.polls.fetch_add(1, Ordering::Relaxed);
+            RequestState::Pending
+        }
+    }
+
+    /// One flush spends one poll budget across all its in-flight writes,
+    /// rather than one full budget per queued write.
+    #[test]
+    fn a_stalled_flush_spends_one_budget_across_its_writes() {
+        let device = StuckWriteDevice::new(1, 4);
+        let cache = BlockCache::new(device.clone());
+        for lba in 0..4 {
+            cache
+                .write_back(lba, &make_test_data(0x10 + lba as u8))
+                .unwrap();
+        }
+        assert_eq!(cache.flush(), Err(Error::TimedOut));
+        let polls = device.polls.load(Ordering::Relaxed);
+        assert!(
+            polls <= FLUSH_POLL_LIMIT as u64 + 16,
+            "one flush spent {polls} polls; a per-write budget would spend depth times the limit"
+        );
+        assert_eq!(cache.dirty_slots(), 4, "an unfinished write stays dirty");
+    }
+
+    /// A dirty eviction whose write fails keeps the victim cached and reports
+    /// the error instead of dropping the block silently.
+    #[test]
+    fn a_failed_dirty_eviction_keeps_the_victim_and_returns_the_error() {
+        let device = StuckWriteDevice::new(1, 1);
+        let cache = BlockCache::new(device);
+        for lba in 0..CACHE_CAPACITY as u64 {
+            cache.write_back(lba, &make_test_data(lba as u8)).unwrap();
+        }
+        assert_eq!(cache.dirty_slots(), CACHE_CAPACITY);
+        assert_eq!(
+            cache.write_back(CACHE_CAPACITY as u64, &make_test_data(0xEE)),
+            Err(Error::TimedOut)
+        );
+        assert_eq!(
+            cache.dirty_slots(),
+            CACHE_CAPACITY,
+            "the victim came back when its write failed"
+        );
+        assert_eq!(cache.populated_slots(), CACHE_CAPACITY);
+        assert_eq!(
+            cache.cached(0),
+            Some(make_test_data(0)),
+            "the oldest dirty victim stayed cached"
+        );
     }
 }

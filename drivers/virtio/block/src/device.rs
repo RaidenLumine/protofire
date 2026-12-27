@@ -58,6 +58,10 @@ use crate::request::encode_header;
 use abi::Error;
 use abi::Result;
 
+/// How many polls a wait makes before it answers `TimedOut`: large enough for
+/// a slow but working device, finite for a dead one.
+const POLL_LIMIT: u32 = 50_000_000;
+
 /// The sector size every virtio block device uses (specification 5.2.3).
 pub const SECTOR_SIZE: usize = 512;
 
@@ -98,21 +102,29 @@ struct Pending {
     /// machine looks like it works.
     #[allow(dead_code)]
     header: Box<[u8; HEADER_LEN as usize]>,
-    /// The bytes a write is sending, when the request is a write.
+    /// The request's own data buffer, when the driver owns it: the bytes a
+    /// write is sending, or the bytes a [`BlockDevice::read_blocks`] read
+    /// receives before they are copied out.
     ///
     /// A write's `&[u8]` is the caller's and may die the moment `submit_write`
     /// returns, but the device reads those bytes until it finishes.  So the
     /// bytes are copied here and the descriptor points at this copy, which
     /// lives as long as the request.
     ///
-    /// A read has no such field: the device writes *into* the caller's buffer,
-    /// which the `unsafe` on `submit_read` makes the caller keep alive.
+    /// A read through `submit_read` has no such buffer: the device writes into
+    /// the caller's, which the `unsafe` on `submit_read` makes the caller keep
+    /// alive.  A read through the safe `read_blocks` does have one, because the
+    /// wait can give up while the device is still the request's: see
+    /// [`VirtioBlock::read_blocks`].
     ///
     /// Never read by the driver, and held anyway, because the descriptor
     /// points at these bytes and the device reads them.  Dropping it when
     /// `submit` returned would leave the device reading a freed allocation.
     #[allow(dead_code)]
-    written: Option<Box<[u8]>>,
+    owned: Option<Box<[u8]>>,
+    /// Whether the device writes into [`Self::owned`], so the bytes are kept
+    /// for the reader when the request completes.
+    lands: bool,
 }
 
 /// A virtio block device.
@@ -125,6 +137,16 @@ pub struct VirtioBlock {
     /// The next ticket number to hand out.
     next_ticket: Mutex<u64>,
     health: Mutex<DeviceHealth>,
+    /// Reads that finished into the driver's own buffer, by ticket, until
+    /// [`BlockDevice::read_blocks`] copies them out.
+    landed: Mutex<Vec<(u64, Box<[u8]>)>>,
+    /// Reads whose `read_blocks` stopped waiting: their bytes are dropped
+    /// when the device finishes, because no caller is left to take them.
+    ///
+    /// Locked before [`Self::landed`] wherever both are held.
+    abandoned: Mutex<Vec<u64>>,
+    /// How many polls [`Self::wait`] makes before answering `TimedOut`.
+    poll_limit: u32,
     /// What the device and this driver agreed it can do.
     ///
     /// Kept rather than discarded after negotiation because `flush` is the one
@@ -243,6 +265,9 @@ impl VirtioBlock {
             pending: Mutex::new(Vec::new()),
             next_ticket: Mutex::new(0),
             health: Mutex::new(DeviceHealth::Healthy),
+            landed: Mutex::new(Vec::new()),
+            abandoned: Mutex::new(Vec::new()),
+            poll_limit: POLL_LIMIT,
             features: block_features,
         }))
     }
@@ -255,6 +280,22 @@ impl VirtioBlock {
     /// absence of a slow failure.
     pub fn can_flush(&self) -> bool {
         self.features.can_flush()
+    }
+
+    /// Refuse a transfer of `len` bytes at `lba` that is not whole sectors or
+    /// runs past the end of the device.
+    fn check_transfer(&self, lba: u64, len: usize) -> Result<()> {
+        if !len.is_multiple_of(SECTOR_SIZE) {
+            return Err(Error::InvalidArgument);
+        }
+        let blocks = (len / SECTOR_SIZE) as u64;
+        if lba
+            .checked_add(blocks)
+            .is_none_or(|end| end > self.capacity_sectors)
+        {
+            return Err(Error::InvalidArgument);
+        }
+        Ok(())
     }
 
     /// Submit one request and answer its ticket.
@@ -271,7 +312,7 @@ impl VirtioBlock {
         data_address: u64,
         data_len: usize,
         writes_into_data: bool,
-        written: Option<Box<[u8]>>,
+        owned: Option<Box<[u8]>>,
     ) -> Result<Ticket> {
         if *self.health.lock() == DeviceHealth::Failed {
             return Err(Error::DeviceError);
@@ -362,7 +403,8 @@ impl VirtioBlock {
             head: header_desc,
             status,
             header,
-            written,
+            lands: writes_into_data && owned.is_some(),
+            owned,
         });
 
         self.transport.notify(REQUEST_QUEUE);
@@ -406,6 +448,20 @@ impl VirtioBlock {
             if RequestStatus::from_byte(request.status[0]) != RequestStatus::Ok {
                 *self.health.lock() = DeviceHealth::Degraded;
             }
+            if request.lands
+                && let Some(bytes) = request.owned
+            {
+                let mut abandoned = self.abandoned.lock();
+                match abandoned
+                    .iter()
+                    .position(|&ticket| ticket == request.ticket)
+                {
+                    Some(at) => {
+                        abandoned.swap_remove(at);
+                    }
+                    None => self.landed.lock().push((request.ticket, bytes)),
+                }
+            }
             taken += 1;
         }
 
@@ -447,7 +503,6 @@ impl VirtioBlock {
     /// is large enough to cover a slow but working device and finite for a
     /// dead one.
     fn wait(&self, ticket: Ticket) -> Result<()> {
-        const POLL_LIMIT: u32 = 50_000_000;
         let mut polls = 0;
         let id = ticket.id();
         loop {
@@ -456,7 +511,7 @@ impl VirtioBlock {
                 return Ok(());
             }
             polls += 1;
-            if polls > POLL_LIMIT {
+            if polls > self.poll_limit {
                 return Err(Error::TimedOut);
             }
             core::hint::spin_loop();
@@ -485,14 +540,51 @@ impl BlockDevice for VirtioBlock {
         false
     }
 
+    /// Read into a buffer the request owns, then copy the bytes out.
+    ///
+    /// The device writes a read's bytes whenever it finishes, and `wait` gives
+    /// up after its poll limit while the request is still the device's.
+    /// Reading straight into `buffer` left the device writing into it after
+    /// this returned `TimedOut` and the caller had freed it, so disk bytes
+    /// landed in whatever the allocator had put there since.  The bytes now
+    /// land in the request's own buffer, which a read that stopped waiting
+    /// leaves to be dropped when the device is done with it.
     fn read_blocks(&self, lba: u64, buffer: &mut [u8]) -> Result<()> {
-        // SAFETY: the trait's requirement is that the buffer stays live and
-        // unmoved until the request is done, and this caller satisfies it by
-        // construction: the borrow is held for the whole of this function,
-        // nothing else can name it, and `wait` below runs before the borrow
-        // ends.  The device is the queuing kind, so the constraint is real.
-        let ticket = unsafe { self.submit_read(lba, buffer)? };
-        self.wait(ticket)
+        self.check_transfer(lba, buffer.len())?;
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(buffer.len())
+            .map_err(|_| Error::OutOfMemory)?;
+        bytes.resize(buffer.len(), 0);
+        let mut bytes = bytes.into_boxed_slice();
+        let address = bytes.as_mut_ptr() as u64;
+        let ticket = self.submit(
+            RequestType::In,
+            lba,
+            address,
+            bytes.len(),
+            true,
+            Some(bytes),
+        )?;
+        let id = ticket.id();
+        let waited = self.wait(ticket);
+        let mut abandoned = self.abandoned.lock();
+        let mut landed = self.landed.lock();
+        let bytes = landed
+            .iter()
+            .position(|(ticket, _)| *ticket == id)
+            .map(|at| landed.swap_remove(at).1);
+        match (waited, bytes) {
+            (_, Some(bytes)) => {
+                buffer.copy_from_slice(&bytes);
+                Ok(())
+            }
+            (Ok(()), None) => Err(Error::DeviceError),
+            (Err(error), None) => {
+                abandoned.push(id);
+                Err(error)
+            }
+        }
     }
 
     fn write_blocks(&self, lba: u64, data: &[u8]) -> Result<()> {
@@ -534,16 +626,7 @@ impl QueuedBlockDevice for VirtioBlock {
     }
 
     unsafe fn submit_read(&self, lba: u64, buffer: &mut [u8]) -> Result<Ticket> {
-        if !buffer.len().is_multiple_of(SECTOR_SIZE) {
-            return Err(Error::InvalidArgument);
-        }
-        let blocks = (buffer.len() / SECTOR_SIZE) as u64;
-        if lba
-            .checked_add(blocks)
-            .is_none_or(|end| end > self.capacity_sectors)
-        {
-            return Err(Error::InvalidArgument);
-        }
+        self.check_transfer(lba, buffer.len())?;
         // SAFETY: the caller promises the buffer outlives the ticket.  The
         // device writes into it directly, so the address is the buffer's own.
         self.submit(
@@ -557,16 +640,7 @@ impl QueuedBlockDevice for VirtioBlock {
     }
 
     fn submit_write(&self, lba: u64, data: &[u8]) -> Result<Ticket> {
-        if !data.len().is_multiple_of(SECTOR_SIZE) {
-            return Err(Error::InvalidArgument);
-        }
-        let blocks = (data.len() / SECTOR_SIZE) as u64;
-        if lba
-            .checked_add(blocks)
-            .is_none_or(|end| end > self.capacity_sectors)
-        {
-            return Err(Error::InvalidArgument);
-        }
+        self.check_transfer(lba, data.len())?;
         // The device reads these bytes until the request finishes, and the
         // caller's borrow is over when this returns.  Copy them into storage
         // the request owns, and point the descriptor at the copy, the
@@ -663,6 +737,9 @@ mod tests {
         /// descriptor at all, so a test reading the completion cannot tell the
         /// two apart.  This is what it can read.
         last_chain_links: AtomicU64,
+        /// Whether the doorbell is left unanswered, as a slow device leaves
+        /// it, until the test calls [`FakeDevice::perform`] itself.
+        hold: core::sync::atomic::AtomicBool,
     }
 
     impl FakeDevice {
@@ -681,6 +758,7 @@ mod tests {
                 next_status: AtomicU64::new(0),
                 consumed: AtomicU64::new(0),
                 last_chain_links: AtomicU64::new(0),
+                hold: core::sync::atomic::AtomicBool::new(false),
             })
         }
 
@@ -884,6 +962,9 @@ mod tests {
 
         fn notify(&self, _queue: u16) {
             self.notifies.fetch_add(1, Ordering::Relaxed);
+            if self.hold.load(Ordering::Relaxed) {
+                return;
+            }
             // SAFETY: the driver rang the doorbell after publishing a request,
             // and the rings are alive for the device's lifetime.
             unsafe { self.perform() };
@@ -918,6 +999,44 @@ mod tests {
         let mut read_back = vec![0u8; SECTOR_SIZE];
         block.read_blocks(3, &mut read_back).expect("read");
         assert_eq!(read_back, pattern);
+    }
+
+    /// A read the driver stopped waiting for does not write into the
+    /// caller's buffer when the device finishes it later.
+    ///
+    /// The buffer is the caller's to free once `read_blocks` answers, and
+    /// the device finishes the request after that.  The test keeps the buffer
+    /// alive so the late write would be visible instead of corrupting the
+    /// heap.  The late read's own buffer is dropped, not kept for a caller who
+    /// left, and the next read answers normally.
+    #[test]
+    fn a_read_that_stopped_waiting_leaves_the_callers_buffer_alone() {
+        let device = FakeDevice::new(8);
+        let mut block = VirtioBlock::new(device.clone()).expect("bring up");
+        Arc::get_mut(&mut block).expect("one owner").poll_limit = 1_000;
+        let pattern: Vec<u8> = (0..SECTOR_SIZE).map(|i| (i % 251) as u8).collect();
+        block.write_blocks(2, &pattern).expect("write");
+
+        device.hold.store(true, Ordering::Relaxed);
+        let mut abandoned = vec![0xAA_u8; SECTOR_SIZE];
+        assert_eq!(block.read_blocks(2, &mut abandoned), Err(Error::TimedOut));
+        device.hold.store(false, Ordering::Relaxed);
+        // SAFETY: the rings are the driver's and alive; this is the device
+        // finishing the held request late.
+        unsafe { device.perform() };
+
+        let mut fresh = vec![0_u8; SECTOR_SIZE];
+        block.read_blocks(2, &mut fresh).expect("the next read");
+        assert_eq!(fresh, pattern);
+        assert!(
+            abandoned.iter().all(|&byte| byte == 0xAA),
+            "the late read wrote into a buffer its caller had been given back"
+        );
+        assert!(
+            block.landed.lock().is_empty(),
+            "a late read's bytes were kept"
+        );
+        assert!(block.abandoned.lock().is_empty());
     }
 
     /// A caller fills the queue to the depth the driver names, so that many
