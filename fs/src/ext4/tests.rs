@@ -622,3 +622,33 @@ fn a_volume_with_checksums_and_extents_takes_the_work() {
     std::fs::write(alloc::format!("{out}.one"), &expected).expect("the expected bytes");
     std::fs::write(alloc::format!("{out}.large"), &large_expected).expect("the expected bytes");
 }
+
+/// A cached inode never hides a metadata write: a create, a size change and
+/// a rename are visible through repeated lookups on one mounted volume.
+#[test]
+fn a_lookup_sees_metadata_after_a_cached_inode_read() {
+    let device = formatted();
+    let volume = mounted(&device);
+    // Warm the inode cache for the root and the file.
+    assert!(volume.lookup("/").is_ok());
+    let node = volume.create_file("/cached.txt").expect("a create");
+    assert_eq!(node.size(), 0);
+    node.write(0, b"12345").expect("a write");
+    let again = volume.lookup("/cached.txt").expect("the file again");
+    assert_eq!(
+        again.size(),
+        5,
+        "the size update is visible through the cache"
+    );
+
+    volume
+        .rename("/cached.txt", "/moved.txt")
+        .expect("a rename");
+    assert!(
+        volume.lookup("/cached.txt").is_err(),
+        "the old name is gone"
+    );
+    let moved = volume.lookup("/moved.txt").expect("the moved file");
+    assert_eq!(moved.size(), 5);
+    volume.sync().expect("a flush");
+}
