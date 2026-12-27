@@ -300,11 +300,12 @@ impl VirtioBlock {
 
     /// Submit one request and answer its ticket.
     ///
-    /// `data` is the buffer the device reads from or writes into.  The caller
-    /// guarantees it outlives the ticket when the request is a read; a write
-    /// copies nothing and the device is told the buffer's bytes are the
-    /// caller's only until `submit_write` returns, which the trait's contract
-    /// allows because a write's data travels *into* the device.
+    /// `data_address` and `data_len` name the buffer the device reads from or
+    /// writes into.  When the caller owns that buffer it must stay live until
+    /// the ticket completes; `owned` is the driver's own copy for the paths
+    /// that hand the device storage of their own (a write, and a safe
+    /// [`BlockDevice::read_blocks`]), so the caller's borrow may end as soon as
+    /// this returns.
     fn submit(
         &self,
         request_type: RequestType,
