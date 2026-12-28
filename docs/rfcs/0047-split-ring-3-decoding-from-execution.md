@@ -52,7 +52,8 @@ nothing checks that a number a handler defines is reachable from ring 3.
 - `kernel/src/process/io.rs` and its children (`registry.rs`, `paths.rs`,
   `reads.rs`, `stream_reads.rs`, `streams.rs`, `writes.rs`) decode words into
   borrowed `Arguments` for the registry handlers in
-  `kernel/src/syscall/table/mod.rs`; `process/io/registry.rs` alone contains
+  `kernel/src/syscall/table/mod.rs`; `kernel/src/process/io/registry.rs`
+  alone contains
   fifteen hand-written `with_identity(MAC_TYPE_SYSTEM)` contexts and
   pointer-validation blocks.
 - `kernel/src/syscall/table/tests.rs` tests handlers behind the table with a
