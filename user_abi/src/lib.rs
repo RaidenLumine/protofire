@@ -243,12 +243,34 @@ pub use abi::identity::USER_PASSWORD_MAX;
 pub use abi::introspect::AFFINITY_MASK_BITS;
 pub use abi::introspect::FAULT_RECORD_SIZE;
 pub use abi::introspect::FaultRecord;
+pub use abi::introspect::PROCESS_DETAIL_NAME_MAX;
+pub use abi::introspect::PROCESS_DETAIL_RECORD_GID_OFFSET;
+pub use abi::introspect::PROCESS_DETAIL_RECORD_LAST_CPU_OFFSET;
+pub use abi::introspect::PROCESS_DETAIL_RECORD_NAME_LEN_OFFSET;
+pub use abi::introspect::PROCESS_DETAIL_RECORD_NAME_OFFSET;
+pub use abi::introspect::PROCESS_DETAIL_RECORD_PARENT_OFFSET;
+pub use abi::introspect::PROCESS_DETAIL_RECORD_PID_OFFSET;
+pub use abi::introspect::PROCESS_DETAIL_RECORD_SIZE;
+pub use abi::introspect::PROCESS_DETAIL_RECORD_STATE_OFFSET;
+pub use abi::introspect::PROCESS_DETAIL_RECORD_STATUS_OFFSET;
+pub use abi::introspect::PROCESS_DETAIL_RECORD_STATUS_REPORTED_OFFSET;
+pub use abi::introspect::PROCESS_DETAIL_RECORD_THREAD_COUNT_OFFSET;
+pub use abi::introspect::PROCESS_DETAIL_RECORD_UID_OFFSET;
+pub use abi::introspect::PROCESS_DETAIL_RECORD_WAIT_DETAIL_OFFSET;
+pub use abi::introspect::PROCESS_DETAIL_RECORD_WAIT_KIND_OFFSET;
 pub use abi::introspect::PROCESS_RECORD_SIZE;
 pub use abi::introspect::PROCESS_STATE_BLOCKED;
 pub use abi::introspect::PROCESS_STATE_FINISHED;
 pub use abi::introspect::PROCESS_STATE_RUNNABLE;
 pub use abi::introspect::PROCESS_STATE_SLEEPING;
 pub use abi::introspect::PROCESS_STATE_WAITING;
+pub use abi::introspect::PROCESS_WAIT_EXIT;
+pub use abi::introspect::PROCESS_WAIT_NONE;
+pub use abi::introspect::PROCESS_WAIT_OBJECT;
+pub use abi::introspect::PROCESS_WAIT_PROCESS;
+pub use abi::introspect::PROCESS_WAIT_SIGNAL;
+pub use abi::introspect::PROCESS_WAIT_SLEEP;
+pub use abi::introspect::PROCESS_WAIT_THREAD;
 pub use abi::introspect::ProcessRecord;
 pub use abi::process::PROCESS_TERMINATED_STATUS;
 pub use abi::process::SIGKILL;
@@ -267,6 +289,8 @@ pub const SYS_WAIT_PROCESS: usize = SyscallNumber::WaitProcess as usize;
 pub const SYS_WAIT_PROCESS_OF: usize = SyscallNumber::WaitProcessOf as usize;
 /// `WaitThread`, one spawned thread's exit status.
 pub const SYS_WAIT_THREAD: usize = SyscallNumber::WaitThread as usize;
+/// `QueryProcess`, one process's detail record.
+pub const SYS_QUERY_PROCESS: usize = SyscallNumber::QueryProcess as usize;
 /// `ExecProcess`, this process's image replaced.
 pub const SYS_EXEC_PROCESS: usize = SyscallNumber::ExecProcess as usize;
 /// `Mmap`, anonymous private memory.
@@ -1411,6 +1435,24 @@ pub fn sys_wait_process_of(pid: usize) -> usize {
 #[cfg(target_os = "none")]
 pub fn sys_wait_thread(tid: usize) -> usize {
     syscall6(SYS_WAIT_THREAD, tid, 0, 0, 0, 0, 0)
+}
+
+/// `query_process(pid, record)`: zero, with the detail record filled.
+///
+/// Answers `NotFound` for a pid that is not a process's main thread and
+/// `InvalidArgument` for a short record or a buffer outside the caller's
+/// memory.
+#[cfg(target_os = "none")]
+pub fn sys_query_process(pid: usize, record: &mut [u8; PROCESS_DETAIL_RECORD_SIZE]) -> usize {
+    syscall6(
+        SYS_QUERY_PROCESS,
+        pid,
+        record.as_mut_ptr() as usize,
+        record.len(),
+        0,
+        0,
+        0,
+    )
 }
 
 /// `shm_get(key, bytes, flags)`: a region's identifier, or an error encoding.

@@ -236,7 +236,7 @@ fn list_processes(call: arch::CallFrame) -> CallOutcome {
     if !crate::address_space::user_range(record, length, true) {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
-    let snapshot = crate::scheduler::process_listing();
+    let snapshot = crate::scheduler::process_listing_processes();
     let fits = length / introspect_abi::PROCESS_RECORD_SIZE;
     let count = snapshot.len().min(fits);
     // SAFETY: the range was admitted writable above, and `count` records fit
@@ -252,9 +252,7 @@ fn list_processes(call: arch::CallFrame) -> CallOutcome {
             process.status,
             usize::from(process.status_reported),
             process.last_cpu,
-            // One task is one thread in this kernel, so the thread id is the
-            // pid: a build that grew threads would write more records.
-            process.pid as usize,
+            process.tid as usize,
         );
         write_process(destination, index, &entry);
     }
@@ -337,6 +335,74 @@ fn list_faults(call: arch::CallFrame) -> CallOutcome {
     crate::process::diag::write_u32(count as u32);
     crate::process::diag::write_str(" fault(s)\n");
     CallOutcome::Return(count)
+}
+
+/// The typed `QueryProcess` executor's production half.
+///
+/// The decoder checked the record range and pid word; this snapshots the
+/// process under the scheduler lock, releases it, and copies the fixed record
+/// into the caller's buffer.
+pub(crate) fn query_process_from_ring3(
+    pid: u32,
+    record: usize,
+    length: usize,
+) -> Result<(), Error> {
+    if length < introspect_abi::PROCESS_DETAIL_RECORD_SIZE {
+        return Err(Error::InvalidArgument);
+    }
+    if !crate::address_space::user_range(record, length, true) {
+        return Err(Error::InvalidArgument);
+    }
+    let Some(detail) = crate::scheduler::process_detail(pid) else {
+        return Err(Error::NotFound);
+    };
+    let entry = introspect_abi::ProcessDetailRecord::new(
+        detail.pid as usize,
+        detail.parent as usize,
+        detail.state,
+        detail.wait_kind,
+        detail.wait_detail,
+        detail.thread_count,
+        detail.uid as usize,
+        detail.gid as usize,
+        detail.status,
+        usize::from(detail.status_reported),
+        detail.last_cpu,
+        detail.name_len,
+        detail.name,
+    );
+    // SAFETY: the range was admitted writable above, and the record fits in
+    // `length` because the size check passed.
+    let destination = unsafe { core::slice::from_raw_parts_mut(record as *mut u8, length) };
+    write_detail(destination, &entry);
+    Ok(())
+}
+
+/// Write one process detail record at the start of `destination`.
+fn write_detail(destination: &mut [u8], record: &introspect_abi::ProcessDetailRecord) {
+    let words: [usize; 11] = [
+        record.pid,
+        record.parent,
+        record.state,
+        record.wait_kind,
+        record.wait_detail,
+        record.thread_count,
+        record.uid,
+        record.gid,
+        record.status,
+        record.status_reported,
+        record.last_cpu,
+    ];
+    for (position, word) in words.iter().enumerate() {
+        let offset = position * core::mem::size_of::<usize>();
+        destination[offset..offset + core::mem::size_of::<usize>()]
+            .copy_from_slice(&word.to_le_bytes());
+    }
+    let at = introspect_abi::PROCESS_DETAIL_RECORD_NAME_LEN_OFFSET;
+    destination[at..at + core::mem::size_of::<usize>()]
+        .copy_from_slice(&record.name_len.to_le_bytes());
+    let at = introspect_abi::PROCESS_DETAIL_RECORD_NAME_OFFSET;
+    destination[at..at + introspect_abi::PROCESS_DETAIL_NAME_MAX].copy_from_slice(&record.name);
 }
 
 /// Write one process record at `index` in the destination.

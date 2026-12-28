@@ -581,6 +581,9 @@ impl Machine {
             "signal-terminates",
             "kill-releases-a-writer",
             "thread-lifecycle",
+            "query-wait-reason",
+            "query-zombie-and-threads",
+            "query-name",
         ];
         const FULL: &[&str] = &[
             "process-lifecycle",
@@ -595,6 +598,9 @@ impl Machine {
             "signal-terminates",
             "kill-releases-a-writer",
             "thread-lifecycle",
+            "query-wait-reason",
+            "query-zombie-and-threads",
+            "query-name",
             "process-table-limit",
             "many-files",
             "large-write",

@@ -473,13 +473,19 @@ syscall_numbers! {
     /// and `NotFound` names no live or unreported sibling.  RFC 0048 is the
     /// decision.
     WaitThread = 208,
+    /// query_process, one process's state, wait reason, identity and name (#209).
+    ///
+    /// Answers the fixed [`ProcessDetailRecord`](crate::introspect::ProcessDetailRecord)
+    /// for one pid; the listing keeps its narrow ten-word record.  RFC 0049 is
+    /// the decision.
+    QueryProcess = 209,
 }
 
 /// How many syscall numbers this build serves.
 ///
 /// The dispatch table is sized by it and a program's `SYSCALL_COUNT` must not
 /// exceed it, so it is public: it is the number both sides agree on.
-pub const PUBLIC_SYSCALL_COUNT: u32 = SyscallNumber::WaitThread as u32 + 1;
+pub const PUBLIC_SYSCALL_COUNT: u32 = SyscallNumber::QueryProcess as u32 + 1;
 
 #[cfg(test)]
 mod tests {
@@ -494,7 +500,7 @@ mod tests {
     /// nothing in the build says why.
     #[test]
     fn the_public_range_ends_at_the_last_number() {
-        assert_eq!(PUBLIC_SYSCALL_COUNT, SyscallNumber::WaitThread as u32 + 1);
+        assert_eq!(PUBLIC_SYSCALL_COUNT, SyscallNumber::QueryProcess as u32 + 1);
         // The last number this build serves, pinned so that appending one is a
         // deliberate edit here rather than a count that moved on its own.  The
         // service numbers are the tail, and nothing about where they sit makes
@@ -512,6 +518,7 @@ mod tests {
         assert_eq!(SyscallNumber::SetDiagnosticQuiet as u32, 206);
         assert_eq!(SyscallNumber::FileTimestamps as u32, 207);
         assert_eq!(SyscallNumber::WaitThread as u32, 208);
+        assert_eq!(SyscallNumber::QueryProcess as u32, 209);
     }
 
     /// A number, once assigned, never moves.
@@ -556,6 +563,7 @@ mod tests {
         assert!(ALL.contains(&SyscallNumber::Yield));
         assert!(ALL.contains(&SyscallNumber::FileTimestamps));
         assert!(ALL.contains(&SyscallNumber::WaitThread));
+        assert!(ALL.contains(&SyscallNumber::QueryProcess));
         assert_eq!(SyscallNumber::from_number(0), Some(SyscallNumber::Yield));
         assert_eq!(
             SyscallNumber::from_number(207),
@@ -565,7 +573,11 @@ mod tests {
             SyscallNumber::from_number(208),
             Some(SyscallNumber::WaitThread)
         );
-        assert_eq!(SyscallNumber::from_number(209), None);
+        assert_eq!(
+            SyscallNumber::from_number(209),
+            Some(SyscallNumber::QueryProcess)
+        );
+        assert_eq!(SyscallNumber::from_number(210), None);
         assert_eq!(SyscallNumber::from_number(usize::MAX), None);
     }
 }

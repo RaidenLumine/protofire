@@ -2644,3 +2644,136 @@ fn a_thread_dying_by_fault_reports_fault_status() {
         ThreadWait::Ended(super::FAULT_STATUS)
     );
 }
+
+/// `ListProcesses` is one record per process, and spawned threads appear only
+/// in the thread listing with their own tids.
+#[test]
+fn a_process_listing_returns_one_record_per_main_thread() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "process", 7, 1);
+    let mut thread = Task::without_space("thread");
+    thread.name_thread(11, 7, 1);
+    scheduler.add(thread);
+
+    let all = scheduler.process_listing();
+    assert_eq!(all.len(), 2, "the thread listing sees both tasks");
+    assert_eq!(all[0].tid, 7);
+    assert_eq!(all[1].tid, 11, "a thread has its own tid");
+    let processes = scheduler.process_listing_processes();
+    assert_eq!(processes.len(), 1, "one process, not one per thread");
+    assert_eq!(processes[0].pid, 7);
+    assert_eq!(processes[0].tid, 7);
+}
+
+/// Every park sets its wait reason, the detail matches the wait, and every
+/// wake back to runnable clears it.
+#[test]
+fn each_park_sets_and_clears_its_wait_reason() {
+    use abi::introspect::PROCESS_WAIT_EXIT;
+    use abi::introspect::PROCESS_WAIT_OBJECT;
+    use abi::introspect::PROCESS_WAIT_PROCESS;
+    use abi::introspect::PROCESS_WAIT_SIGNAL;
+    use abi::introspect::PROCESS_WAIT_SLEEP;
+    use abi::introspect::PROCESS_WAIT_THREAD;
+
+    let frame = starting_context(0x80_0000_1234, 0x80_0000_2000);
+    let reason = |scheduler: &Scheduler| {
+        let snapshot = scheduler.process_detail(7).expect("process 7");
+        (snapshot.wait_kind, snapshot.wait_detail, snapshot.state)
+    };
+
+    // Sleep carries its deadline as the detail.
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "main", 7, 0);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    scheduler.sleep_until(0, 123, &frame);
+    assert_eq!(reason(&scheduler).0, PROCESS_WAIT_SLEEP);
+    assert_eq!(reason(&scheduler).1, 123);
+    scheduler.wake_expired(200);
+    assert_eq!(reason(&scheduler).0, abi::introspect::PROCESS_WAIT_NONE);
+    assert_eq!(
+        scheduler.tasks[0].wait_reason,
+        crate::scheduler::task::WaitReason::None
+    );
+
+    // Anonymous wait: parking for a living child is Exit.
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "main", 7, 0);
+    named_task(&mut scheduler, "child", 11, 7);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    assert_eq!(scheduler.block_unless_exit(0, &frame), PidWait::NotYet);
+    assert_eq!(reason(&scheduler).0, PROCESS_WAIT_EXIT);
+    scheduler.wake_blocked();
+    assert_eq!(reason(&scheduler).0, abi::introspect::PROCESS_WAIT_NONE);
+
+    // Named process wait carries the pid.
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "main", 7, 0);
+    named_task(&mut scheduler, "other", 12, 0);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    assert_eq!(scheduler.block_unless_pid(0, &frame, 12), PidWait::NotYet);
+    assert_eq!(reason(&scheduler).0, PROCESS_WAIT_PROCESS);
+    assert_eq!(reason(&scheduler).1, 12);
+    scheduler.wake_blocked();
+    assert_eq!(reason(&scheduler).0, abi::introspect::PROCESS_WAIT_NONE);
+
+    // Signal wait.
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "main", 7, 0);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    assert_eq!(scheduler.wait_signal_current(0, &frame), None);
+    assert_eq!(reason(&scheduler).0, PROCESS_WAIT_SIGNAL);
+    scheduler.wake_blocked();
+    assert_eq!(reason(&scheduler).0, abi::introspect::PROCESS_WAIT_NONE);
+
+    // Thread wait carries the tid.
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "main", 7, 0);
+    let mut thread = Task::without_space("thread");
+    thread.name_thread(11, 7, 0);
+    scheduler.add(thread);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    assert_eq!(
+        scheduler.block_unless_thread(0, &frame, 11),
+        ThreadWait::NotYet
+    );
+    assert_eq!(reason(&scheduler).0, PROCESS_WAIT_THREAD);
+    assert_eq!(reason(&scheduler).1, 11);
+    scheduler.wake_blocked();
+    assert_eq!(reason(&scheduler).0, abi::introspect::PROCESS_WAIT_NONE);
+
+    // Object wait carries the key detail; waking the key clears it.
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "main", 7, 0);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    let key = WaitKeyKind::Object(crate::scheduler::WaitKey::issue());
+    scheduler.wait_on(0, key, None, &frame);
+    assert_eq!(reason(&scheduler).0, PROCESS_WAIT_OBJECT);
+    scheduler.wake_key(key, 1);
+    assert_eq!(reason(&scheduler).0, abi::introspect::PROCESS_WAIT_NONE);
+}
+
+/// `thread_count` counts non-finished tasks of the process, and a finished
+/// thread stops counting.
+#[test]
+fn thread_count_groups_by_pid_and_ignores_finished_tasks() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "main", 7, 0);
+    let mut live = Task::without_space("live");
+    live.name_thread(11, 7, 0);
+    scheduler.add(live);
+    let mut finished = Task::without_space("finished");
+    finished.name_thread(12, 7, 0);
+    scheduler.add(finished);
+    assert_eq!(scheduler.process_detail(7).map(|d| d.thread_count), Some(3));
+    scheduler.tasks[2].state = State::Finished;
+    assert_eq!(scheduler.process_detail(7).map(|d| d.thread_count), Some(2));
+    scheduler.tasks[1].state = State::Finished;
+    scheduler.tasks[0].state = State::Finished;
+    assert_eq!(
+        scheduler.process_detail(7).map(|d| d.thread_count),
+        Some(0),
+        "finished tasks are not counted"
+    );
+    assert_eq!(scheduler.process_detail(99), None);
+}

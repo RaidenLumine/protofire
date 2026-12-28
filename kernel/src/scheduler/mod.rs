@@ -437,6 +437,21 @@ pub fn process_listing() -> alloc::vec::Vec<ProcessSnapshot> {
     })
 }
 
+/// Every process's main thread, for `ListProcesses`.
+pub fn process_listing_processes() -> alloc::vec::Vec<ProcessSnapshot> {
+    with_scheduler(|scheduler| {
+        scheduler
+            .as_ref()
+            .map(|s| s.process_listing_processes())
+            .unwrap_or_default()
+    })
+}
+
+/// One process's detail snapshot, for `QueryProcess`.
+pub fn process_detail(pid: u32) -> Option<ProcessSnapshot> {
+    with_scheduler(|scheduler| scheduler.as_ref()?.process_detail(pid))
+}
+
 /// Every fault the kernel reported, oldest first.
 pub fn fault_listing() -> alloc::vec::Vec<FaultFact> {
     with_scheduler(|scheduler| {

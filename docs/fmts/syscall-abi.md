@@ -376,6 +376,14 @@ The calls a ring-3 program can make today, and the slots each carries:
   `NotFound`; the caller's own pid or tid is `InvalidArgument`.  Consuming the
   status returns the thread's task slot, and a process's last exit releases
   its finished unwaited threads (RFC 0048).
+- **`QueryProcess`**, `a0` the pid; `a1` the record; `a2` its length, at least
+  `PROCESS_DETAIL_RECORD_SIZE`; `a3`-`a5` reserved zero.  Answers zero with
+  the fixed `ProcessDetailRecord` filled: state, wait reason and detail,
+  thread count, parent, uid/gid, status and reported bit, last CPU, and the
+  process name.  A pid that is not a process's main thread is `NotFound`; a
+  short record or a bad pointer is `InvalidArgument`.  `ListProcesses` now
+  lists one record per process (main threads only, with `thread_id = pid`) and
+  leaves spawned threads to `ListThreads` (RFC 0049).
 - **`SetSignalMask`**, `a0` the mask, one bit per signal; `a1` the flags;
   `a2`-`a5` reserved zero.  Answers the mask the caller had.  A mask naming
   `SIGKILL` is `InvalidArgument`: that signal cannot be blocked.

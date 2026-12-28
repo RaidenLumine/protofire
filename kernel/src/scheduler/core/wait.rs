@@ -19,6 +19,7 @@ use super::Scheduler;
 use crate::scheduler::task::State;
 use crate::scheduler::task::WaitKey;
 use crate::scheduler::task::WaitKeyKind;
+use crate::scheduler::task::WaitReason;
 
 impl Scheduler {
     /// Put the current task to sleep until the machine's counter reads `until`.
@@ -47,6 +48,7 @@ impl Scheduler {
             // its `Sleep` every time, printing the same line forever.
             task.context = *frame;
             task.state = State::Sleeping { until };
+            task.wait_reason = WaitReason::Sleep { until };
         }
     }
 
@@ -91,6 +93,7 @@ impl Scheduler {
                 _ => None,
             };
             self.tasks[index].state = State::Runnable;
+            self.tasks[index].wait_reason = WaitReason::None;
             woken += 1;
             if let Some(object) = object {
                 for instance in crate::epoll::registered(object) {
@@ -125,12 +128,21 @@ impl Scheduler {
     /// already copied the frame, so the saved position kept pointing past the
     /// call and the wait never resumed.
     pub fn block(&mut self, cpu: usize, frame: &Context) {
+        self.block_with_reason(cpu, frame, WaitReason::None);
+    }
+
+    /// Park the current task with the reason a query reports.
+    ///
+    /// The reason is cleared by every wake back to `Runnable`, so it names
+    /// only the wait that is actually in flight.
+    pub(crate) fn block_with_reason(&mut self, cpu: usize, frame: &Context, reason: WaitReason) {
         if let Some(task) = self.running.get(cpu).copied().flatten()
             && let Some(task) = self.tasks.get_mut(task)
         {
             task.context = *frame;
             arch::restart_the_call(&mut task.context);
             task.state = State::Blocked;
+            task.wait_reason = reason;
         }
     }
 
@@ -189,7 +201,7 @@ impl Scheduler {
         if !self.has_living_child(caller) {
             return PidWait::NoSuchProcess;
         }
-        self.block(cpu, frame);
+        self.block_with_reason(cpu, frame, WaitReason::Exit);
         PidWait::NotYet
     }
 
@@ -251,7 +263,7 @@ impl Scheduler {
         }
         let answer = self.consume_exit_status(pid);
         if matches!(answer, PidWait::NotYet) {
-            self.block(cpu, frame);
+            self.block_with_reason(cpu, frame, WaitReason::Process(pid));
         }
         answer
     }
@@ -297,7 +309,7 @@ impl Scheduler {
             }
             None if self.tasks[index].state == State::Finished => ThreadWait::NoSuchProcess,
             None => {
-                self.block(cpu, frame);
+                self.block_with_reason(cpu, frame, WaitReason::Thread(tid));
                 ThreadWait::NotYet
             }
         }
@@ -366,6 +378,7 @@ impl Scheduler {
                 if task.state != State::Runnable {
                     task.state = State::Runnable;
                 }
+                task.wait_reason = WaitReason::None;
             }
             if !found {
                 return Err(abi::Error::NotFound);
@@ -462,7 +475,7 @@ impl Scheduler {
             .and_then(|task| task.take_signal())
             .map(|pending| (pending.signal, pending.sender_pid, pending.payload));
         if answer.is_none() {
-            self.block(cpu, frame);
+            self.block_with_reason(cpu, frame, WaitReason::Signal);
         }
         answer
     }
@@ -560,7 +573,7 @@ impl Scheduler {
             .and_then(|task| task.take_signal_in(mask))
             .map(|pending| (pending.signal, pending.sender_pid, pending.payload));
         if answer.is_none() {
-            self.block(cpu, frame);
+            self.block_with_reason(cpu, frame, WaitReason::Signal);
         }
         answer
     }
@@ -685,7 +698,7 @@ impl Scheduler {
                 Some((pending.signal, pending.sender_pid, pending.payload))
             }
             None => {
-                self.block(cpu, frame);
+                self.block_with_reason(cpu, frame, WaitReason::Signal);
                 None
             }
         }
@@ -735,6 +748,7 @@ impl Scheduler {
         for task in &mut self.tasks {
             if task.state == State::Blocked {
                 task.state = State::Runnable;
+                task.wait_reason = WaitReason::None;
                 woken += 1;
             }
         }
@@ -763,6 +777,7 @@ impl Scheduler {
         {
             task.context = *frame;
             task.state = State::Waiting { key, deadline };
+            task.wait_reason = WaitReason::Object(key);
         }
     }
 
@@ -805,6 +820,7 @@ impl Scheduler {
         // wait returns, and the program re-reads the word itself.
         arch::set_return_value(&mut task.context, 0);
         task.state = State::Waiting { key, deadline };
+        task.wait_reason = WaitReason::Object(key);
         Some(true)
     }
 
@@ -852,6 +868,7 @@ impl Scheduler {
                 key: WaitKeyKind::Object(key),
                 deadline,
             };
+            task.wait_reason = WaitReason::Object(WaitKeyKind::Object(key));
         }
         None
     }
@@ -878,6 +895,7 @@ impl Scheduler {
                 && parked == key
             {
                 task.state = State::Runnable;
+                task.wait_reason = WaitReason::None;
                 woken += 1;
             }
         }

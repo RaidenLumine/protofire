@@ -65,7 +65,7 @@ mod run {
     use user_abi::time_words;
 
     /// The suite list: the small cases run on every bootable machine.
-    const CASES_QUICK: [&str; 12] = [
+    const CASES_QUICK: [&str; 15] = [
         "process-lifecycle",
         "wait-scope",
         "wait-order",
@@ -78,10 +78,13 @@ mod run {
         "signal-terminates",
         "kill-releases-a-writer",
         "thread-lifecycle",
+        "query-wait-reason",
+        "query-zombie-and-threads",
+        "query-name",
     ];
 
     /// The full suite: the quick cases plus the heavier ones.
-    const CASES_FULL: [&str; 16] = [
+    const CASES_FULL: [&str; 19] = [
         "process-lifecycle",
         "wait-scope",
         "wait-order",
@@ -94,6 +97,9 @@ mod run {
         "signal-terminates",
         "kill-releases-a-writer",
         "thread-lifecycle",
+        "query-wait-reason",
+        "query-zombie-and-threads",
+        "query-name",
         "process-table-limit",
         "many-files",
         "large-write",
@@ -134,6 +140,20 @@ mod run {
     /// `timeout` instead of holding the boot deadline for the rest of the
     /// suite.
     const WATCHDOG_NS: u64 = 5_000_000_000;
+
+    /// The name the query-name child gives itself.
+    static CHILD_NAME: &[u8] = b"named-child\0";
+
+    /// The length of `CHILD_NAME` without its terminator.
+    const CHILD_NAME_LEN: usize = 11;
+
+    /// The thread that blocks reading a pipe until the case releases it.
+    #[cfg(target_os = "none")]
+    extern "C" fn thread_reads_gate(fd: usize) -> ! {
+        let mut byte = [0u8; 1];
+        let _ = user_abi::sys_read(fd, &mut byte);
+        user_abi::sys_exit(0)
+    }
 
     /// The byte the lifecycle thread writes into the shared page.
     const THREAD_SHARED_BYTE: u8 = 0xa5;
@@ -1490,6 +1510,264 @@ mod run {
         timed(Ok(()), budget)
     }
 
+    /// Read one word of a process detail record at its ABI offset.
+    fn detail_word(record: &[u8; user_abi::PROCESS_DETAIL_RECORD_SIZE], offset: usize) -> usize {
+        let mut bytes = [0u8; 8];
+        bytes.copy_from_slice(&record[offset..offset + 8]);
+        usize::from_le_bytes(bytes)
+    }
+
+    /// `query-wait-reason`: a parked process reports its wait reason and the
+    /// pid it waits for through `QueryProcess`.
+    fn query_wait_reason(budget: logic::Budget) -> Result<(), logic::Reason> {
+        drain_children(budget)?;
+        let ready = user_abi::sys_pipe();
+        let gate = user_abi::sys_pipe();
+        if is_error(ready) || is_error(gate) {
+            return Err(logic::Reason::Fault);
+        }
+        let (ready_read, ready_write) = pipe_ends(ready);
+        let (gate_read, gate_write) = pipe_ends(gate);
+        let child = user_abi::sys_fork();
+        if is_error(child) {
+            return Err(logic::Reason::Fault);
+        }
+        if child == 0 {
+            let _ = user_abi::sys_close(ready_read);
+            let _ = user_abi::sys_close(gate_write);
+            let grandchild = user_abi::sys_fork();
+            if is_error(grandchild) {
+                user_abi::sys_exit(90);
+            }
+            if grandchild == 0 {
+                let _ = user_abi::sys_close(ready_write);
+                let mut byte = [0u8; 1];
+                let _ = user_abi::sys_read(gate_read, &mut byte);
+                user_abi::sys_exit(0);
+            }
+            let _ = user_abi::sys_close(gate_read);
+            if !write_pid(ready_write, grandchild) {
+                user_abi::sys_exit(91);
+            }
+            let _ = user_abi::sys_close(ready_write);
+            let status = user_abi::sys_wait_process_of(grandchild);
+            user_abi::sys_exit(if status == 0 { 0 } else { 92 });
+        }
+        let _ = user_abi::sys_close(ready_write);
+        let _ = user_abi::sys_close(gate_read);
+        let grandchild = match read_pid(ready_read) {
+            Ok(pid) => pid,
+            Err(reason) => {
+                let _ = user_abi::sys_close(ready_read);
+                let _ = user_abi::sys_write(gate_write, b"x");
+                let _ = user_abi::sys_close(gate_write);
+                let _ = user_abi::sys_wait_process_of(child);
+                return Err(reason);
+            }
+        };
+        let _ = user_abi::sys_close(ready_read);
+        let parked = poll_until(budget, || {
+            let mut record = [0u8; user_abi::PROCESS_DETAIL_RECORD_SIZE];
+            if user_abi::sys_query_process(child, &mut record) != 0 {
+                return false;
+            }
+            detail_word(&record, user_abi::PROCESS_DETAIL_RECORD_STATE_OFFSET)
+                == user_abi::PROCESS_STATE_BLOCKED
+                && detail_word(&record, user_abi::PROCESS_DETAIL_RECORD_WAIT_KIND_OFFSET)
+                    == user_abi::PROCESS_WAIT_PROCESS
+                && detail_word(&record, user_abi::PROCESS_DETAIL_RECORD_WAIT_DETAIL_OFFSET)
+                    == grandchild
+        });
+        let _ = user_abi::sys_write(gate_write, b"x");
+        let _ = user_abi::sys_close(gate_write);
+        if let Err(reason) = parked {
+            let _ = user_abi::sys_wait_process_of(child);
+            return Err(reason);
+        }
+        let status = user_abi::sys_wait_process_of(child);
+        if is_error(status) {
+            return Err(logic::Reason::Fault);
+        }
+        if status != 0 {
+            return Err(logic::Reason::Answer);
+        }
+        timed(Ok(()), budget)
+    }
+
+    /// `query-zombie-and-threads`: a zombie reports its status and reported
+    /// bit before and after a wait, a live thread counts toward `thread_count`,
+    /// and the two listings split processes from threads.
+    fn query_zombie_and_threads(budget: logic::Budget) -> Result<(), logic::Reason> {
+        drain_children(budget)?;
+        let child = user_abi::sys_fork();
+        if is_error(child) {
+            return Err(logic::Reason::Fault);
+        }
+        if child == 0 {
+            user_abi::sys_exit(42);
+        }
+        let zombie = poll_until(budget, || {
+            let mut record = [0u8; user_abi::PROCESS_DETAIL_RECORD_SIZE];
+            if user_abi::sys_query_process(child, &mut record) != 0 {
+                return false;
+            }
+            detail_word(&record, user_abi::PROCESS_DETAIL_RECORD_STATE_OFFSET)
+                == user_abi::PROCESS_STATE_FINISHED
+                && detail_word(&record, user_abi::PROCESS_DETAIL_RECORD_STATUS_OFFSET) == 42
+                && detail_word(
+                    &record,
+                    user_abi::PROCESS_DETAIL_RECORD_STATUS_REPORTED_OFFSET,
+                ) == 0
+        });
+        if let Err(reason) = zombie {
+            let _ = user_abi::sys_wait_process_of(child);
+            return Err(reason);
+        }
+        let status = user_abi::sys_wait_process_of(child);
+        if is_error(status) {
+            return Err(logic::Reason::Fault);
+        }
+        if status != 42 {
+            return Err(logic::Reason::Answer);
+        }
+        let mut record = [0u8; user_abi::PROCESS_DETAIL_RECORD_SIZE];
+        if user_abi::sys_query_process(child, &mut record) != 0 {
+            return Err(logic::Reason::Answer);
+        }
+        if detail_word(
+            &record,
+            user_abi::PROCESS_DETAIL_RECORD_STATUS_REPORTED_OFFSET,
+        ) != 1
+            || detail_word(&record, user_abi::PROCESS_DETAIL_RECORD_STATUS_OFFSET) != 42
+        {
+            return Err(logic::Reason::Answer);
+        }
+
+        let gate = user_abi::sys_pipe();
+        let stack = user_abi::sys_mmap(
+            0,
+            user_abi::MMAP_BYTES,
+            PROT_READ_WRITE,
+            user_abi::MAP_ANONYMOUS_PRIVATE,
+        );
+        if is_error(gate) || is_error(stack) {
+            return Err(logic::Reason::Fault);
+        }
+        let (gate_read, gate_write) = pipe_ends(gate);
+        let tid =
+            user_abi::sys_thread_spawn(thread_reads_gate, gate_read, stack + user_abi::MMAP_BYTES);
+        if is_error(tid) {
+            let _ = user_abi::sys_close(gate_read);
+            let _ = user_abi::sys_close(gate_write);
+            return Err(logic::Reason::Fault);
+        }
+        let self_pid = user_abi::sys_get_pid();
+        let mut record = [0u8; user_abi::PROCESS_DETAIL_RECORD_SIZE];
+        let answered = user_abi::sys_query_process(self_pid, &mut record) == 0;
+        let count = detail_word(&record, user_abi::PROCESS_DETAIL_RECORD_THREAD_COUNT_OFFSET);
+        let mut listing = [0u8; LISTING_BYTES];
+        let process_count = user_abi::sys_list_processes(&mut listing);
+        let mut listed_processes = 0usize;
+        if !is_error(process_count) {
+            for index in 0..process_count {
+                let entry = process_record(&listing, index);
+                if entry[0] == self_pid {
+                    listed_processes += 1;
+                    if entry[8] != self_pid {
+                        return Err(logic::Reason::Answer);
+                    }
+                }
+            }
+        }
+        let thread_count = user_abi::sys_list_threads(&mut listing);
+        let mut listed_threads = 0usize;
+        if !is_error(thread_count) {
+            for index in 0..thread_count {
+                if process_record(&listing, index)[0] == self_pid {
+                    listed_threads += 1;
+                }
+            }
+        }
+        let _ = user_abi::sys_write(gate_write, b"x");
+        let _ = user_abi::sys_close(gate_write);
+        let _ = user_abi::sys_close(gate_read);
+        let joined = user_abi::sys_wait_thread(tid);
+        let _ = user_abi::sys_munmap(stack, user_abi::MMAP_BYTES);
+        if !answered || count != 2 || listed_processes != 1 || listed_threads != 2 {
+            return Err(logic::Reason::Answer);
+        }
+        if is_error(joined) {
+            return Err(logic::Reason::Fault);
+        }
+        if joined != 0 {
+            return Err(logic::Reason::Answer);
+        }
+        timed(Ok(()), budget)
+    }
+
+    /// `query-name`: a child names itself with `Prctl` and the parent reads
+    /// the name back through `QueryProcess`.
+    fn query_name(budget: logic::Budget) -> Result<(), logic::Reason> {
+        drain_children(budget)?;
+        let ready = user_abi::sys_pipe();
+        let gate = user_abi::sys_pipe();
+        if is_error(ready) || is_error(gate) {
+            return Err(logic::Reason::Fault);
+        }
+        let (ready_read, ready_write) = pipe_ends(ready);
+        let (gate_read, gate_write) = pipe_ends(gate);
+        let child = user_abi::sys_fork();
+        if is_error(child) {
+            return Err(logic::Reason::Fault);
+        }
+        if child == 0 {
+            let _ = user_abi::sys_close(ready_read);
+            let _ = user_abi::sys_close(gate_write);
+            if user_abi::sys_prctl(user_abi::PR_SET_NAME, CHILD_NAME.as_ptr() as usize) != 0 {
+                user_abi::sys_exit(90);
+            }
+            if user_abi::sys_write(ready_write, b"r") != 1 {
+                user_abi::sys_exit(91);
+            }
+            let _ = user_abi::sys_close(ready_write);
+            let mut byte = [0u8; 1];
+            let _ = user_abi::sys_read(gate_read, &mut byte);
+            user_abi::sys_exit(0);
+        }
+        let _ = user_abi::sys_close(ready_write);
+        let _ = user_abi::sys_close(gate_read);
+        let mut ready_byte = [0u8; 1];
+        let ready_count = user_abi::sys_read(ready_read, &mut ready_byte);
+        let _ = user_abi::sys_close(ready_read);
+        let _ = user_abi::sys_write(gate_write, b"x");
+        let _ = user_abi::sys_close(gate_write);
+        if is_error(ready_count) || ready_count != 1 {
+            let _ = user_abi::sys_wait_process_of(child);
+            return Err(logic::Reason::Answer);
+        }
+        let mut record = [0u8; user_abi::PROCESS_DETAIL_RECORD_SIZE];
+        if user_abi::sys_query_process(child, &mut record) != 0 {
+            let _ = user_abi::sys_wait_process_of(child);
+            return Err(logic::Reason::Answer);
+        }
+        let name_len = detail_word(&record, user_abi::PROCESS_DETAIL_RECORD_NAME_LEN_OFFSET);
+        let name_at = user_abi::PROCESS_DETAIL_RECORD_NAME_OFFSET;
+        if name_len != CHILD_NAME_LEN
+            || &record[name_at..name_at + CHILD_NAME_LEN] != b"named-child"
+        {
+            let _ = user_abi::sys_wait_process_of(child);
+            return Err(logic::Reason::Answer);
+        }
+        let status = user_abi::sys_wait_process_of(child);
+        if is_error(status) {
+            return Err(logic::Reason::Fault);
+        }
+        if status != 0 {
+            return Err(logic::Reason::Answer);
+        }
+        timed(Ok(()), budget)
+    }
+
     /// Run one named case, printing its begin and exactly one terminal line.
     fn run_case(name: &str, case: fn(logic::Budget) -> Result<(), logic::Reason>) -> bool {
         let mut buffer = [0u8; 128];
@@ -1521,6 +1799,9 @@ mod run {
             "signal-terminates" => signal_terminates,
             "kill-releases-a-writer" => kill_releases_a_writer,
             "thread-lifecycle" => thread_lifecycle,
+            "query-wait-reason" => query_wait_reason,
+            "query-zombie-and-threads" => query_zombie_and_threads,
+            "query-name" => query_name,
             "thread-churn" => thread_churn,
             "process-table-limit" => process_table_limit,
             "many-files" => many_files,

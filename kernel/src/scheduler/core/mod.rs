@@ -84,6 +84,16 @@ pub struct ProcessSnapshot {
     pub status_reported: bool,
     /// The CPU it last ran on, or `usize::MAX` before its first run.
     pub last_cpu: usize,
+    /// Why the task is parked, as one of `abi::introspect::PROCESS_WAIT_*`.
+    pub wait_kind: usize,
+    /// The wait reason's pid, tid, deadline or key detail.
+    pub wait_detail: usize,
+    /// Non-finished tasks of the process, counting the main thread.
+    pub thread_count: usize,
+    /// The name the task set with `Prctl`, zero padded past `name_len`.
+    pub name: [u8; abi::introspect::PROCESS_DETAIL_NAME_MAX],
+    /// How many of `name`'s bytes are the name.
+    pub name_len: usize,
 }
 
 /// One fault, as the listing answers it.
@@ -583,28 +593,63 @@ impl Scheduler {
     pub fn process_listing(&self) -> alloc::vec::Vec<ProcessSnapshot> {
         self.tasks
             .iter()
-            .map(|task| ProcessSnapshot {
-                pid: task.pid,
-                tid: task.tid,
-                parent: if task.parent == crate::programs::NO_PARENT {
-                    crate::programs::BOOT_PROCESS
-                } else {
-                    task.parent
-                },
-                state: match task.state {
-                    State::Runnable => abi::introspect::PROCESS_STATE_RUNNABLE,
-                    State::Sleeping { .. } => abi::introspect::PROCESS_STATE_SLEEPING,
-                    State::Blocked => abi::introspect::PROCESS_STATE_BLOCKED,
-                    State::Waiting { .. } => abi::introspect::PROCESS_STATE_WAITING,
-                    State::Finished => abi::introspect::PROCESS_STATE_FINISHED,
-                },
-                uid: task.user_id,
-                gid: task.group_id,
-                status: task.status.unwrap_or(0),
-                status_reported: task.status_reported,
-                last_cpu: task.last_cpu,
-            })
+            .map(|task| self.snapshot_of(task))
             .collect()
+    }
+
+    /// Every process's main thread, as `ListProcesses` answers them.
+    ///
+    /// Threads appear once, in `ListThreads`; a process with spawned threads
+    /// is one process record here rather than a duplicate per thread.
+    pub fn process_listing_processes(&self) -> alloc::vec::Vec<ProcessSnapshot> {
+        self.tasks
+            .iter()
+            .filter(|task| task.tid == task.pid)
+            .map(|task| self.snapshot_of(task))
+            .collect()
+    }
+
+    /// The detail snapshot for one process's main thread.
+    pub fn process_detail(&self, pid: u32) -> Option<ProcessSnapshot> {
+        self.tasks
+            .iter()
+            .find(|task| task.pid == pid && task.tid == task.pid)
+            .map(|task| self.snapshot_of(task))
+    }
+
+    /// One task's snapshot, with its wait reason and process-wide count.
+    fn snapshot_of(&self, task: &Task) -> ProcessSnapshot {
+        let (wait_kind, wait_detail) = task.wait_reason.kind_detail();
+        ProcessSnapshot {
+            pid: task.pid,
+            tid: task.tid,
+            parent: if task.parent == crate::programs::NO_PARENT {
+                crate::programs::BOOT_PROCESS
+            } else {
+                task.parent
+            },
+            state: match task.state {
+                State::Runnable => abi::introspect::PROCESS_STATE_RUNNABLE,
+                State::Sleeping { .. } => abi::introspect::PROCESS_STATE_SLEEPING,
+                State::Blocked => abi::introspect::PROCESS_STATE_BLOCKED,
+                State::Waiting { .. } => abi::introspect::PROCESS_STATE_WAITING,
+                State::Finished => abi::introspect::PROCESS_STATE_FINISHED,
+            },
+            uid: task.user_id,
+            gid: task.group_id,
+            status: task.status.unwrap_or(0),
+            status_reported: task.status_reported,
+            last_cpu: task.last_cpu,
+            wait_kind,
+            wait_detail,
+            thread_count: self
+                .tasks
+                .iter()
+                .filter(|held| held.pid == task.pid && held.state != State::Finished)
+                .count(),
+            name: task.process_name,
+            name_len: task.process_name_len,
+        }
     }
 
     /// Record one exit, dropping the oldest after the diagnostic bound.

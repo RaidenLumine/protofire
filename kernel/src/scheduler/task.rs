@@ -137,6 +137,43 @@ pub enum WaitKeyKind {
     Object(WaitKey),
 }
 
+/// Why a task is parked, recorded by the park and read by `QueryProcess`.
+///
+/// The state alone says asleep, blocked or waiting; this says what it waits
+/// for.  A fresh or running task carries `None`, and every wake back to
+/// `Runnable` clears the reason so a runnable task never reports a stale one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WaitReason {
+    None,
+    Sleep { until: u64 },
+    Exit,
+    Process(u32),
+    Signal,
+    Thread(u32),
+    Object(WaitKeyKind),
+}
+
+impl WaitReason {
+    /// The `(wait_kind, wait_detail)` pair the ABI record carries.
+    pub(crate) fn kind_detail(self) -> (usize, usize) {
+        match self {
+            WaitReason::None => (abi::introspect::PROCESS_WAIT_NONE, 0),
+            WaitReason::Sleep { until } => (abi::introspect::PROCESS_WAIT_SLEEP, until as usize),
+            WaitReason::Exit => (abi::introspect::PROCESS_WAIT_EXIT, 0),
+            WaitReason::Process(pid) => (abi::introspect::PROCESS_WAIT_PROCESS, pid as usize),
+            WaitReason::Signal => (abi::introspect::PROCESS_WAIT_SIGNAL, 0),
+            WaitReason::Thread(tid) => (abi::introspect::PROCESS_WAIT_THREAD, tid as usize),
+            WaitReason::Object(key) => (
+                abi::introspect::PROCESS_WAIT_OBJECT,
+                match key {
+                    WaitKeyKind::Word(word) => word.frame,
+                    WaitKeyKind::Object(object) => object.value() as usize,
+                },
+            ),
+        }
+    }
+}
+
 /// The counter every object key comes from.
 ///
 /// **One** for the tree, not one per kind of object: a key has to be unique
@@ -223,6 +260,8 @@ pub struct Task {
     pub(crate) space: Option<AddressSpace>,
     /// Whether it can run, is waiting for a deadline, or has finished.
     pub(crate) state: State,
+    /// Why it is parked, cleared when it becomes runnable or finished.
+    pub(crate) wait_reason: WaitReason,
     /// This process's identity, for the calls that ask who is running.
     ///
     /// The boot numbers the tasks it builds 1, 2, 3, with the boot itself as
@@ -689,6 +728,7 @@ impl Task {
             context: starting_context(entry, stack_top),
             space: Some(space),
             state: State::Runnable,
+            wait_reason: WaitReason::None,
             pid: 0,
             tid: 0,
             parent: 0,
@@ -767,6 +807,7 @@ impl Task {
             context: starting_context(entry, stack_top),
             space: None,
             state: State::Runnable,
+            wait_reason: WaitReason::None,
             pid: 0,
             tid: 0,
             parent: 0,
@@ -847,6 +888,7 @@ impl Task {
     #[cfg(any(target_os = "none", test))]
     pub(crate) fn clear_image_state(&mut self) {
         self.handler = None;
+        self.wait_reason = WaitReason::None;
         self.signal_mask = 0;
         self.suspend_restore = None;
         self.signal_handlers = [const { None }; SIGNAL_COUNT];

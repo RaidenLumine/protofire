@@ -202,6 +202,11 @@ pub(crate) enum Request {
         record: usize,
         length: usize,
     },
+    QueryProcess {
+        pid: u32,
+        record: usize,
+        length: usize,
+    },
 }
 
 /// The operations a decoded lifecycle or signal call performs.
@@ -248,6 +253,7 @@ pub(crate) trait Execution {
         payload: usize,
     );
     fn file_timestamps(&mut self, path: &str, record: usize, length: usize) -> Result<(), Error>;
+    fn query_process(&mut self, pid: u32, record: usize, length: usize) -> Result<(), Error>;
 }
 
 /// The production execution context, holding the caller's frame.
@@ -395,6 +401,18 @@ impl Execution for KernelExecution<'_> {
             Err(Error::NotImplemented)
         }
     }
+
+    fn query_process(&mut self, pid: u32, record: usize, length: usize) -> Result<(), Error> {
+        #[cfg(target_os = "none")]
+        {
+            crate::process::query_process_from_ring3(pid, record, length)
+        }
+        #[cfg(not(target_os = "none"))]
+        {
+            let _ = (pid, record, length);
+            Err(Error::NotImplemented)
+        }
+    }
 }
 
 /// Decode `FileTimestamps(path, record, length)` against a memory view.
@@ -432,6 +450,47 @@ pub(crate) fn execute_file_timestamps(
             record,
             length,
         } => match env.file_timestamps(path, *record, *length) {
+            Ok(()) => CallOutcome::Return(0),
+            Err(error) => CallOutcome::Return(abi::syscall::encode_error(error)),
+        },
+        _ => CallOutcome::Return(abi::syscall::encode_error(Error::NotImplemented)),
+    }
+}
+
+/// Decode `QueryProcess(pid, record, length)` against a memory view.
+pub(crate) fn decode_query_process(
+    number: SyscallNumber,
+    args: [usize; 6],
+    memory: &dyn UserMemory,
+) -> Result<Request, Error> {
+    if number != SyscallNumber::QueryProcess {
+        return Err(Error::NotImplemented);
+    }
+    let record = args[1];
+    let length = args[2];
+    if length < abi::introspect::PROCESS_DETAIL_RECORD_SIZE || !memory.writable(record, length) {
+        return Err(Error::InvalidArgument);
+    }
+    Ok(Request::QueryProcess {
+        pid: args[0] as u32,
+        record,
+        length,
+    })
+}
+
+/// Execute a decoded `QueryProcess` request.
+pub(crate) fn execute_query_process(
+    request: &Request,
+    env: &mut dyn Execution,
+    diag: &mut dyn Diagnostics,
+) -> CallOutcome {
+    let _ = diag;
+    match request {
+        Request::QueryProcess {
+            pid,
+            record,
+            length,
+        } => match env.query_process(*pid, *record, *length) {
             Ok(()) => CallOutcome::Return(0),
             Err(error) => CallOutcome::Return(abi::syscall::encode_error(error)),
         },
@@ -501,6 +560,10 @@ pub(crate) fn entry(number: SyscallNumber) -> Entry {
         },
         ListProcesses | ListThreads | ListProcessFaults | KernelLog | SchedSetAffinity
         | SchedGetAffinity | Prctl | Ptrace | Seccomp => Entry::Family(Family::Introspect),
+        QueryProcess => Entry::Typed {
+            decode: decode_query_process,
+            execute: execute_query_process,
+        },
         AddUser | GetUid | GetGid | RemoveUser | SetSecurityDescriptor | SetUserPassword => {
             Entry::Family(Family::Identity)
         }
@@ -679,6 +742,7 @@ mod tests {
         pid: Option<u32>,
         records: alloc::vec::Vec<(usize, usize, u32, usize)>,
         timestamps: alloc::vec::Vec<(alloc::string::String, usize, usize)>,
+        queried: alloc::vec::Vec<(u32, usize, usize)>,
     }
 
     impl Execution for RecordingExecution {
@@ -792,6 +856,13 @@ mod tests {
         ) -> Result<(), Error> {
             self.timestamps
                 .push((alloc::string::String::from(path), record, length));
+            Ok(())
+        }
+        fn query_process(&mut self, pid: u32, record: usize, length: usize) -> Result<(), Error> {
+            if pid == 99 {
+                return Err(Error::NotFound);
+            }
+            self.queried.push((pid, record, length));
             Ok(())
         }
     }
@@ -1095,6 +1166,67 @@ mod tests {
             outcome,
             CallOutcome::Return(value)
                 if value == abi::syscall::encode_error(Error::InvalidArgument)
+        ));
+    }
+
+    /// QueryProcess's decoder enforces the record size and pointer, and its
+    /// executor maps an unknown pid to NotFound.
+    #[test]
+    fn query_process_decode_and_execute_end_to_end() {
+        let mut bytes = alloc::vec![0u8; 256];
+        bytes[0] = 0;
+        let memory = FakeMemory::with_bytes(0x5000, &bytes);
+        let Entry::Typed { decode, execute } = entry(SyscallNumber::QueryProcess) else {
+            panic!("QueryProcess is not typed");
+        };
+        assert_eq!(
+            decode(
+                SyscallNumber::QueryProcess,
+                [7, 0x5000, 8, 0, 0, 0],
+                &memory
+            ),
+            Err(Error::InvalidArgument)
+        );
+        assert_eq!(
+            decode(
+                SyscallNumber::QueryProcess,
+                [7, 0x9000, 112, 0, 0, 0],
+                &memory
+            ),
+            Err(Error::InvalidArgument)
+        );
+        let request = decode(
+            SyscallNumber::QueryProcess,
+            [7, 0x5000, 112, 0, 0, 0],
+            &memory,
+        )
+        .expect("the valid call decodes");
+        assert_eq!(
+            request,
+            Request::QueryProcess {
+                pid: 7,
+                record: 0x5000,
+                length: 112,
+            }
+        );
+        let mut env = RecordingExecution::default();
+        let mut text = alloc::string::String::new();
+        let outcome = execute(&request, &mut env, &mut text);
+        assert!(matches!(outcome, CallOutcome::Return(0)));
+        assert_eq!(env.queried, alloc::vec![(7, 0x5000, 112)]);
+        let mut text = alloc::string::String::new();
+        let outcome = execute(
+            &Request::QueryProcess {
+                pid: 99,
+                record: 0x5000,
+                length: 112,
+            },
+            &mut env,
+            &mut text,
+        );
+        assert!(matches!(
+            outcome,
+            CallOutcome::Return(value) if value == abi::syscall::encode_error(Error::NotFound)
         ));
     }
 }

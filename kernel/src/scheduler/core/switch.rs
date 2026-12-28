@@ -168,7 +168,8 @@ impl Scheduler {
         self.assign(cpu, next);
         self.switches += 1;
 
-        if let Some(task) = self.tasks.get(next) {
+        if let Some(task) = self.tasks.get_mut(next) {
+            task.wait_reason = crate::scheduler::task::WaitReason::None;
             *frame = task.context;
         }
 
@@ -243,6 +244,7 @@ impl Scheduler {
             task.state = State::Finished;
             task.status = status;
             task.exiting = true;
+            task.wait_reason = crate::scheduler::task::WaitReason::None;
             if main_thread {
                 self.exited += 1;
                 if let Some(status) = status {

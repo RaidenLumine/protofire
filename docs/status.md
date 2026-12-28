@@ -693,14 +693,19 @@ answer fixed records into a caller's buffer and answer **how many were
 written**, which is the count that fit rather than the count that exists: a
 short buffer is filled to its limit and the caller asks again, which is what
 makes the call safe on a machine whose process count grows between two
-calls.  A process record carries the pid, the parent, the state, the
-identity, the status, whether a wait consumed it, the last CPU, and the
-thread id -- equal to the pid for a process with one thread and its own
-number for a spawned one ([RFC
-0018](rfcs/0018-let-a-process-have-a-second-thread.md)).  The fault
-listing is a history rather than a state, and a fault a program's own
-handler took is recorded with that fact, because "the process faulted" and
-"the process died" are different and only the second ends it.  `KernelLog`
+calls.  `ListProcesses` returns one record per process (main threads only,
+with `thread_id = pid`); `ListThreads` returns one per task with each task's
+real tid ([RFC
+0018](rfcs/0018-let-a-process-have-a-second-thread.md)).  `QueryProcess(pid)`
+(209) answers the fixed `ProcessDetailRecord` for one pid: state, wait kind
+and detail, live thread count, parent, uid/gid, status and reported bit, last
+CPU, and the name `Prctl` set; a pid that is not a main thread is `NotFound`.
+The wait reason is recorded when the scheduler parks a task (sleep deadline,
+anonymous child wait, named process, signal, thread, or wait key) and cleared
+when it becomes runnable, so a test observes a park rather than sampling.
+The fault listing is a history rather than a state, and a fault a program's
+own handler took is recorded with that fact, because "the process faulted"
+and "the process died" are different and only the second ends it.  `KernelLog`
 serves: the kernel keeps the lines it prints in a ring, and the call reads
 them at an offset with a zero length asking how much there is.  `Ptrace` and
 `Seccomp` are refused: this build has no debugger interface and no syscall
@@ -2335,15 +2340,19 @@ system-test case: metadata-records pass
 system-test case: signal-terminates pass
 system-test case: kill-releases-a-writer pass
 system-test case: thread-lifecycle pass
-system-test passed: <machine> 12 of 12 cases passed
+system-test case: query-wait-reason pass
+system-test case: query-zombie-and-threads pass
+system-test case: query-name pass
+system-test passed: <machine> 15 of 15 cases passed
 ```
 
 RFC 0044 adds the three wait cases to the quick list: scope by parenthood,
 exit order for the anonymous wait, and orphan reaping.  RFC 0046 adds
-`signal-terminates` and `kill-releases-a-writer`, and RFC 0048 adds
-`thread-lifecycle`.  `cargo xtask system-test --machine <m> --suite full`
-adds `process-table-limit`, `many-files`, `large-write` and `thread-churn`
-for p3. The first quick boot found `FileTimestamps` missing from
+`signal-terminates` and `kill-releases-a-writer`, RFC 0048 adds
+`thread-lifecycle`, and RFC 0049 adds `query-wait-reason`,
+`query-zombie-and-threads` and `query-name`.  `cargo xtask system-test
+--machine <m> --suite full` adds `process-table-limit`, `many-files`,
+`large-write` and `thread-churn` for p3. The first quick boot found `FileTimestamps` missing from
 the ring-3 argument decoder in `kernel/src/process/io/registry.rs`: the handler
 and table slot existed, but every program that called 207 got
 `NotImplemented`. The metadata and error cases failed as `fault` and `answer`

@@ -591,6 +591,16 @@ pub(crate) fn file_timestamps_from_ring3(
     }
 }
 
+/// `QueryProcess`'s production half, called by the typed executor.
+#[cfg(target_os = "none")]
+pub(crate) fn query_process_from_ring3(
+    pid: u32,
+    record: usize,
+    length: usize,
+) -> Result<(), abi::Error> {
+    introspect::query_process_from_ring3(pid, record, length)
+}
+
 /// Serve one call and act on its outcome.
 ///
 /// The wake and the yield are here rather than in a handler because a handler
