@@ -2662,14 +2662,16 @@ fn text_target<'a>(ctx: &Context<'_>, argv: &'a [&'a [u8]], name: &[u8]) -> Opti
     Some(TextLimit { count, bytes, path })
 }
 
-/// A file's bytes, in one fixed buffer.
+/// A file's bytes, up to [`TEXT_BYTES`], held on the heap.
 ///
-/// One buffer and not two: the shell's stack is a page, and a read that
-/// copied its bytes into a second array overflowed it, measured as a store
-/// fault at the first `grep` of a file.  A file larger than the buffer is
-/// read to its end of the buffer, which the limit states.
+/// The bytes sit in a `Vec` rather than an array inside this value because the
+/// shell's stack is one page: a 1024-byte array held across a command's call
+/// chain overran it on riscv64, and the overflow wrote silently into the page
+/// below the stack, the program's own `.bss`, where the heap's bump state
+/// lives.  A file larger than the budget is read to its end, which the limit
+/// states.
 struct Text {
-    bytes: [u8; TEXT_BYTES],
+    bytes: Vec<u8>,
     len: usize,
 }
 
@@ -2679,26 +2681,24 @@ impl Text {
     }
 }
 
-/// Read bytes from an already-open descriptor into one fixed buffer.
+/// Read bytes from an already-open descriptor into a heap buffer.
 ///
 /// The caller owns the descriptor and closes it.  A line's input is a pipe end
 /// the evaluator owns, so a filter reading it borrows the descriptor here and
 /// leaves the close to the caller that opened it.
 fn fill_text(ctx: &Context<'_>, descriptor: usize) -> Text {
-    let mut text = Text {
-        bytes: [0u8; TEXT_BYTES],
-        len: 0,
-    };
-    while text.len < text.bytes.len() {
-        let Ok(read) = ctx.sys.read(descriptor, &mut text.bytes[text.len..]) else {
+    let mut bytes = vec![0u8; TEXT_BYTES];
+    let mut len = 0usize;
+    while len < bytes.len() {
+        let Ok(read) = ctx.sys.read(descriptor, &mut bytes[len..]) else {
             break;
         };
         if read == 0 {
             break;
         }
-        text.len += read;
+        len += read;
     }
-    text
+    Text { bytes, len }
 }
 
 /// A file's bytes, or a line saying why they are not here.
