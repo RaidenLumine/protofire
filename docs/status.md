@@ -1519,9 +1519,22 @@ protection working.  The x86_64 store that appeared to pass was the clear
 `CR0.WP` recorded under Fixed: a ring-0 store skipped copy-on-write and landed
 in a frame another process still maps.  `e4946adb` sets `CR0.WP` on every CPU,
 and its external probe changed the other process's page in 10 of 10 boots before
-and none after.  The observation is mapped image bytes plus a defect already
-fixed, not an unguarded gap.  No layout change, guard page or RFC follows from
-it.
+and none after.  That observation is mapped image bytes plus a defect already
+fixed, not an unguarded gap, and it does not by itself call for a layout
+change.  It does not make every image's last page safe to cross, though: the
+fault above is the protection working only when the last page is **read-only**.
+When the image's last page is writable, the data and `.bss` page, a stack that
+runs past its page writes into the program's own static data instead of
+faulting.  Measured on riscv64, which is the reason the interactive gate hung
+at `df`: the shell's `Text` value held a 1024-byte array on its one-page stack,
+and `grep` and `df` pushed the stack into the `.bss` page below it and
+overwrote the heap's bump state.  The next allocation asked `Brk` for a text
+value, the shell spun in its panic loop, and `df` printed its header with
+nothing after it.  `8e4f5ef9` moved that buffer to the `brk` heap.  The
+one-page stack remains the layout and no guard page is mapped today; making
+the page below the stack fault instead of writing into the image is a separate
+layout decision, drafted as
+[RFC 0051](rfcs/0051-guard-the-user-stack-with-an-unmapped-page.md).
 
 `AddressSpace` changed to make room: the frame list was a fixed array sized by
 what an **image** may weigh, and a heap has nothing to do with an image's size.
