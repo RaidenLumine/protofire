@@ -20,6 +20,7 @@ use super::Claim;
 use super::PidWait;
 use super::Scheduler;
 use super::Task;
+use super::ThreadWait;
 use super::core::MAX_TASKS;
 use super::starting_context;
 
@@ -2480,4 +2481,166 @@ fn sigkill_cannot_install_a_handler() {
         "an ordinary signal still takes a handler"
     );
     assert!(scheduler.set_signal_handler_current(0, abi::process::SIGUSR1, 0, 0));
+}
+
+/// A finished thread's status is returned once, and a second wait is
+/// `NotFound`.
+#[test]
+fn a_finished_thread_answers_once_and_a_second_wait_is_not_found() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "main", 7, 0);
+    let mut thread = Task::without_space("thread");
+    thread.name_thread(11, 7, 0);
+    scheduler.add(thread);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    scheduler.tasks[1].state = State::Finished;
+    scheduler.tasks[1].status = Some(9);
+    let frame = starting_context(0x80_0000_1234, 0x80_0000_2000);
+
+    assert_eq!(
+        scheduler.block_unless_thread(0, &frame, 11),
+        ThreadWait::Ended(9)
+    );
+    assert!(scheduler.tasks[1].status_reported);
+    assert_eq!(
+        scheduler.block_unless_thread(0, &frame, 11),
+        ThreadWait::NoSuchProcess,
+        "the status was consumed once"
+    );
+}
+
+/// A wait for a running thread parks the caller, and the thread's exit wakes
+/// it for the retry that takes the status.
+#[test]
+fn a_thread_wait_parks_and_its_exit_wakes_it() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "main", 7, 0);
+    let mut thread = Task::without_space("thread");
+    thread.name_thread(11, 7, 0);
+    scheduler.add(thread);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    let frame = starting_context(0x80_0000_1234, 0x80_0000_2000);
+
+    assert_eq!(
+        scheduler.block_unless_thread(0, &frame, 11),
+        ThreadWait::NotYet
+    );
+    assert_eq!(scheduler.tasks[0].state, State::Blocked);
+    let _ = scheduler.finish_task(1, Some(31));
+    assert_eq!(
+        scheduler.tasks[0].state,
+        State::Runnable,
+        "the thread's exit woke the parked waiter"
+    );
+    assert_eq!(
+        scheduler.block_unless_thread(0, &frame, 11),
+        ThreadWait::Ended(31)
+    );
+}
+
+/// The caller's own pid or tid is `InvalidArgument`, and another process's
+/// thread is `NotFound`.
+#[test]
+fn a_thread_wait_refuses_own_ids_and_another_process() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "main", 7, 0);
+    let mut thread = Task::without_space("thread");
+    thread.name_thread(11, 7, 0);
+    scheduler.add(thread);
+    named_task(&mut scheduler, "other", 8, 0);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    let frame = starting_context(0x80_0000_1234, 0x80_0000_2000);
+
+    assert_eq!(
+        scheduler.block_unless_thread(0, &frame, 7),
+        ThreadWait::InvalidArgument,
+        "the caller's own pid is not a thread wait"
+    );
+    assert_eq!(
+        scheduler.block_unless_thread(0, &frame, 8),
+        ThreadWait::NoSuchProcess,
+        "another process's thread is not a sibling"
+    );
+    scheduler.assign(0, 1);
+    assert_eq!(
+        scheduler.block_unless_thread(0, &frame, 11),
+        ThreadWait::InvalidArgument,
+        "a thread cannot wait for itself"
+    );
+    assert_eq!(
+        scheduler.block_unless_thread(0, &frame, 7),
+        ThreadWait::InvalidArgument,
+        "a thread cannot wait for its own process through WaitThread"
+    );
+}
+
+/// Joining a finished thread releases its slot; an unjoined finished thread
+/// keeps it.
+#[test]
+fn a_waited_thread_slot_is_reusable_only_after_its_wait() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "main", 7, 0);
+    let mut thread = Task::without_space("thread");
+    thread.name_thread(11, 7, 0);
+    scheduler.add(thread);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    scheduler.tasks[1].state = State::Finished;
+    scheduler.tasks[1].status = Some(9);
+    let frame = starting_context(0x80_0000_1234, 0x80_0000_2000);
+
+    let mut early = Task::without_space("early");
+    early.identify(20, 0);
+    assert!(scheduler.admit_task(early).is_none());
+    assert_eq!(
+        scheduler.len(),
+        3,
+        "an unreported finished thread is not a reusable slot"
+    );
+    assert_eq!(
+        scheduler.block_unless_thread(0, &frame, 11),
+        ThreadWait::Ended(9)
+    );
+    let mut replacement = Task::without_space("replacement");
+    replacement.identify(21, 0);
+    assert!(scheduler.admit_task(replacement).is_none());
+    assert_eq!(scheduler.len(), 3, "the reported thread slot was reused");
+    assert_eq!(scheduler.tasks[1].pid(), 21);
+}
+
+/// A process's last thread releases its finished unwaited threads.
+#[test]
+fn a_process_s_final_exit_releases_its_finished_threads() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "main", 7, 0);
+    let mut thread = Task::without_space("thread");
+    thread.name_thread(11, 7, 0);
+    scheduler.add(thread);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    scheduler.tasks[1].state = State::Finished;
+    scheduler.tasks[1].status = Some(9);
+    assert!(!scheduler.tasks[1].status_reported);
+
+    exit_current(&mut scheduler, 0);
+    assert!(
+        scheduler.tasks[1].status_reported,
+        "no task is left that could wait for the thread"
+    );
+}
+
+/// A thread that died from a fault reports the fault status through the
+/// wait.
+#[test]
+fn a_thread_dying_by_fault_reports_fault_status() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "main", 7, 0);
+    let mut thread = Task::without_space("thread");
+    thread.name_thread(11, 7, 0);
+    scheduler.add(thread);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    let _ = scheduler.finish_task(1, Some(super::FAULT_STATUS));
+    let frame = starting_context(0x80_0000_1234, 0x80_0000_2000);
+    assert_eq!(
+        scheduler.block_unless_thread(0, &frame, 11),
+        ThreadWait::Ended(super::FAULT_STATUS)
+    );
 }

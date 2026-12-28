@@ -62,6 +62,7 @@ pub use core::FaultFact;
 pub use core::ProcessSnapshot;
 pub use core::Scheduler;
 pub use core::wait::PidWait;
+pub use core::wait::ThreadWait;
 pub use task::Task;
 pub use task::starting_context;
 
@@ -1176,6 +1177,19 @@ pub fn block_unless_pid(frame: &arch::Context, pid: u32) -> Option<PidWait> {
         scheduler
             .as_mut()
             .map(|scheduler| scheduler.block_unless_pid(cpu, frame, pid))
+    })
+}
+
+/// Park the running task until spawned thread `tid` ends, unless it has.
+///
+/// `WaitThread`'s entry, answering the scheduler's four-way [`ThreadWait`];
+/// `None` when no scheduler is installed, the host build's state.
+pub fn block_unless_thread(frame: &arch::Context, tid: u32) -> Option<ThreadWait> {
+    let cpu = this_cpu();
+    with_scheduler(|scheduler| {
+        scheduler
+            .as_mut()
+            .map(|scheduler| scheduler.block_unless_thread(cpu, frame, tid))
     })
 }
 

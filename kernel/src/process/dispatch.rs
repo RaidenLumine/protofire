@@ -157,6 +157,9 @@ pub(crate) enum Request {
     WaitProcessOf {
         pid: u32,
     },
+    WaitThread {
+        tid: u32,
+    },
     GetPid,
     GetPpid,
     Sleep {
@@ -216,6 +219,7 @@ pub(crate) trait Execution {
     fn current_parent(&self) -> Option<u32>;
     fn wait_process(&mut self) -> Option<crate::scheduler::PidWait>;
     fn wait_process_of(&mut self, pid: u32) -> Option<crate::scheduler::PidWait>;
+    fn wait_thread(&mut self, tid: u32) -> Option<crate::scheduler::ThreadWait>;
     fn spawn_thread(&mut self, entry: usize, argument: usize, stack_top: usize) -> Option<u32>;
     fn sleep_for_microseconds(&mut self, microseconds: u64) -> Option<u64>;
     fn advance(&mut self, exiting: bool) -> CallOutcome;
@@ -297,6 +301,10 @@ impl Execution for KernelExecution<'_> {
 
     fn wait_process_of(&mut self, pid: u32) -> Option<crate::scheduler::PidWait> {
         crate::scheduler::block_unless_pid(self.frame, pid)
+    }
+
+    fn wait_thread(&mut self, tid: u32) -> Option<crate::scheduler::ThreadWait> {
+        crate::scheduler::block_unless_thread(self.frame, tid)
     }
 
     fn spawn_thread(&mut self, entry: usize, argument: usize, stack_top: usize) -> Option<u32> {
@@ -476,7 +484,7 @@ pub(crate) fn entry(number: SyscallNumber) -> Entry {
     use SyscallNumber::*;
     match number {
         Exit | Fork | SpawnProcess | ExecProcess | ThreadSpawn | WaitProcess | WaitProcessOf
-        | GetPid | GetPpid | Sleep => Entry::Typed {
+        | WaitThread | GetPid | GetPpid | Sleep => Entry::Typed {
             decode: super::lifecycle::decode_lifecycle,
             execute: super::lifecycle::execute_lifecycle,
         },
@@ -703,6 +711,15 @@ mod tests {
         }
         fn wait_process_of(&mut self, _pid: u32) -> Option<crate::scheduler::PidWait> {
             Some(crate::scheduler::PidWait::Ended(24))
+        }
+        fn wait_thread(&mut self, tid: u32) -> Option<crate::scheduler::ThreadWait> {
+            match tid {
+                11 => Some(crate::scheduler::ThreadWait::Ended(77)),
+                10 => Some(crate::scheduler::ThreadWait::NotYet),
+                9 => Some(crate::scheduler::ThreadWait::NoSuchProcess),
+                8 => Some(crate::scheduler::ThreadWait::InvalidArgument),
+                _ => Some(crate::scheduler::ThreadWait::NoSuchProcess),
+            }
         }
         fn spawn_thread(
             &mut self,
@@ -1054,5 +1071,30 @@ mod tests {
             env.timestamps,
             alloc::vec![(alloc::string::String::from("/tmp/systest/meta"), 0x4100, 24)]
         );
+    }
+
+    /// The thread wait maps its four outcomes to the ABI's answers.
+    #[test]
+    fn wait_thread_executor_maps_all_four_outcomes() {
+        let Entry::Typed { execute, .. } = entry(SyscallNumber::WaitThread) else {
+            panic!("WaitThread is not typed");
+        };
+        let mut env = RecordingExecution::default();
+        let mut text = alloc::string::String::new();
+        let outcome = execute(&Request::WaitThread { tid: 11 }, &mut env, &mut text);
+        assert!(matches!(outcome, CallOutcome::Return(77)));
+        let mut text = alloc::string::String::new();
+        let outcome = execute(&Request::WaitThread { tid: 9 }, &mut env, &mut text);
+        assert!(matches!(
+            outcome,
+            CallOutcome::Return(value) if value == abi::syscall::encode_error(Error::NotFound)
+        ));
+        let mut text = alloc::string::String::new();
+        let outcome = execute(&Request::WaitThread { tid: 8 }, &mut env, &mut text);
+        assert!(matches!(
+            outcome,
+            CallOutcome::Return(value)
+                if value == abi::syscall::encode_error(Error::InvalidArgument)
+        ));
     }
 }

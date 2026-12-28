@@ -465,13 +465,21 @@ syscall_numbers! {
     /// answers `created`, `modified` and `accessed` in a separate record, the
     /// same way ownership took its own call.  RFC 0042 is the decision.
     FileTimestamps = 207,
+    /// wait_thread, join one spawned thread and read its exit status (#208).
+    ///
+    /// `WaitProcessOf` names a process and never reports a spawned thread's
+    /// status; this is the pair's other half.  The argument is the tid
+    /// `ThreadSpawn` answered, the answer is the thread's `Exit` status once,
+    /// and `NotFound` names no live or unreported sibling.  RFC 0048 is the
+    /// decision.
+    WaitThread = 208,
 }
 
 /// How many syscall numbers this build serves.
 ///
 /// The dispatch table is sized by it and a program's `SYSCALL_COUNT` must not
 /// exceed it, so it is public: it is the number both sides agree on.
-pub const PUBLIC_SYSCALL_COUNT: u32 = SyscallNumber::FileTimestamps as u32 + 1;
+pub const PUBLIC_SYSCALL_COUNT: u32 = SyscallNumber::WaitThread as u32 + 1;
 
 #[cfg(test)]
 mod tests {
@@ -486,10 +494,7 @@ mod tests {
     /// nothing in the build says why.
     #[test]
     fn the_public_range_ends_at_the_last_number() {
-        assert_eq!(
-            PUBLIC_SYSCALL_COUNT,
-            SyscallNumber::FileTimestamps as u32 + 1
-        );
+        assert_eq!(PUBLIC_SYSCALL_COUNT, SyscallNumber::WaitThread as u32 + 1);
         // The last number this build serves, pinned so that appending one is a
         // deliberate edit here rather than a count that moved on its own.  The
         // service numbers are the tail, and nothing about where they sit makes
@@ -506,6 +511,7 @@ mod tests {
         assert_eq!(SyscallNumber::WriteConsole as u32, 205);
         assert_eq!(SyscallNumber::SetDiagnosticQuiet as u32, 206);
         assert_eq!(SyscallNumber::FileTimestamps as u32, 207);
+        assert_eq!(SyscallNumber::WaitThread as u32, 208);
     }
 
     /// A number, once assigned, never moves.
@@ -549,12 +555,17 @@ mod tests {
         }
         assert!(ALL.contains(&SyscallNumber::Yield));
         assert!(ALL.contains(&SyscallNumber::FileTimestamps));
+        assert!(ALL.contains(&SyscallNumber::WaitThread));
         assert_eq!(SyscallNumber::from_number(0), Some(SyscallNumber::Yield));
         assert_eq!(
             SyscallNumber::from_number(207),
             Some(SyscallNumber::FileTimestamps)
         );
-        assert_eq!(SyscallNumber::from_number(208), None);
+        assert_eq!(
+            SyscallNumber::from_number(208),
+            Some(SyscallNumber::WaitThread)
+        );
+        assert_eq!(SyscallNumber::from_number(209), None);
         assert_eq!(SyscallNumber::from_number(usize::MAX), None);
     }
 }

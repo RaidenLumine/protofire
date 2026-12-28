@@ -739,6 +739,19 @@ thread outliving the main one.  Required on all four machines:
 protofire: a thread outlived its process's main thread
 ```
 
+**Joining a thread.**  `WaitThread(tid)` (208) returns one spawned thread's
+`Exit` status exactly once, blocking while it runs; a second wait, another
+process's thread or an unknown tid is `NotFound`, and the caller's own pid or
+tid is `InvalidArgument`.  Consuming the status sets the thread's
+`status_reported` so the slot is reusable, and a process's last thread exit
+marks its finished unwaited threads reported, which closes the slot leak where
+every `ThreadSpawn` used to consume a slot forever.  The quick suite's
+`thread-lifecycle` case spawns a thread on a mapped stack, joins it, checks
+the status and a shared page byte, checks the second join and another
+process's join, and the full suite's `thread-churn` spawns and joins more
+threads than `MAX_TASKS` in sequence.  [RFC
+0048](rfcs/0048-let-a-program-wait-for-a-thread.md) is the decision.
+
 **The kernel's log, read back by a program.**  Every line the kernel prints is
 now also kept: a fixed ring in `kernel/src/log_ring.rs`, filled by a sink the
 console calls once per completed line, at the point the device has the line
@@ -2319,12 +2332,17 @@ system-test case: dir-roundtrip pass
 system-test case: ipc-roundtrip pass
 system-test case: error-arguments pass
 system-test case: metadata-records pass
-system-test passed: <machine> 9 of 9 cases passed
+system-test case: signal-terminates pass
+system-test case: kill-releases-a-writer pass
+system-test case: thread-lifecycle pass
+system-test passed: <machine> 12 of 12 cases passed
 ```
 
 RFC 0044 adds the three wait cases to the quick list: scope by parenthood,
-exit order for the anonymous wait, and orphan reaping.  `cargo xtask
-system-test --machine <m> --suite full` adds `many-files` and `large-write`
+exit order for the anonymous wait, and orphan reaping.  RFC 0046 adds
+`signal-terminates` and `kill-releases-a-writer`, and RFC 0048 adds
+`thread-lifecycle`.  `cargo xtask system-test --machine <m> --suite full`
+adds `process-table-limit`, `many-files`, `large-write` and `thread-churn`
 for p3. The first quick boot found `FileTimestamps` missing from
 the ring-3 argument decoder in `kernel/src/process/io/registry.rs`: the handler
 and table slot existed, but every program that called 207 got

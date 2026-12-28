@@ -31,7 +31,7 @@
 # internal structure.  A module that loses tests fails even when its crate's
 # total does not fall.
 
-abi                  6026   89 # the IPv6 flag and the wider sender record: the frozen range's one permitted change, and the test that pins the two record sizes apart; the packed xattr record joined it, and its test walks the list
+abi                  6037   89 # the IPv6 flag and the wider sender record: the frozen range's one permitted change, and the test that pins the two record sizes apart; the packed xattr record joined it, and its test walks the list
 ahci                  953   24
 allocator            2706   15
 arch                21275    1
@@ -56,7 +56,7 @@ init                 3094    0 # exempt: entry symbols, a panic handler and an e
 inflate               795    8
 ipc                   343    9
 irq                   462   12
-kernel              69527  447
+kernel              69846  454
 load                  803    6
 memory               1871   35 # fault_profiler removed: its feature was never enabled and every counter was read only by its own tests
 net                 23735  337 # the protocols a machine configures and names itself with, beside the ones it carries: DHCP's four messages, DNS's query and answer, and the prefix a router lets a host configure itself from, each with the host tests a boot cannot isolate
@@ -74,10 +74,10 @@ shell-core           5637   49 # syntax, history, language state, glob, the comm
 sound                   7    0
 sync                  355    3
 syscall               322    4
-systest              1679    4
+systest              1818    4
 text                  804   18
 unicode              4628   31
-user_abi             2927    1 # fell from 2 in the change that derives the numbering from `abi`: the identity test became a compile error there, and the frozen literals are the one test left
+user_abi             2939    1 # fell from 2 in the change that derives the numbering from `abi`: the identity test became a compile error there, and the frozen literals are the one test left
 vga                   782   14
 virt                   62    0 # exempt: a design argument and no code; the day it has a value to assert, this row loses the note
 virtio_block         1606   23
@@ -86,4 +86,4 @@ virtio_gpu            988   23
 virtio_input          397    4
 virtio_net           1571   20
 xhci                 1306   24
-xtask                8754   41
+xtask                8757   41

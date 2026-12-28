@@ -580,6 +580,7 @@ impl Machine {
             "metadata-records",
             "signal-terminates",
             "kill-releases-a-writer",
+            "thread-lifecycle",
         ];
         const FULL: &[&str] = &[
             "process-lifecycle",
@@ -593,9 +594,11 @@ impl Machine {
             "metadata-records",
             "signal-terminates",
             "kill-releases-a-writer",
+            "thread-lifecycle",
             "process-table-limit",
             "many-files",
             "large-write",
+            "thread-churn",
         ];
         match suite {
             SystestSuite::Quick => QUICK,

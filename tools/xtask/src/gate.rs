@@ -840,7 +840,7 @@ mod tests {
     #[test]
     fn a_system_boot_needs_every_named_case() {
         let cases = Machine::X8664.systest_cases(SystestSuite::Quick);
-        assert_eq!(cases.len(), 11);
+        assert_eq!(cases.len(), 12);
         let mut log = String::new();
         for name in cases {
             log.push_str(&format!(
@@ -860,7 +860,7 @@ mod tests {
 
         // The full suite is the quick cases plus the heavier ones.
         let full = Machine::X8664.systest_cases(SystestSuite::Full);
-        assert_eq!(full.len(), 14);
+        assert_eq!(full.len(), 16);
         for name in cases {
             assert!(full.contains(name), "{name} missing from full");
         }

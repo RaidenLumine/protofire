@@ -65,7 +65,7 @@ mod run {
     use user_abi::time_words;
 
     /// The suite list: the small cases run on every bootable machine.
-    const CASES_QUICK: [&str; 11] = [
+    const CASES_QUICK: [&str; 12] = [
         "process-lifecycle",
         "wait-scope",
         "wait-order",
@@ -77,10 +77,11 @@ mod run {
         "metadata-records",
         "signal-terminates",
         "kill-releases-a-writer",
+        "thread-lifecycle",
     ];
 
     /// The full suite: the quick cases plus the heavier ones.
-    const CASES_FULL: [&str; 14] = [
+    const CASES_FULL: [&str; 16] = [
         "process-lifecycle",
         "wait-scope",
         "wait-order",
@@ -92,9 +93,11 @@ mod run {
         "metadata-records",
         "signal-terminates",
         "kill-releases-a-writer",
+        "thread-lifecycle",
         "process-table-limit",
         "many-files",
         "large-write",
+        "thread-churn",
     ];
 
     /// How many process records a listing buffer holds for the cases below.
@@ -131,6 +134,34 @@ mod run {
     /// `timeout` instead of holding the boot deadline for the rest of the
     /// suite.
     const WATCHDOG_NS: u64 = 5_000_000_000;
+
+    /// The byte the lifecycle thread writes into the shared page.
+    const THREAD_SHARED_BYTE: u8 = 0xa5;
+
+    /// The status the lifecycle thread exits with.
+    const THREAD_EXIT: usize = 77;
+
+    /// How many threads the full churn case spawns and joins in sequence.
+    ///
+    /// More than `MAX_TASKS` (64) so the case can only pass if each join
+    /// returns the thread's slot.
+    const CHURN_THREADS: usize = 80;
+
+    /// The thread the lifecycle case spawns: write one shared byte, then exit
+    /// with a known status.
+    #[cfg(target_os = "none")]
+    extern "C" fn thread_writes_and_exits(page: usize) -> ! {
+        // SAFETY: the page was mapped writable before the spawn and is passed
+        // as the thread's argument.
+        unsafe { core::ptr::write_volatile(page as *mut u8, THREAD_SHARED_BYTE) };
+        user_abi::sys_exit(THREAD_EXIT)
+    }
+
+    /// A thread that exits with the value it was handed, for the churn case.
+    #[cfg(target_os = "none")]
+    extern "C" fn thread_exits_with(value: usize) -> ! {
+        user_abi::sys_exit(value)
+    }
 
     static SUITE_PATH: &[u8] = b"/system/systest-suite\0";
     static SPAWN_PATH: &[u8] = b"/system/bin/systest\0";
@@ -1353,6 +1384,112 @@ mod run {
         timed(Ok(()), budget)
     }
 
+    /// `thread-lifecycle`: spawn a thread on a mapped stack, join it for its
+    /// status and shared page write, and prove a second join is `NotFound` and
+    /// another process cannot join it.
+    fn thread_lifecycle(budget: logic::Budget) -> Result<(), logic::Reason> {
+        drain_children(budget)?;
+        let page = user_abi::sys_mmap(
+            0,
+            user_abi::MMAP_BYTES,
+            PROT_READ_WRITE,
+            user_abi::MAP_ANONYMOUS_PRIVATE,
+        );
+        let stack = user_abi::sys_mmap(
+            0,
+            user_abi::MMAP_BYTES,
+            PROT_READ_WRITE,
+            user_abi::MAP_ANONYMOUS_PRIVATE,
+        );
+        if is_error(page) || is_error(stack) {
+            return Err(logic::Reason::Fault);
+        }
+        let tid =
+            user_abi::sys_thread_spawn(thread_writes_and_exits, page, stack + user_abi::MMAP_BYTES);
+        if is_error(tid) {
+            return Err(logic::Reason::Fault);
+        }
+        let status = user_abi::sys_wait_thread(tid);
+        if is_error(status) {
+            return Err(logic::Reason::Fault);
+        }
+        if status != THREAD_EXIT {
+            return Err(logic::Reason::Answer);
+        }
+        // SAFETY: the page was mapped writable above and the thread finished
+        // before the wait answered.
+        let written = unsafe { core::ptr::read_volatile(page as *const u8) };
+        if written != THREAD_SHARED_BYTE {
+            return Err(logic::Reason::Answer);
+        }
+        let second = user_abi::sys_wait_thread(tid);
+        if !is_error(second) || decode_error(second) != Some(NOT_FOUND) {
+            return Err(logic::Reason::Answer);
+        }
+        let child = user_abi::sys_fork();
+        if is_error(child) {
+            return Err(logic::Reason::Fault);
+        }
+        if child == 0 {
+            let answer = user_abi::sys_wait_thread(tid);
+            if is_error(answer) && decode_error(answer) == Some(NOT_FOUND) {
+                user_abi::sys_exit(0);
+            }
+            user_abi::sys_exit(1);
+        }
+        let child_status = user_abi::sys_wait_process_of(child);
+        if is_error(child_status) {
+            return Err(logic::Reason::Fault);
+        }
+        if child_status != 0 {
+            return Err(logic::Reason::Answer);
+        }
+        let _ = user_abi::sys_munmap(page, user_abi::MMAP_BYTES);
+        let _ = user_abi::sys_munmap(stack, user_abi::MMAP_BYTES);
+        timed(Ok(()), budget)
+    }
+
+    /// `thread-churn`: spawn and join more threads than the task table holds,
+    /// sequentially, proving each join returns the slot for the next spawn.
+    fn thread_churn(budget: logic::Budget) -> Result<(), logic::Reason> {
+        let stack = user_abi::sys_mmap(
+            0,
+            user_abi::MMAP_BYTES,
+            PROT_READ_WRITE,
+            user_abi::MAP_ANONYMOUS_PRIVATE,
+        );
+        if is_error(stack) {
+            return Err(logic::Reason::Fault);
+        }
+        for index in 0..CHURN_THREADS {
+            if budget.expired(now()) {
+                let _ = user_abi::sys_munmap(stack, user_abi::MMAP_BYTES);
+                return Err(logic::Reason::Timeout);
+            }
+            let expected = index + 1;
+            let tid = user_abi::sys_thread_spawn(
+                thread_exits_with,
+                expected,
+                stack + user_abi::MMAP_BYTES,
+            );
+            if is_error(tid) {
+                let _ = user_abi::sys_munmap(stack, user_abi::MMAP_BYTES);
+                return Err(logic::Reason::Fault);
+            }
+            let status = user_abi::sys_wait_thread(tid);
+            if is_error(status) {
+                let _ = user_abi::sys_munmap(stack, user_abi::MMAP_BYTES);
+                return Err(logic::Reason::Fault);
+            }
+            if status != expected {
+                let _ = user_abi::sys_munmap(stack, user_abi::MMAP_BYTES);
+                return Err(logic::Reason::Answer);
+            }
+        }
+        let _ = user_abi::sys_munmap(stack, user_abi::MMAP_BYTES);
+        timed(Ok(()), budget)
+    }
+
     /// Run one named case, printing its begin and exactly one terminal line.
     fn run_case(name: &str, case: fn(logic::Budget) -> Result<(), logic::Reason>) -> bool {
         let mut buffer = [0u8; 128];
@@ -1383,6 +1520,8 @@ mod run {
             "metadata-records" => metadata_records,
             "signal-terminates" => signal_terminates,
             "kill-releases-a-writer" => kill_releases_a_writer,
+            "thread-lifecycle" => thread_lifecycle,
+            "thread-churn" => thread_churn,
             "process-table-limit" => process_table_limit,
             "many-files" => many_files,
             "large-write" => large_write,

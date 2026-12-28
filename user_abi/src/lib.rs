@@ -265,6 +265,8 @@ pub const SYS_SIGRETURN: usize = SyscallNumber::SigReturn as usize;
 pub const SYS_WAIT_PROCESS: usize = SyscallNumber::WaitProcess as usize;
 /// `WaitProcessOf`, one named process's exit status.
 pub const SYS_WAIT_PROCESS_OF: usize = SyscallNumber::WaitProcessOf as usize;
+/// `WaitThread`, one spawned thread's exit status.
+pub const SYS_WAIT_THREAD: usize = SyscallNumber::WaitThread as usize;
 /// `ExecProcess`, this process's image replaced.
 pub const SYS_EXEC_PROCESS: usize = SyscallNumber::ExecProcess as usize;
 /// `Mmap`, anonymous private memory.
@@ -1399,6 +1401,16 @@ pub fn sys_wait_process() -> usize {
 #[cfg(target_os = "none")]
 pub fn sys_wait_process_of(pid: usize) -> usize {
     syscall6(SYS_WAIT_PROCESS_OF, pid, 0, 0, 0, 0, 0)
+}
+
+/// `wait_thread(tid)`: that spawned thread's exit status, once.
+///
+/// Blocks until the thread ends, answers `NotFound` when the tid is not a
+/// live or unreported sibling of the caller's process, and `InvalidArgument`
+/// for the caller's own pid or tid.
+#[cfg(target_os = "none")]
+pub fn sys_wait_thread(tid: usize) -> usize {
+    syscall6(SYS_WAIT_THREAD, tid, 0, 0, 0, 0, 0)
 }
 
 /// `shm_get(key, bytes, flags)`: a region's identifier, or an error encoding.

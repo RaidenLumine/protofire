@@ -256,6 +256,53 @@ impl Scheduler {
         answer
     }
 
+    /// Park the current task until spawned thread `tid` ends, unless it has.
+    ///
+    /// `WaitThread`'s park, with the same lock discipline as the process
+    /// waits: the status lookup, the consumption and the park are one critical
+    /// section, so the thread's exit either answers at once or finds the
+    /// waiter already blocked.  The target must be a non-main thread of the
+    /// caller's own process that is not the caller itself; the caller's own
+    /// pid or tid is `InvalidArgument`, another process's thread or an
+    /// already consumed tid is `NoSuchProcess`.
+    pub fn block_unless_thread(&mut self, cpu: usize, frame: &Context, tid: u32) -> ThreadWait {
+        let Some((caller_pid, caller_tid)) = self
+            .running
+            .get(cpu)
+            .copied()
+            .flatten()
+            .and_then(|index| self.tasks.get(index))
+            .map(|task| (task.pid, task.tid))
+        else {
+            return ThreadWait::NoSuchProcess;
+        };
+        if tid == caller_pid || tid == caller_tid {
+            return ThreadWait::InvalidArgument;
+        }
+        let Some(index) = self.tasks.iter().position(|task| {
+            task.pid == caller_pid
+                && task.tid == tid
+                && task.tid != task.pid
+                && task.tid != caller_tid
+        }) else {
+            return ThreadWait::NoSuchProcess;
+        };
+        if self.tasks[index].status_reported {
+            return ThreadWait::NoSuchProcess;
+        }
+        match self.tasks[index].status {
+            Some(status) => {
+                self.tasks[index].status_reported = true;
+                ThreadWait::Ended(status)
+            }
+            None if self.tasks[index].state == State::Finished => ThreadWait::NoSuchProcess,
+            None => {
+                self.block(cpu, frame);
+                ThreadWait::NotYet
+            }
+        }
+    }
+
     /// Consume the exit status of `pid`, if a wait for that process may take it.
     ///
     /// The named wait is by pid across the tree, as it has always been: the
@@ -877,4 +924,22 @@ pub enum PidWait {
     /// No unreported task has that pid.  Either no process ever had it, or a
     /// wait already consumed its zombie status.
     NoSuchProcess,
+}
+
+/// What a wait on one spawned thread found.
+///
+/// Four outcomes because the thread wait distinguishes a bad argument from a
+/// tid that names nothing: the caller's own pid or tid is `InvalidArgument`
+/// rather than `NotFound`, and a tid of another process or an already consumed
+/// thread is `NotFound`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThreadWait {
+    /// The thread ended with this status, consumed once.
+    Ended(usize),
+    /// It is running; the caller parks and its exit wakes it.
+    NotYet,
+    /// No live or unreported sibling thread has that tid.
+    NoSuchProcess,
+    /// The tid is the caller's own pid or tid.
+    InvalidArgument,
 }

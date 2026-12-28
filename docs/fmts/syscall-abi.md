@@ -369,6 +369,13 @@ The calls a ring-3 program can make today, and the slots each carries:
 - **`WaitSignal`**, `a0` the record; `a1` its length, at least 24 bytes;
   `a2`-`a5` reserved zero.  Blocks until a signal the mask does not block
   answers, and fills the record, signal, sender, payload, little-endian.
+- **`WaitThread`**, `a0` the thread id `ThreadSpawn` answered; `a1`-`a5`
+  reserved zero.  Blocks until that spawned thread of the caller's process
+  ends and answers its `Exit` status once (or `FAULT_STATUS` for a fault
+  death).  A second wait, another process's thread, or an unknown tid is
+  `NotFound`; the caller's own pid or tid is `InvalidArgument`.  Consuming the
+  status returns the thread's task slot, and a process's last exit releases
+  its finished unwaited threads (RFC 0048).
 - **`SetSignalMask`**, `a0` the mask, one bit per signal; `a1` the flags;
   `a2`-`a5` reserved zero.  Answers the mask the caller had.  A mask naming
   `SIGKILL` is `InvalidArgument`: that signal cannot be blocked.

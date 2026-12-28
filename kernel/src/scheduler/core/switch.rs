@@ -278,6 +278,11 @@ impl Scheduler {
         }
         if last_thread {
             self.release_orphaned_children(pid);
+            for task in &mut self.tasks {
+                if task.pid == pid && task.tid != pid && task.state == State::Finished {
+                    task.status_reported = true;
+                }
+            }
             crate::scheduler::set_diagnostics_quiet_for(pid, false);
         }
         if let Some(space) = taken_space {

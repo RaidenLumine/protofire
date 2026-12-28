@@ -58,6 +58,9 @@ pub(crate) fn decode_lifecycle(
         WaitProcessOf => Ok(Request::WaitProcessOf {
             pid: args[0] as u32,
         }),
+        WaitThread => Ok(Request::WaitThread {
+            tid: args[0] as u32,
+        }),
         GetPid => Ok(Request::GetPid),
         GetPpid => Ok(Request::GetPpid),
         Sleep => Ok(Request::Sleep {
@@ -172,6 +175,33 @@ pub(crate) fn execute_lifecycle(
                     env.idle_until_woken();
                 }
                 env.switch_without_saving()
+            }
+            None => CallOutcome::Return(abi::syscall::encode_error(Error::NotImplemented)),
+        },
+        Request::WaitThread { tid } => match env.wait_thread(*tid) {
+            Some(crate::scheduler::ThreadWait::Ended(status)) => {
+                diag.write_str("protofire: a thread wait answered status ");
+                diag.write_u32(status as u32);
+                diag.write_str(" for thread ");
+                diag.write_u32(*tid);
+                diag.write_str("\n");
+                CallOutcome::Return(status)
+            }
+            Some(crate::scheduler::ThreadWait::NotYet) => {
+                diag.write_str("protofire: a program waits for thread ");
+                diag.write_u32(*tid);
+                diag.write_str("\n");
+                if !env.has_selectable() {
+                    env.idle_until_woken();
+                }
+                env.switch_without_saving()
+            }
+            Some(crate::scheduler::ThreadWait::NoSuchProcess) => {
+                diag.write_str("protofire: a thread wait names no unreported thread\n");
+                CallOutcome::Return(abi::syscall::encode_error(Error::NotFound))
+            }
+            Some(crate::scheduler::ThreadWait::InvalidArgument) => {
+                CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument))
             }
             None => CallOutcome::Return(abi::syscall::encode_error(Error::NotImplemented)),
         },
