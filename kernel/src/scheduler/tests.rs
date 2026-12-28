@@ -2240,3 +2240,244 @@ fn the_capacity_query_agrees_with_admission() {
     assert!(!scheduler.has_room());
     assert_eq!(scheduler.len(), MAX_TASKS);
 }
+
+/// Finish every task a signal marked for termination, as a scheduler entry
+/// would: claim one, then finalize it.
+fn drain_terminated(scheduler: &mut Scheduler) -> usize {
+    let mut finished = 0;
+    while let Some(claim) = scheduler.claim_terminated_detached() {
+        assert!(
+            scheduler.finish_claimed(claim.index, abi::process::PROCESS_TERMINATED_STATUS),
+            "a claimed task is finished once"
+        );
+        finished += 1;
+    }
+    finished
+}
+
+/// `SIGKILL` marks every unfinished task and a terminated task is finished
+/// instead of selected again.
+#[test]
+fn a_terminated_runnable_task_is_finished_instead_of_installed() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "parent", 10, 0);
+    named_task(&mut scheduler, "child", 11, 10);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+
+    scheduler
+        .send_signal_to(10, 11, abi::process::SIGKILL, 0)
+        .expect("a live process can be terminated");
+    assert_eq!(scheduler.tasks[1].state, State::Runnable);
+    assert_eq!(
+        scheduler.tasks[1].termination,
+        Some(abi::process::PROCESS_TERMINATED_STATUS)
+    );
+    assert_ne!(
+        scheduler.next_runnable(0),
+        Some(1),
+        "selection must not install a task carrying a termination request"
+    );
+    assert_eq!(drain_terminated(&mut scheduler), 1);
+    assert_eq!(scheduler.tasks[1].state, State::Finished);
+    assert_eq!(
+        scheduler.tasks[1].status,
+        Some(abi::process::PROCESS_TERMINATED_STATUS)
+    );
+    assert_eq!(scheduler.exited(), 1);
+
+    assert_eq!(
+        scheduler.send_signal_to(10, 11, abi::process::SIGKILL, 0),
+        Err(abi::Error::NotFound),
+        "a finished process is no longer a target"
+    );
+    assert_eq!(
+        scheduler.send_signal_to(10, 99, abi::process::SIGKILL, 0),
+        Err(abi::Error::NotFound),
+        "an unknown pid is no target"
+    );
+}
+
+/// A sleeping task marked for termination becomes runnable and then finishes
+/// with the termination status.
+#[test]
+fn a_terminated_sleeping_task_becomes_runnable_and_finishes() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "parent", 10, 0);
+    named_task(&mut scheduler, "child", 11, 10);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    scheduler.tasks[1].state = State::Sleeping { until: 100 };
+
+    scheduler
+        .send_signal_to(10, 11, abi::process::SIGKILL, 0)
+        .expect("the process is alive while it sleeps");
+    assert_eq!(scheduler.tasks[1].state, State::Runnable);
+    assert_eq!(drain_terminated(&mut scheduler), 1);
+    assert_eq!(scheduler.tasks[1].state, State::Finished);
+    assert_eq!(
+        scheduler.tasks[1].status,
+        Some(abi::process::PROCESS_TERMINATED_STATUS)
+    );
+}
+
+/// A parked signal waiter and a parked process waiter both end when their
+/// process is terminated.
+#[test]
+fn a_terminated_parked_waiter_ends_with_the_status() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "parent", 10, 0);
+    named_task(&mut scheduler, "child", 11, 10);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    scheduler.assign(0, 1);
+    let frame = starting_context(0x80_0000_1234, 0x80_0000_2000);
+    assert_eq!(
+        scheduler.wait_signal_current(0, &frame),
+        None,
+        "no signal is queued, so the child parks"
+    );
+    assert_eq!(scheduler.tasks[1].state, State::Blocked);
+    scheduler.assign(0, usize::MAX);
+
+    scheduler
+        .send_signal_to(10, 11, abi::process::SIGKILL, 0)
+        .expect("the child is alive");
+    assert_eq!(scheduler.tasks[1].state, State::Runnable);
+    assert_eq!(drain_terminated(&mut scheduler), 1);
+    assert_eq!(scheduler.tasks[1].state, State::Finished);
+    assert_eq!(
+        scheduler.tasks[1].status,
+        Some(abi::process::PROCESS_TERMINATED_STATUS)
+    );
+
+    // And a process waiter parked on a living process is ended the same way.
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "parent", 10, 0);
+    named_task(&mut scheduler, "child", 11, 10);
+    named_task(&mut scheduler, "other", 12, 0);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    scheduler.assign(0, 1);
+    assert_eq!(
+        scheduler.block_unless_pid(0, &frame, 12),
+        PidWait::NotYet,
+        "process 12 is alive, so the child parks"
+    );
+    assert_eq!(scheduler.tasks[1].state, State::Blocked);
+    scheduler.assign(0, usize::MAX);
+    scheduler
+        .send_signal_to(10, 11, abi::process::SIGKILL, 0)
+        .expect("the waiter is alive");
+    assert_eq!(drain_terminated(&mut scheduler), 1);
+    assert_eq!(scheduler.tasks[1].state, State::Finished);
+    assert_eq!(
+        scheduler.tasks[1].status,
+        Some(abi::process::PROCESS_TERMINATED_STATUS)
+    );
+}
+
+/// Termination marks every thread of a process and records the status once,
+/// for the main thread only.
+#[test]
+fn termination_marks_all_threads_and_records_only_the_main_status() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "main", 7, 99);
+    let mut thread = Task::without_space("thread");
+    thread.name_thread(11, 7, 99);
+    scheduler.add(thread);
+
+    scheduler
+        .send_signal_to(1, 7, abi::process::SIGKILL, 0)
+        .expect("the process is alive");
+    assert_eq!(
+        scheduler.tasks[0].termination,
+        Some(abi::process::PROCESS_TERMINATED_STATUS)
+    );
+    assert_eq!(
+        scheduler.tasks[1].termination,
+        Some(abi::process::PROCESS_TERMINATED_STATUS),
+        "a sibling thread is marked with its process"
+    );
+    assert_eq!(drain_terminated(&mut scheduler), 2);
+    assert_eq!(
+        scheduler.tasks[0].status,
+        Some(abi::process::PROCESS_TERMINATED_STATUS)
+    );
+    assert_eq!(
+        scheduler.tasks[1].status,
+        Some(abi::process::PROCESS_TERMINATED_STATUS)
+    );
+    assert_eq!(scheduler.exited(), 1, "one process exit, not two");
+    assert_eq!(
+        scheduler.exited_with_status(),
+        vec![(7, abi::process::PROCESS_TERMINATED_STATUS)]
+    );
+}
+
+/// A thread's termination leaves the process's space with its sibling, and the
+/// last surviving thread releases it.
+#[test]
+fn a_thread_s_termination_keeps_the_space_until_the_last_thread() {
+    let mut scheduler = Scheduler::new();
+    let mut main = Task::without_space("main");
+    main.identify(7, 99);
+    main.space = Some(crate::scheduler::task::AddressSpace);
+    scheduler.add(main);
+    let mut thread = Task::without_space("thread");
+    thread.name_thread(11, 7, 99);
+    scheduler.add(thread);
+
+    scheduler
+        .send_signal_to(1, 7, abi::process::SIGKILL, 0)
+        .expect("the process is alive");
+    let claim = scheduler
+        .claim_terminated_detached()
+        .expect("the main thread is claimed first");
+    assert!(!claim.last_thread, "a sibling survives the main thread");
+    scheduler.finish_claimed(claim.index, abi::process::PROCESS_TERMINATED_STATUS);
+    assert!(
+        scheduler.tasks[1].space.is_some(),
+        "the surviving thread inherited the process's space"
+    );
+    assert!(scheduler.tasks[0].space.is_none());
+
+    let claim = scheduler
+        .claim_terminated_detached()
+        .expect("the last thread is claimed next");
+    assert!(claim.last_thread, "the second exit is the last thread's");
+    scheduler.finish_claimed(claim.index, abi::process::PROCESS_TERMINATED_STATUS);
+    assert!(
+        scheduler.tasks[1].space.is_none(),
+        "the last thread released the process's space"
+    );
+    assert_eq!(drain_terminated(&mut scheduler), 0);
+}
+
+/// Fault death keeps its status through the unified finish path.
+#[test]
+fn a_fault_status_survives_the_unified_finish_path() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "parent", 10, 0);
+    named_task(&mut scheduler, "faulty", 11, 10);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    step_to_next(&mut scheduler);
+    exit_current(&mut scheduler, super::FAULT_STATUS);
+    assert_eq!(scheduler.tasks[1].state, State::Finished);
+    assert_eq!(scheduler.tasks[1].status, Some(super::FAULT_STATUS));
+    assert_eq!(
+        scheduler.exited_with_status(),
+        vec![(11, super::FAULT_STATUS)]
+    );
+}
+
+/// `SIGKILL` cannot be caught or blocked.
+#[test]
+fn sigkill_cannot_install_a_handler() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "target", 7, 0);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    assert!(!scheduler.set_signal_handler_current(0, abi::process::SIGKILL, 1, 0x80_0000_1000));
+    assert!(!scheduler.set_signal_handler_current(0, abi::process::SIGKILL, 0, 0));
+    assert!(
+        scheduler.set_signal_handler_current(0, abi::process::SIGUSR1, 1, 0x80_0000_1000),
+        "an ordinary signal still takes a handler"
+    );
+    assert!(scheduler.set_signal_handler_current(0, abi::process::SIGUSR1, 0, 0));
+}

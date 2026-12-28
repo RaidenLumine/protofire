@@ -346,17 +346,29 @@ The calls a ring-3 program can make today, and the slots each carries:
 - **`SendSignal`**, `a0` the target pid; `a1` the signal, `1..=31`; `a2` the
   payload; `a3` the flags; `a4`-`a5` reserved zero.  Answers zero, or
   `NotFound` for a pid no task carries and `Busy` for a full ring.
+  `SIGKILL` (9) is the exception: it marks every unfinished task of the
+  target process for termination with status 137 and queues no record, so the
+  ring's room, the mask and any handler do not delay it.  It answers
+  `NotFound` when the process has no unfinished task.  A terminated task is
+  finished by the scheduler instead of having its context installed; the
+  main thread's exit records 137 for a wait, and the process's descriptors
+  and shared-memory attachments are released by the same finish path as
+  `Exit` and fault death.
 - **`WaitSignal`**, `a0` the record; `a1` its length, at least 24 bytes;
   `a2`-`a5` reserved zero.  Blocks until a signal the mask does not block
   answers, and fills the record, signal, sender, payload, little-endian.
 - **`SetSignalMask`**, `a0` the mask, one bit per signal; `a1` the flags;
-  `a2`-`a5` reserved zero.  Answers the mask the caller had.
+  `a2`-`a5` reserved zero.  Answers the mask the caller had.  A mask naming
+  `SIGKILL` is `InvalidArgument`: that signal cannot be blocked.
 - **`SigSuspend`**, `a0` the mask; `a1` the flags; `a2` the record; `a3` its
   length; `a4`-`a5` reserved zero.  Blocks under the mask until an unblocked
-  signal answers, fills the record, and puts the caller's own mask back.
+  signal answers, fills the record, and puts the caller's own mask back.  A
+  mask naming `SIGKILL` is `InvalidArgument`, for the reason `SetSignalMask`
+  refuses it.
 - **`SetSignalHandler`**, `a0` the signal; `a1` the action (`1` install,
   `0` withdraw); `a2` the handler's address; `a3`-`a5` reserved zero.
-  Answers zero.
+  Answers zero.  `SIGKILL` is `InvalidArgument`: a handler cannot resist
+  termination.
 - **`SigReturn`**, `a0` the resume; `a1`-`a5` reserved zero.  The delivered
   handler's only exit: the kernel puts the interrupted context back and the
   interrupted flow resumes at `a0`.  Control does not come back.
@@ -471,7 +483,11 @@ context is redirected to the handler at its next install, with the record in
 the argument registers, signal, sender, payload, and the interrupted resume
 as the fourth, and the whole displaced context kept by the kernel for the
 handler's `SigReturn`.  The delivery is transparent or it is a corruption;
-the whole context is the difference.
+the whole context is the difference.  `SIGKILL` is never delivered or queued:
+it is a termination request recorded on every unfinished task of the target
+process, and the scheduler finishes a task carrying it instead of resuming
+its context (RFC 0046).  Termination is observed at the target's next
+scheduler entry, on the next tick or interrupt for a task spinning in ring 3.
 
 The `*At` anchor readings, once, because all five share them: an **absolute**
 path is anchored at the root and the descriptor is bypassed; **`AT_FDCWD`**

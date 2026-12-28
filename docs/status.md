@@ -208,6 +208,35 @@ is the decision; the full system suite's `process-table-limit` case fills the
 table, sees the refusal for both fork and spawn, drains the zombies and
 creates again.
 
+**Termination.**  `SendSignal(pid, SIGKILL, payload)` ends the target process
+and all its threads with status `PROCESS_TERMINATED_STATUS = 137` ([RFC
+0046](rfcs/0046-let-a-signal-terminate-a-process.md)).  The request is a
+field on every unfinished task of the target, not a signal record: a full
+ring, a mask bit or an installed handler cannot delay it, `SetSignalMask`,
+`SigSuspend` and `SetSignalHandler` refuse `SIGKILL` with `InvalidArgument`,
+and a target spinning in ring 3 is finished at its next scheduler entry, on
+the next tick or interrupt.  A send to a process with no unfinished task is
+`NotFound`.  `Exit`, fault death and termination share one scheduler finish
+operation; descriptor release stays outside the scheduler lock so the
+registry's lock is never taken under it, and the release runs before the
+finish that wakes waiters.  The quick system suite's `signal-terminates`
+case checks the status, the two refusals, an almost-full ring and the second
+wait, and `kill-releases-a-writer` checks that a killed holder of a pipe's
+write end releases it so the reader sees end of file.
+
+The per-pid resource audit found every resource owned by a descriptor or
+released by that finish path:
+
+| resource | owner and release |
+|---|---|
+| pipe, timer, epoll, mq, signalfd, eventfd, file descriptors | descriptor table, released by `release_owned` before the finish |
+| service handles | descriptors owned by the pid |
+| shared-memory attachments | `detach_logical_attachments` on the last thread's finish |
+| address space | handed to a surviving thread, or released after the CPU switches off its root |
+| diagnostic quiet bit | static pid bitmask, now cleared on the process's last-thread finish |
+| signal ring, delivery slot, handlers, termination request | task fields on `Task`, initialised by every constructor |
+| service table | boot-installed and frozen, no per-process entries |
+
 ### The descriptor and file interface
 
 **Descriptor duplication** is served, `Dup` and `Dup2`, and the pair is what a

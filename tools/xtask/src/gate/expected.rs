@@ -578,6 +578,8 @@ impl Machine {
             "ipc-roundtrip",
             "error-arguments",
             "metadata-records",
+            "signal-terminates",
+            "kill-releases-a-writer",
         ];
         const FULL: &[&str] = &[
             "process-lifecycle",
@@ -589,6 +591,8 @@ impl Machine {
             "ipc-roundtrip",
             "error-arguments",
             "metadata-records",
+            "signal-terminates",
+            "kill-releases-a-writer",
             "process-table-limit",
             "many-files",
             "large-write",

@@ -20,7 +20,17 @@ use super::Claim;
 use super::Scheduler;
 #[cfg(target_os = "none")]
 use crate::address_space::AddressSpace;
+#[cfg(not(target_os = "none"))]
+use crate::scheduler::task::AddressSpace;
 use crate::scheduler::task::State;
+
+/// What one finish left for its caller to release or discard.
+pub(crate) struct FinishEffects {
+    /// The process's space when this was its last thread.  A caller that
+    /// switched off its root releases it; a detached finish releases it after
+    /// the lock.
+    pub(crate) released_space: Option<AddressSpace>,
+}
 
 impl Scheduler {
     /// The next task a CPU that has just come up may run.
@@ -116,220 +126,28 @@ impl Scheduler {
         save: bool,
         status: Option<usize>,
     ) -> CallOutcome {
-        // Where this CPU's task was, kept exactly.
-        //
-        // `exiting` is the *caller's* claim about what happened, and a sleeping
-        // task is neither running nor finished, it was put to sleep before
-        // this call, so its state is already `Sleeping` and this must not
-        // overwrite it with `Finished`.  That is why the flag only ever sets
-        // `Finished` and never the other way.
         let leaving = self.running.get(cpu).copied().flatten();
         #[cfg(target_os = "none")]
-        let mut detached_attachments = alloc::vec::Vec::new();
-        #[cfg(target_os = "none")]
         let mut finished_space = None;
-        #[cfg(target_os = "none")]
-        let mut leaving_space = None;
-        let mut exit_record = None;
-        // The main-thread exit captured for the parent and order bookkeeping
-        // after the task borrow ends: (task index, pid, parent).
-        let mut main_exit = None;
-        let leaving_pid = leaving.and_then(|index| self.tasks.get(index).map(|task| task.pid));
-        // Whether this exit ends the process: no other task of the pid is
-        // unfinished and none has begun to exit.  Computed before the task
-        // borrow, and independent of the address-space handoff below, because
-        // the reaping rules for children of the process run on the host too.
-        let process_ends = exiting
-            && match (leaving, leaving_pid) {
-                (Some(index), Some(pid)) => !self.tasks.iter().enumerate().any(|(other, held)| {
-                    other != index
-                        && held.pid == pid
-                        && held.state != State::Finished
-                        && !held.exiting
-                }),
-                _ => false,
-            };
-        // Whether this exit belongs to a thread whose process survives it, and
-        // which task takes the pages.  Computed **before** the mutable borrow
-        // of the task, because `surviving_thread` reads the whole table, so it
-        // cannot move into the `exiting` block below where that borrow is held.
-        // Gating it here instead still keeps the scan off every other switch:
-        // a yield or a tick never looks at `inherited_by`.
-        #[cfg(target_os = "none")]
-        let inherited_by = if exiting {
-            leaving.and_then(|index| {
-                let pid = self.tasks.get(index)?.pid;
-                self.surviving_thread(index, pid)
-            })
-        } else {
-            None
-        };
+
         if save
             && let Some(index) = leaving
             && let Some(task) = self.tasks.get_mut(index)
         {
             task.context = *frame;
-            if exiting {
-                task.state = State::Finished;
-                // What the program answered `Exit` with.  The status
-                // travels as `Exit`'s first argument (`edi` on x86_64,
-                // `a0`/`x0` on the others), which is **not** always the
-                // register a call's answer comes back in, x86_64's `rax`
-                // holds `GetPid`'s answer, and `edi` holds the status.  So
-                // the scheduler is told the status rather than reading a
-                // register: a machine-specific guess here would be wrong on
-                // exactly the machine whose convention differs.
-                task.status = status;
-                // A **process** exit is the main thread's, and a spawned
-                // thread's is not: `tid == pid` is what says a task is the
-                // thread its process began as.  Counting a sibling's exit as a
-                // process one put pid 1 in the statuses line twice, once with
-                // the thread's status and once with the program's, and the
-                // boot's own gate refused the line -- measured, and the reason
-                // this test exists.
-                //
-                // A thread's exit still happens, still finishes the task and
-                // still wakes waiters; what it does not do is answer a
-                // question about a process.
-                let main_thread = task.tid == task.pid;
-                if main_thread {
-                    self.exited += 1;
-                    main_exit = Some((index, task.pid, task.parent));
-                    if let Some(status) = status {
-                        exit_record = Some((task.pid, status));
-                    }
-                }
-                // The logical attachments go with the **process**, not with one
-                // thread of it: a survivor still maps the region it shares, and
-                // detaching at a sibling's exit would tell `shm` the mapping
-                // was gone while a task still ran through it.  `inherited_by`
-                // is what says whether this exit ends the process.
-                #[cfg(target_os = "none")]
-                if inherited_by.is_none()
-                    && let Some(space) = task.space.as_mut()
-                {
-                    detached_attachments = space.detach_logical_attachments();
-                }
-                #[cfg(target_os = "none")]
-                {
-                    // The space belongs to the *process*, and this thread may
-                    // be one of several.  It leaves the finished task either
-                    // way -- what differs is who gets it.  A thread that handed
-                    // its process's pages back at its own exit would fault the
-                    // survivor at an address that was valid a moment before,
-                    // which is the one defect this design exists to avoid.  The
-                    // surviving task was chosen above, before this borrow.
-                    leaving_space = task.space.take();
-                }
-                // A waiter's question just answered itself: a process
-                // finished, and the wait parks on exactly that.  Wake what a
-                // pipe's write wakes, every blocked task, and let the
-                // woken caller retry its own check, which is what makes a
-                // spurious wake cost a retry instead of a hang.  A wake that
-                // never fires leaves the waiter parked beside the exit it
-                // was waiting for.
-                self.wake_blocked();
-                // **The exit is an event, and the wait parked on it may be on
-                // another CPU.**  A blocked task's state change is a memory
-                // write, and `wfe` does not return for one: the parked core is
-                // woken by `sev`, which is what `send_ipi_to_others` issues
-                // beside its SGI.  Without this a parent parked in
-                // `WaitProcessOf` stays parked beside a child that has already
-                // exited, the boot's log stops at `a program waits for
-                // process N`, and the machine sits there.
-                //
-                // Unconditional, not "when a task was woken": the wake that
-                // matters may have been consumed by a `block_unless_pid`
-                // re-check that ran before this exit was recorded, in which
-                // case nothing was blocked at this instant and the waiter is
-                // about to park.  Sending on every exit costs one interrupt per
-                // program that ends, and a program that ends is not a hot path.
-                #[cfg(target_os = "none")]
-                // SAFETY: the boot's own inter-CPU line, installed before any
-                // program ran.
-                unsafe {
-                    arch::send_ipi_to_others()
-                };
+        }
+        if exiting && let Some(index) = leaving {
+            let effects = self.finish_task(index, status);
+            #[cfg(target_os = "none")]
+            {
+                finished_space = effects.released_space;
             }
-        }
-
-        // A main-thread exit takes its place in exit order, and a process
-        // whose parent is no longer alive is released at once: no task remains
-        // that could ever wait for it, so keeping its zombie would hold a slot
-        // for nothing.  The exit history still records the exit, which is the
-        // boot report's source.
-        if let Some((index, _pid, parent)) = main_exit {
-            let order = self.next_exit_order;
-            self.next_exit_order += 1;
-            let parent_alive = self.process_alive(parent);
-            if let Some(task) = self.tasks.get_mut(index) {
-                task.exit_order = order;
-                // A main status with no parent waiting for it is released at
-                // once, unless a sibling thread of the process survives to
-                // wait for its own process's main thread.
-                if !parent_alive && process_ends {
-                    task.status_reported = true;
-                }
-            }
-        }
-        // A process's last thread has exited: its unreported zombie children
-        // become unreachable and are released, and its living children have no
-        // parent left to wait for them.  Both changes are under this switch's
-        // lock, so a waiter on either side sees one order or the other.
-        if process_ends && let Some(pid) = leaving_pid {
-            self.release_orphaned_children(pid);
-        }
-
-        // Where the finished thread's pages go.  A process with a surviving
-        // thread keeps them: the space is the process's, not the thread's, so
-        // it moves to the sibling that will run next, and **that** thread's
-        // exit is the one that releases it.  A process whose last thread has
-        // just left owns nothing more, and its pages go back to the pool by
-        // the same path a one-thread process always used.
-        #[cfg(target_os = "none")]
-        if let Some(space) = leaving_space {
-            match inherited_by {
-                Some(sibling) => {
-                    if let Some(next) = self.tasks.get_mut(sibling) {
-                        next.space = Some(space);
-                    } else {
-                        // The survivor vanished between the choice and the
-                        // hand-off, which no path does today.  Releasing is
-                        // the honest answer: the alternative is a space no
-                        // task names, which leaks until the final sweep.
-                        finished_space = Some(space);
-                    }
-                }
-                None => finished_space = Some(space),
-            }
-        }
-
-        #[cfg(target_os = "none")]
-        for identifier in detached_attachments {
-            crate::shm::target::release_space_attach(identifier);
-        }
-        if let Some((pid, status)) = exit_record {
-            self.record_exit_status(pid, status);
+            #[cfg(not(target_os = "none"))]
+            let _ = effects;
         }
 
         let Some(next) = self.next_runnable(cpu) else {
-            // Nothing to install.  With every task finished the caller stops
-            // the machine; with some asleep the caller waits for the tick that
-            // wakes one.  The scheduler does not distinguish the two, that
-            // decision belongs to whoever knows whether a timer is armed, so
-            // it answers `Exit` and its context says which case it is.
-            //
-            // **This CPU owns nothing now.**  Clearing the slot is not
-            // bookkeeping: a CPU that kept pointing at a task it had parked
-            // would make `is_running_elsewhere` hide that task from every other
-            // CPU, and a task woken from sleep would then be run by nobody,
-            // or worse by this CPU *and* another, because the slot also says
-            // which task this CPU's frame belongs to.
             self.assign(cpu, usize::MAX);
-            // A CPU with no next task must stop translating through the span of
-            // the program it just left.  The kernel root maps every address
-            // used by this idle path, and the whole-TLB flush discards the old
-            // program's translations.
             #[cfg(target_os = "none")]
             // SAFETY: the kernel root covers the code performing the switch.
             let switched =
@@ -341,9 +159,6 @@ impl Scheduler {
                 } else if let Some(index) = leaving
                     && let Some(task) = self.tasks.get_mut(index)
                 {
-                    // A failed root install is not permission to free the old
-                    // root.  Keep the space on its finished task for the final
-                    // quiescent sweep instead.
                     task.space = Some(space);
                 }
             }
@@ -357,26 +172,8 @@ impl Scheduler {
             *frame = task.context;
         }
 
-        // A delivered signal, taken at the one moment it is safe to take it:
-        // the frame this epilogue is about to resume is copied from the task,
-        // the task is not running anywhere else, and the redirection below
-        // touches registers the program has not yet read.  Before the
-        // install, the target may have been mid-flight on another CPU; after
-        // it, the registers are the program's again.
-        //
         self.deliver_pending(next, frame);
 
-        // The frame and the root go together, and both are `next`'s.
-        //
-        // Reading the root from `next` rather than back from `running[cpu]`
-        // makes the pair one fact instead of two that agree by arrangement:
-        // `assign` and the read happen with no call between them today, and a
-        // later change to `assign` would break that without breaking a test.
-        //
-        // The write must happen **before the epilogue runs**, because that
-        // epilogue's first fetch is through the new root.  Every root shares
-        // the kernel's entry 0, so it is safe from anywhere in the kernel, and
-        // the register is this CPU's own.
         #[cfg(target_os = "none")]
         {
             let root = self
@@ -386,7 +183,6 @@ impl Scheduler {
             // and every root shares the kernel's entry 0, which covers the code
             // performing the call.
             let switched = unsafe { arch::switch_address_space(root) };
-            #[cfg(target_os = "none")]
             if let Some(space) = finished_space {
                 if switched {
                     self.release_finished_space(space);
@@ -403,6 +199,136 @@ impl Scheduler {
         } else {
             CallOutcome::Return(arch::return_value(frame))
         }
+    }
+
+    /// Mark `index` finished with `status` and apply one exit's bookkeeping.
+    ///
+    /// The one finish operation Exit, fault death and SIGKILL share.  The
+    /// caller has already released the process's descriptors when this was its
+    /// last thread, because that release takes the registry's lock and this
+    /// function runs under the scheduler's.  What is left here is scheduler
+    /// state: the slot becomes `Finished`, the status is stored, a main
+    /// thread's exit is recorded and ordered, waiters wake, the process's
+    /// attachments and children are released, and its address space is handed
+    /// to a surviving sibling or returned for the caller to release after
+    /// switching off its root.
+    pub(crate) fn finish_task(&mut self, index: usize, status: Option<usize>) -> FinishEffects {
+        let Some((pid, parent, main_thread)) = self
+            .tasks
+            .get(index)
+            .map(|task| (task.pid, task.parent, task.tid == task.pid))
+        else {
+            return FinishEffects {
+                released_space: None,
+            };
+        };
+        let last_thread = if self.tasks.get(index).is_some_and(|task| task.exiting) {
+            self.tasks[index].exiting_last
+        } else {
+            !self.tasks.iter().enumerate().any(|(other, held)| {
+                other != index && held.pid == pid && held.state != State::Finished && !held.exiting
+            })
+        };
+        let mut effects = FinishEffects {
+            released_space: None,
+        };
+        let mut exit_record = None;
+        let mut main_exit = None;
+        #[cfg(target_os = "none")]
+        let mut detached_attachments = alloc::vec::Vec::new();
+        let taken_space = {
+            let Some(task) = self.tasks.get_mut(index) else {
+                return effects;
+            };
+            task.state = State::Finished;
+            task.status = status;
+            task.exiting = true;
+            if main_thread {
+                self.exited += 1;
+                if let Some(status) = status {
+                    exit_record = Some((pid, status));
+                }
+            }
+            #[cfg(target_os = "none")]
+            if last_thread && let Some(space) = task.space.as_mut() {
+                detached_attachments = space.detach_logical_attachments();
+            }
+            task.space.take()
+        };
+        if main_thread {
+            main_exit = Some((index, pid, parent));
+        }
+        self.wake_blocked();
+        #[cfg(target_os = "none")]
+        // SAFETY: the boot's own inter-CPU line, installed before any program
+        // ran.
+        unsafe {
+            arch::send_ipi_to_others()
+        };
+        if let Some((index, _pid, parent)) = main_exit {
+            let order = self.next_exit_order;
+            self.next_exit_order += 1;
+            let parent_alive = self.process_alive(parent);
+            if let Some(task) = self.tasks.get_mut(index) {
+                task.exit_order = order;
+                if !parent_alive && last_thread {
+                    task.status_reported = true;
+                }
+            }
+        }
+        if last_thread {
+            self.release_orphaned_children(pid);
+            crate::scheduler::set_diagnostics_quiet_for(pid, false);
+        }
+        if let Some(space) = taken_space {
+            if last_thread {
+                effects.released_space = Some(space);
+            } else if let Some(sibling) = self.surviving_thread(index, pid) {
+                if let Some(next) = self.tasks.get_mut(sibling) {
+                    next.space = Some(space);
+                } else {
+                    effects.released_space = Some(space);
+                }
+            } else {
+                effects.released_space = Some(space);
+            }
+        }
+        #[cfg(target_os = "none")]
+        for identifier in detached_attachments {
+            crate::shm::target::release_space_attach(identifier);
+        }
+        if let Some((pid, status)) = exit_record {
+            self.record_exit_status(pid, status);
+        }
+        effects
+    }
+
+    /// Finish a task a signal marked for termination, and release its space.
+    ///
+    /// Called after `claim_terminated_detached` and the descriptor release
+    /// outside the scheduler's lock.  The task is not in the running array, so
+    /// no CPU holds its root and releasing its space here is safe.
+    pub(crate) fn finish_claimed(&mut self, index: usize, status: usize) -> bool {
+        if self
+            .tasks
+            .get(index)
+            .is_some_and(|task| task.state == State::Finished)
+        {
+            return false;
+        }
+        let effects = self.finish_task(index, Some(status));
+        #[cfg(target_os = "none")]
+        if let Some(space) = effects.released_space {
+            // SAFETY: the claim skipped every task a CPU holds, so no CPU can
+            // have this task's root installed.
+            unsafe { space.release() };
+            self.spaces_reaped += 1;
+        }
+        #[cfg(not(target_os = "none"))]
+        {
+            let _ = effects;
+        }
+        true
     }
 
     /// The same, for the CPU that is asking.
@@ -520,7 +446,7 @@ impl Scheduler {
     /// Both scans cover every task, so a CPU whose only runnable task is the
     /// one it holds comes back to it, which is what a preemption with one task
     /// must do.
-    fn next_runnable(&mut self, cpu: usize) -> Option<usize> {
+    pub(crate) fn next_runnable(&mut self, cpu: usize) -> Option<usize> {
         if self.tasks.is_empty() {
             return None;
         }
@@ -563,6 +489,7 @@ impl Scheduler {
                 // pinned task wherever it liked while telling the caller it
                 // had not.
                 if task.state != State::Runnable
+                    || task.termination.is_some()
                     || self.is_running_elsewhere(cpu, candidate)
                     || !Self::may_run_on(task, cpu)
                 {

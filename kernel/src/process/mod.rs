@@ -308,11 +308,15 @@ use signals::serve_signals;
 #[cfg(target_os = "none")]
 use timer::serve_timer;
 
-/// The mask bits the ABI defines: one per signal, `1..=31`.  Bit 0 and
-/// everything above are signals this ABI does not define, and a mask word
-/// that named one would be a promise about a signal no send can carry.
+/// The mask bits the ABI defines: one per signal, `1..=31`, except
+/// `SIGKILL`.
+///
+/// Bit 0 and everything above the range are signals this ABI does not
+/// define, and a mask word that named one would be a promise about a signal
+/// no send can carry.  `SIGKILL` is refused as well because it is neither
+/// blockable nor catchable: a process cannot hold back its own termination.
 #[cfg(target_os = "none")]
-const SIGNAL_KNOWN_MASK: usize = 0xFFFF_FFFE;
+const SIGNAL_KNOWN_MASK: usize = 0xFFFF_FDFE;
 
 /// The byte length of the ABI's `ProcessSignalRecord`, the record `WaitSignal`
 /// answers with: three words, signal, sender, payload.

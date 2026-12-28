@@ -1,6 +1,6 @@
 # RFC 0046: Let a signal terminate a process and finish exits once
 
-- **Status:** Draft
+- **Status:** Implemented
 - **Author(s):** Raiden Lumine <2557597107@qq.com>
 - **Date:** 2026-12-28
 - **Supersedes:** none

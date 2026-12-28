@@ -224,8 +224,18 @@ pub fn die_from_fault(
 pub fn end_current(frame: &mut arch::Context, status: usize) -> arch::CallOutcome {
     let cpu = this_cpu();
     let ended = with_scheduler(|scheduler| scheduler.as_mut()?.begin_exit(cpu));
-    if let Some((pid, true)) = ended
-        && let Some(released) = crate::syscall::release_owned(pid)
+    if let Some((pid, true)) = ended {
+        release_descriptors_for(pid);
+    }
+    advance_with_status(frame, true, status)
+}
+
+/// Release every descriptor `pid` owns and report how many went back.
+///
+/// Called outside the scheduler's lock: the registry has its own lock and the
+/// order is scheduler-then-registry (see `with_scheduler`'s lock-order note).
+fn release_descriptors_for(pid: u32) {
+    if let Some(released) = crate::syscall::release_owned(pid)
         && released > 0
     {
         arch::serial::write_str("protofire: process ");
@@ -234,7 +244,48 @@ pub fn end_current(frame: &mut arch::Context, status: usize) -> arch::CallOutcom
         arch::serial::write_u32(released as u32);
         arch::serial::write_str(" descriptor(s)\n");
     }
-    advance_with_status(frame, true, status)
+}
+
+/// Claim the task `cpu` runs when a signal marked it for termination, release
+/// its descriptors when it is the process's last thread, and answer the
+/// status to finish it with.
+fn claim_terminated_current(cpu: usize) -> Option<usize> {
+    let claim = with_scheduler(|scheduler| scheduler.as_mut()?.claim_terminated_current(cpu));
+    let claim = claim?;
+    if claim.last_thread {
+        release_descriptors_for(claim.pid);
+    }
+    Some(abi::process::PROCESS_TERMINATED_STATUS)
+}
+
+/// Finish one task a signal marked for termination and that no CPU is running,
+/// answering whether one was claimed.
+///
+/// Descriptor release runs between the claim and the finish, outside the
+/// scheduler's lock, for the reason `release_descriptors_for` gives.
+fn finish_one_terminated() -> bool {
+    let claim = with_scheduler(|scheduler| scheduler.as_mut()?.claim_terminated_detached());
+    let Some(claim) = claim else {
+        return false;
+    };
+    if claim.last_thread {
+        release_descriptors_for(claim.pid);
+    }
+    with_scheduler(|scheduler| {
+        scheduler.as_mut().is_some_and(|scheduler| {
+            scheduler.finish_claimed(claim.index, abi::process::PROCESS_TERMINATED_STATUS)
+        })
+    });
+    true
+}
+
+/// Finish every terminated task no CPU is running.
+///
+/// Each scheduler entry calls this before selecting the next task, so a
+/// parked or sleeping task that was sent `SIGKILL` is finished by whichever
+/// CPU next enters the scheduler rather than installed again.
+fn finish_terminated_tasks() {
+    while finish_one_terminated() {}
 }
 
 /// What a task nobody pinned carries: every CPU a mask may name.
@@ -604,9 +655,16 @@ fn hand_the_fault_to_the_program(
 /// frame, `Exit` only when the machine has no work left to wait for.
 pub fn switch_without_saving(frame: &mut arch::Context) -> arch::CallOutcome {
     let mut idle_turns = 0u32;
+    let cpu = this_cpu();
+    finish_terminated_tasks();
+    let mut pending_status = claim_terminated_current(cpu);
     loop {
+        finish_terminated_tasks();
         let outcome = with_scheduler(|scheduler| match scheduler {
-            Some(scheduler) => scheduler.schedule_on(this_cpu(), frame, false, false, None),
+            Some(scheduler) => match pending_status.take() {
+                Some(status) => scheduler.schedule_on(cpu, frame, true, false, Some(status)),
+                None => scheduler.schedule_on(cpu, frame, false, false, None),
+            },
             None => arch::CallOutcome::Exit,
         });
         match outcome {
@@ -649,6 +707,7 @@ pub fn advance_with_status(
     status: usize,
 ) -> arch::CallOutcome {
     let cpu = this_cpu();
+    finish_terminated_tasks();
     if schedule_on_this_cpu(cpu, frame, exiting, status) {
         return arch::CallOutcome::Exit;
     }
@@ -722,6 +781,7 @@ pub fn advance_with_status(
         if idle_turns.is_multiple_of(IDLE_PINGS_BEFORE_A_PING) {
             wake_the_other_cpus();
         }
+        finish_terminated_tasks();
         if schedule_on_this_cpu(cpu, frame, false, 0) {
             return arch::CallOutcome::Exit;
         }
@@ -777,8 +837,16 @@ fn schedule_on_this_cpu(
 }
 
 pub fn advance(frame: &mut arch::Context, exiting: bool) -> arch::CallOutcome {
+    let cpu = this_cpu();
+    finish_terminated_tasks();
+    if !exiting && let Some(status) = claim_terminated_current(cpu) {
+        return with_scheduler(|scheduler| match scheduler {
+            Some(scheduler) => scheduler.schedule_with_status(cpu, frame, true, true, Some(status)),
+            None => arch::CallOutcome::Exit,
+        });
+    }
     with_scheduler(|scheduler| match scheduler {
-        Some(scheduler) => scheduler.schedule(this_cpu(), frame, exiting),
+        Some(scheduler) => scheduler.schedule(cpu, frame, exiting),
         None => arch::CallOutcome::Exit,
     })
 }
@@ -909,12 +977,23 @@ pub fn preempt(frame: &mut arch::Context) {
         return;
     }
 
+    enum Preemption {
+        Nothing,
+        Finish { pid: u32, last_thread: bool },
+        Schedule(arch::CallOutcome),
+    }
+    finish_terminated_tasks();
     let cpu = this_cpu();
-    let mut outcome = None;
-    with_scheduler(|scheduler| {
+    let step = with_scheduler(|scheduler| {
         let Some(scheduler) = scheduler else {
-            return;
+            return Preemption::Nothing;
         };
+        if let Some(claim) = scheduler.claim_terminated_current(cpu) {
+            return Preemption::Finish {
+                pid: claim.pid,
+                last_thread: claim.last_thread,
+            };
+        }
         // No switch is not no work: a signal the running program armed for
         // is one it does not read on a wait, and the tick that finds no one
         // to switch to is still the one moment the running task's frame can
@@ -926,17 +1005,38 @@ pub fn preempt(frame: &mut arch::Context) {
             if let Some(index) = scheduler.running.get(cpu).copied().flatten() {
                 scheduler.deliver_pending(index, frame);
             }
-            return;
+            return Preemption::Nothing;
         }
-        outcome = Some(scheduler.schedule(cpu, frame, false));
+        Preemption::Schedule(scheduler.schedule(cpu, frame, false))
     });
-    // `Exit` is "nothing was installed": the frame still describes a task this
-    // CPU no longer holds, and the kernel's root is under it.  The question
-    // above is the selection's own, so this does not happen; returning to the
-    // program if it did would be a fetch through a table that has no program
-    // in it, so the CPU looks for work instead.
-    if matches!(outcome, Some(arch::CallOutcome::Exit)) {
-        switch_without_saving(frame);
+    match step {
+        Preemption::Finish { pid, last_thread } => {
+            if last_thread {
+                release_descriptors_for(pid);
+            }
+            let outcome = with_scheduler(|scheduler| match scheduler {
+                Some(scheduler) => scheduler.schedule_with_status(
+                    cpu,
+                    frame,
+                    true,
+                    true,
+                    Some(abi::process::PROCESS_TERMINATED_STATUS),
+                ),
+                None => arch::CallOutcome::Exit,
+            });
+            if matches!(outcome, arch::CallOutcome::Exit) {
+                switch_without_saving(frame);
+            }
+        }
+        // `Exit` is "nothing was installed": the frame still describes a task
+        // this CPU no longer holds, and the kernel's root is under it.  The
+        // question above is the selection's own, so this does not happen;
+        // returning to the program if it did would be a fetch through a table
+        // that has no program in it, so the CPU looks for work instead.
+        Preemption::Schedule(arch::CallOutcome::Exit) => {
+            switch_without_saving(frame);
+        }
+        Preemption::Schedule(_) | Preemption::Nothing => {}
     }
 }
 

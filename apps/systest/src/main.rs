@@ -65,7 +65,7 @@ mod run {
     use user_abi::time_words;
 
     /// The suite list: the small cases run on every bootable machine.
-    const CASES_QUICK: [&str; 9] = [
+    const CASES_QUICK: [&str; 11] = [
         "process-lifecycle",
         "wait-scope",
         "wait-order",
@@ -75,10 +75,12 @@ mod run {
         "ipc-roundtrip",
         "error-arguments",
         "metadata-records",
+        "signal-terminates",
+        "kill-releases-a-writer",
     ];
 
     /// The full suite: the quick cases plus the heavier ones.
-    const CASES_FULL: [&str; 12] = [
+    const CASES_FULL: [&str; 14] = [
         "process-lifecycle",
         "wait-scope",
         "wait-order",
@@ -88,6 +90,8 @@ mod run {
         "ipc-roundtrip",
         "error-arguments",
         "metadata-records",
+        "signal-terminates",
+        "kill-releases-a-writer",
         "process-table-limit",
         "many-files",
         "large-write",
@@ -1214,6 +1218,141 @@ mod run {
         answer
     }
 
+    /// `signal-terminates`: `SIGKILL` ends a sleeping process with status
+    /// 137, cannot be caught or blocked, and ignores a nearly full signal ring.
+    ///
+    /// The child asserts the two refusals and queues seven ordinary signals
+    /// before it announces readiness and sleeps.  A handler install or mask
+    /// containing bit 9 that succeeded would make the child exit with its own
+    /// error status instead, which the parent's wait reports as an answer
+    /// failure.  The parent kills, checks the status, checks a second wait and
+    /// a send to the dead pid are both `NotFound`.
+    fn signal_terminates(budget: logic::Budget) -> Result<(), logic::Reason> {
+        drain_children(budget)?;
+        let ready = user_abi::sys_pipe();
+        if is_error(ready) {
+            return Err(logic::Reason::Fault);
+        }
+        let (ready_read, ready_write) = pipe_ends(ready);
+        let child = user_abi::sys_fork();
+        if is_error(child) {
+            return Err(logic::Reason::Fault);
+        }
+        if child == 0 {
+            let _ = user_abi::sys_close(ready_read);
+            let caught = user_abi::sys_set_signal_handler(user_abi::SIGKILL, 1, 0x1000);
+            if !is_error(caught) || decode_error(caught) != Some(INVALID_ARGUMENT) {
+                user_abi::sys_exit(90);
+            }
+            let blocked = user_abi::sys_set_signal_mask(1 << user_abi::SIGKILL);
+            if !is_error(blocked) || decode_error(blocked) != Some(INVALID_ARGUMENT) {
+                user_abi::sys_exit(91);
+            }
+            let pid = user_abi::sys_get_pid();
+            for _ in 0..7 {
+                if user_abi::sys_send_signal(pid, user_abi::SIGUSR1, 0) != 0 {
+                    user_abi::sys_exit(92);
+                }
+            }
+            if user_abi::sys_write(ready_write, b"r") != 1 {
+                user_abi::sys_exit(93);
+            }
+            let _ = user_abi::sys_close(ready_write);
+            let _ = user_abi::sys_sleep(2_000_000);
+            user_abi::sys_exit(94);
+        }
+        let _ = user_abi::sys_close(ready_write);
+        let mut ready_byte = [0u8; 1];
+        let count = user_abi::sys_read(ready_read, &mut ready_byte);
+        let _ = user_abi::sys_close(ready_read);
+        if is_error(count) || count != 1 {
+            let _ = user_abi::sys_wait_process_of(child);
+            return Err(logic::Reason::Answer);
+        }
+        let sent = user_abi::sys_send_signal(child, user_abi::SIGKILL, 0);
+        if sent != 0 {
+            let _ = user_abi::sys_wait_process_of(child);
+            return Err(if is_error(sent) {
+                logic::Reason::Fault
+            } else {
+                logic::Reason::Answer
+            });
+        }
+        let status = user_abi::sys_wait_process_of(child);
+        if is_error(status) {
+            return Err(logic::Reason::Fault);
+        }
+        if status != user_abi::PROCESS_TERMINATED_STATUS {
+            return Err(logic::Reason::Answer);
+        }
+        let second = user_abi::sys_wait_process_of(child);
+        if !is_error(second) || decode_error(second) != Some(NOT_FOUND) {
+            return Err(logic::Reason::Answer);
+        }
+        let dead = user_abi::sys_send_signal(child, user_abi::SIGKILL, 0);
+        if !is_error(dead) || decode_error(dead) != Some(NOT_FOUND) {
+            return Err(logic::Reason::Answer);
+        }
+        timed(Ok(()), budget)
+    }
+
+    /// `kill-releases-a-writer`: killing the only holder of a pipe's write end
+    /// releases its descriptor, so the parent's read sees end of file.
+    fn kill_releases_a_writer(budget: logic::Budget) -> Result<(), logic::Reason> {
+        drain_children(budget)?;
+        let ready = user_abi::sys_pipe();
+        let data = user_abi::sys_pipe();
+        if is_error(ready) || is_error(data) {
+            return Err(logic::Reason::Fault);
+        }
+        let (ready_read, ready_write) = pipe_ends(ready);
+        let (data_read, data_write) = pipe_ends(data);
+        let child = user_abi::sys_fork();
+        if is_error(child) {
+            return Err(logic::Reason::Fault);
+        }
+        if child == 0 {
+            let _ = user_abi::sys_close(ready_read);
+            let _ = user_abi::sys_close(data_read);
+            if user_abi::sys_write(ready_write, b"r") != 1 {
+                user_abi::sys_exit(90);
+            }
+            let _ = user_abi::sys_close(ready_write);
+            let _ = user_abi::sys_sleep(2_000_000);
+            user_abi::sys_exit(91);
+        }
+        let _ = user_abi::sys_close(ready_write);
+        let _ = user_abi::sys_close(data_write);
+        let mut ready_byte = [0u8; 1];
+        let count = user_abi::sys_read(ready_read, &mut ready_byte);
+        let _ = user_abi::sys_close(ready_read);
+        if is_error(count) || count != 1 {
+            let _ = user_abi::sys_wait_process_of(child);
+            return Err(logic::Reason::Answer);
+        }
+        let sent = user_abi::sys_send_signal(child, user_abi::SIGKILL, 0);
+        if sent != 0 {
+            let _ = user_abi::sys_wait_process_of(child);
+            return Err(logic::Reason::Fault);
+        }
+        let status = user_abi::sys_wait_process_of(child);
+        if is_error(status) {
+            let _ = user_abi::sys_close(data_read);
+            return Err(logic::Reason::Fault);
+        }
+        if status != user_abi::PROCESS_TERMINATED_STATUS {
+            let _ = user_abi::sys_close(data_read);
+            return Err(logic::Reason::Answer);
+        }
+        let mut byte = [0u8; 1];
+        let eof = user_abi::sys_read(data_read, &mut byte);
+        let _ = user_abi::sys_close(data_read);
+        if is_error(eof) || eof != 0 {
+            return Err(logic::Reason::Answer);
+        }
+        timed(Ok(()), budget)
+    }
+
     /// Run one named case, printing its begin and exactly one terminal line.
     fn run_case(name: &str, case: fn(logic::Budget) -> Result<(), logic::Reason>) -> bool {
         let mut buffer = [0u8; 128];
@@ -1242,6 +1381,8 @@ mod run {
             "ipc-roundtrip" => ipc_roundtrip,
             "error-arguments" => error_arguments,
             "metadata-records" => metadata_records,
+            "signal-terminates" => signal_terminates,
+            "kill-releases-a-writer" => kill_releases_a_writer,
             "process-table-limit" => process_table_limit,
             "many-files" => many_files,
             "large-write" => large_write,

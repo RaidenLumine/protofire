@@ -303,6 +303,30 @@ impl Scheduler {
         signal: usize,
         payload: usize,
     ) -> Result<(), abi::Error> {
+        // `SIGKILL` is the one signal whose action is termination: it ends
+        // the whole process and every thread of it, does not queue a record,
+        // and is not subject to the ring's room or the target's mask.  A
+        // process with no unfinished task is already gone, so a send to it is
+        // `NotFound` rather than a record nobody will read.
+        if signal == abi::process::SIGKILL {
+            let mut found = false;
+            for task in &mut self.tasks {
+                if task.pid != pid || task.state == State::Finished || task.exiting {
+                    continue;
+                }
+                found = true;
+                task.termination = Some(abi::process::PROCESS_TERMINATED_STATUS);
+                if task.state != State::Runnable {
+                    task.state = State::Runnable;
+                }
+            }
+            if !found {
+                return Err(abi::Error::NotFound);
+            }
+            self.wake_blocked();
+            self.wake_other_cpus_after_send();
+            return Ok(());
+        }
         // The **main thread**, which is `tid == pid`: the signal ring belongs
         // to the process, and RFC 0018 puts it there rather than per task, so
         // a signal sent to the process must reach the ring whichever thread
@@ -337,32 +361,37 @@ impl Scheduler {
             target.queue_signal(signal, sender_pid, payload)?;
         }
         self.wake_blocked();
-        // **A wake is a state change, and a parked CPU does not see one.**
-        //
-        // The wait this ends is `wfe` on this tree's aarch64, and `wfe` returns
-        // for an event rather than for a memory write; the inter-CPU line is
-        // what sets one.  The pipe's write and close paths send it after their
-        // wake for exactly this reason.  This path, the one `WaitSignal` and
-        // `SigSuspend` park on, and the one that carries a handled signal to a
-        // program's own handler, did not, and a boot whose waiter was parked
-        // on another core ended at `a program waits for process N` with the
-        // record sitting unread in its ring.
-        //
-        // Sent whether or not a task was parked, because the target that needs
-        // it is usually the **running** one: a delivery is taken at the
-        // target's next install, and a target spinning in ring 3 has no
-        // install until an interrupt reaches its CPU.  The tick would be that
-        // interrupt, except this tree's own history records a started core
-        // whose timer expires without its PPI ever reaching the distributor.
-        // Conditional on a parked task, the line a running target needed was
-        // never raised.
+        self.wake_other_cpus_after_send();
+        Ok(())
+    }
+
+    /// Raise the inter-CPU line after a send changed a target's state.
+    ///
+    /// **A wake is a state change, and a parked CPU does not see one.**  The
+    /// wait this ends is `wfe` on this tree's aarch64, and `wfe` returns for
+    /// an event rather than for a memory write; the inter-CPU line is what
+    /// sets one.  The pipe's write and close paths send it after their wake
+    /// for exactly this reason.  This path, the one `WaitSignal` and
+    /// `SigSuspend` park on, and the one that carries a handled signal to a
+    /// program's own handler, did not, and a boot whose waiter was parked on
+    /// another core ended at `a program waits for process N` with the record
+    /// sitting unread in its ring.
+    ///
+    /// Sent whether or not a task was parked, because the target that needs
+    /// it is usually the **running** one: a delivery or a termination is seen
+    /// at the target's next scheduler entry, and a target spinning in ring 3
+    /// has no entry until an interrupt reaches its CPU.  The tick would be
+    /// that interrupt, except this tree's own history records a started core
+    /// whose timer expires without its PPI ever reaching the distributor.
+    /// Conditional on a parked task, the line a running target needed was
+    /// never raised.
+    fn wake_other_cpus_after_send(&self) {
         #[cfg(target_os = "none")]
         // SAFETY: the boot's own inter-CPU line, installed before any program
         // ran.
         unsafe {
             arch::send_ipi_to_others()
         };
-        Ok(())
     }
 
     /// Take this task's oldest pending signal, or park it until one arrives.
@@ -633,7 +662,7 @@ impl Scheduler {
         let Some(task) = self.tasks.get_mut(index) else {
             return false;
         };
-        if !abi::process::is_valid_process_signal(signal) {
+        if !abi::process::is_valid_process_signal(signal) || signal == abi::process::SIGKILL {
             return false;
         }
         match action {

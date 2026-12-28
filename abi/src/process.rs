@@ -57,6 +57,14 @@ pub const SIGHUP: usize = 1;
 pub const SIGINT: usize = 2;
 pub const SIGQUIT: usize = 3;
 pub const SIGKILL: usize = 9;
+
+/// The status a process's main thread exits with when `SIGKILL` ends it.
+///
+/// 128 plus the signal's number, the convention the kernel's fault status
+/// follows too.  It is a status word rather than a separate exit kind: a
+/// parent that reads it cannot tell it from a program that chose to exit
+/// 137, which is the documented limit of a status without a tag.
+pub const PROCESS_TERMINATED_STATUS: usize = 137;
 pub const SIGUSR1: usize = 10;
 pub const SIGUSR2: usize = 12;
 pub const SIGPIPE: usize = 13;
@@ -494,6 +502,7 @@ mod tests {
     use crate::process::PROCESS_SPAWN_STRING_REF_LEN_OFFSET;
     use crate::process::PROCESS_SPAWN_STRING_REF_PTR_OFFSET;
     use crate::process::PROCESS_SPAWN_STRING_REF_SIZE;
+    use crate::process::PROCESS_TERMINATED_STATUS;
     use crate::process::PROCESS_TERMINATION_KIND_EXCEPTION;
     use crate::process::PROCESS_TERMINATION_KIND_EXIT;
     use crate::process::PROCESS_TERMINATION_KIND_NONE;
@@ -508,6 +517,7 @@ mod tests {
     use crate::process::ProcessSpawnOptions;
     use crate::process::ProcessSpawnStringRef;
     use crate::process::ProcessTerminationRecord;
+    use crate::process::SIGKILL;
     use crate::process::WAIT_PROCESS_BLOCK_INDEFINITELY_TICKS;
     use crate::process::WAIT_SIGNAL_BLOCK_INDEFINITELY_TICKS;
     use crate::process::is_valid_process_signal;
@@ -858,5 +868,16 @@ mod tests {
             PROCESS_SPAWN_OPTIONS_WORKING_DIR_LEN_OFFSET,
             offset_of!(ProcessSpawnOptions, working_dir_len)
         );
+    }
+
+    /// The termination status is the conventional `128 + SIGKILL`.
+    ///
+    /// Pinned so a reader and a program agree on the number, and so moving
+    /// `SIGKILL` cannot leave the status naming a different signal.
+    #[test]
+    fn the_terminated_status_is_one_hundred_and_twenty_eight_plus_sigkill() {
+        assert_eq!(SIGKILL, 9);
+        assert_eq!(PROCESS_TERMINATED_STATUS, 128 + SIGKILL);
+        assert!(is_valid_process_signal(SIGKILL));
     }
 }

@@ -261,6 +261,17 @@ pub struct Task {
     /// on two CPUs would each see the other still unfinished, and neither would
     /// release; this is what the second of them sees instead.
     pub(crate) exiting: bool,
+    /// Whether the claim that began this exit found this task the process's
+    /// last thread.  Written by `claim_exit`; read by `finish_task` so the
+    /// two steps of one exit agree on the process's end.
+    pub(crate) exiting_last: bool,
+    /// The status the kernel ends this task with after a `SIGKILL` has
+    /// requested its process end, or `None`.
+    ///
+    /// A termination request is not a signal record: it ignores the ring,
+    /// the mask and any handler, and a task carrying it is finished by the
+    /// scheduler instead of having its context installed.
+    pub(crate) termination: Option<usize>,
     /// Whether a wait has consumed that status.
     ///
     /// A zombie is the pair of a finished task and an unreported status.  Once
@@ -683,6 +694,8 @@ impl Task {
             parent: 0,
             status: None,
             exiting: false,
+            exiting_last: false,
+            termination: None,
             status_reported: false,
             exit_order: 0,
             handler: None,
@@ -759,6 +772,8 @@ impl Task {
             parent: 0,
             status: None,
             exiting: false,
+            exiting_last: false,
+            termination: None,
             status_reported: false,
             exit_order: 0,
             handler: None,

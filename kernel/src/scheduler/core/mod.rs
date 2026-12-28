@@ -106,6 +106,20 @@ pub struct FaultFact {
     pub handled_by_program: bool,
 }
 
+/// One task claimed for finishing, before its descriptors are released.
+///
+/// Claiming and finalizing are two scheduler lock acquisitions because the
+/// descriptor release between them takes the registry's lock.  The claim
+/// marks the task `exiting` so two CPUs cannot both own the same finish, and
+/// records whether this task is its process's last thread so the release and
+/// the finish agree on that one answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ExitClaim {
+    pub(crate) index: usize,
+    pub(crate) pid: u32,
+    pub(crate) last_thread: bool,
+}
+
 /// The tasks, and which one each CPU is running.
 pub struct Scheduler {
     pub(crate) tasks: Vec<Task>,
@@ -413,7 +427,6 @@ impl Scheduler {
     /// space to a task mid-flight is safe because the transfer and the
     /// sibling's own space lookups both happen under the scheduler's lock, so
     /// the sibling never reads the field this writes.
-    #[cfg(target_os = "none")]
     pub(crate) fn surviving_thread(&self, leaving: usize, pid: u32) -> Option<usize> {
         self.tasks.iter().enumerate().find_map(|(index, held)| {
             (index != leaving && held.pid == pid && held.state != State::Finished).then_some(index)
@@ -690,13 +703,61 @@ impl Scheduler {
     /// is what makes exactly one of two threads exiting together the last.
     pub(crate) fn begin_exit(&mut self, cpu: usize) -> Option<(u32, bool)> {
         let index = self.running.get(cpu).copied().flatten()?;
-        let task = self.tasks.get_mut(index)?;
-        task.exiting = true;
-        let pid = task.pid;
-        let another = self.tasks.iter().enumerate().any(|(other, held)| {
+        let claim = self.claim_exit(index)?;
+        Some((claim.pid, claim.last_thread))
+    }
+
+    /// Mark `index` as exiting, answering the pid and whether it was the last
+    /// thread.
+    ///
+    /// The claim and the last-thread question are one step under this lock,
+    /// which is what makes exactly one of two threads exiting together the
+    /// last.  A task already claimed answers `None`: the CPU that owns the
+    /// claim is the one that will finish it.
+    pub(crate) fn claim_exit(&mut self, index: usize) -> Option<ExitClaim> {
+        if self.tasks.get(index)?.exiting {
+            return None;
+        }
+        let pid = self.tasks.get(index)?.pid;
+        let last_thread = !self.tasks.iter().enumerate().any(|(other, held)| {
             other != index && held.pid == pid && held.state != State::Finished && !held.exiting
         });
-        Some((pid, !another))
+        let task = self.tasks.get_mut(index)?;
+        task.exiting = true;
+        task.exiting_last = last_thread;
+        Some(ExitClaim {
+            index,
+            pid,
+            last_thread,
+        })
+    }
+
+    /// Claim one terminated task that no CPU is running, so a CPU can finish
+    /// it.
+    ///
+    /// A task a CPU is running is excluded: its own CPU sees the termination
+    /// at its next scheduler entry and claims it there, where the address
+    /// space root it has installed is known.  A task not in the running array
+    /// was switched away from, so releasing its space is safe here.
+    pub(crate) fn claim_terminated_detached(&mut self) -> Option<ExitClaim> {
+        let index = self.tasks.iter().enumerate().find_map(|(index, task)| {
+            (task.termination.is_some()
+                && !task.exiting
+                && task.state != State::Finished
+                && !self.running.contains(&Some(index)))
+            .then_some(index)
+        })?;
+        self.claim_exit(index)
+    }
+
+    /// Claim the task `cpu` is running when a signal marked it for termination.
+    pub(crate) fn claim_terminated_current(&mut self, cpu: usize) -> Option<ExitClaim> {
+        let index = self.running.get(cpu).copied().flatten()?;
+        let task = self.tasks.get(index)?;
+        if task.termination.is_none() || task.exiting || task.state == State::Finished {
+            return None;
+        }
+        self.claim_exit(index)
     }
 
     /// Whether `cpu` is one a task may run on.

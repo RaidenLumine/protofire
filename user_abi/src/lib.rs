@@ -250,6 +250,8 @@ pub use abi::introspect::PROCESS_STATE_RUNNABLE;
 pub use abi::introspect::PROCESS_STATE_SLEEPING;
 pub use abi::introspect::PROCESS_STATE_WAITING;
 pub use abi::introspect::ProcessRecord;
+pub use abi::process::PROCESS_TERMINATED_STATUS;
+pub use abi::process::SIGKILL;
 pub use abi::process::SIGUSR1;
 /// `SetSignalMask`, the caller's block set.
 pub const SYS_SET_SIGNAL_MASK: usize = SyscallNumber::SetSignalMask as usize;
