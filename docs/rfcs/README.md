@@ -118,6 +118,13 @@ its status says which of the two happened.
 <!-- rfcs-table:start -->
 | RFC | Status | Subject |
 |-----|--------|---------|
+| [0050](0050-let-a-process-drop-its-identity.md) | Draft | Let a process drop its identity and carry it into access checks |
+| [0049](0049-make-process-state-and-wait-reasons-queryable.md) | Draft | Make process state and wait reasons queryable |
+| [0048](0048-let-a-program-wait-for-a-thread.md) | Draft | Let a program wait for a thread and read its status |
+| [0047](0047-split-ring-3-decoding-from-execution.md) | Draft | Split ring-3 decoding from execution and dispatch every call once |
+| [0046](0046-let-a-signal-terminate-a-process.md) | Draft | Let a signal terminate a process and finish exits once |
+| [0045](0045-bound-the-task-table-with-admission-control.md) | Draft | Bound the task table with admission control |
+| [0044](0044-scope-process-waits-to-children-and-reap-orphans.md) | Draft | Scope process waits to children and reap orphans |
 | [0043](0043-add-a-system-test-suite-with-per-case-verdicts.md) | Implemented | Add a system-test suite with per-case verdicts |
 | [0042](0042-expose-file-timestamps.md) | Implemented | Expose file timestamps to programs |
 | [0041](0041-make-the-quick-gate-the-daily-floor.md) | Implemented | Make the quick gate the daily floor |
