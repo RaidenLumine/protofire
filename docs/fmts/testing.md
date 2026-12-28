@@ -187,9 +187,19 @@ same tests needed the module graph and a boot.
 
 A test cannot exercise what happens on a machine: a page table, an MMIO write, a
 device's completion.  That is what `cargo xtask check --machine x86_64` is, and
-the gate requires it at `p1` and above.  A `p3` that never boots anything is a
+the gate requires it in the boot tiers.  A `p3` that never boots anything is a
 `p2` with a longer name, and both of this tree's recent runtime defects would
 have passed one.
+
+The system-test boot is the per-case layer of that idea (RFC 0043):
+`cargo xtask system-test --machine <m> --suite quick` boots the `systest`
+program at the first-program path and requires every named case to reach a
+pass verdict, using the per-case vocabulary RFC 0032 fixed.  The `full` suite
+adds the heavier cases in a later tier.  The first x86_64 quick boot found
+`FileTimestamps` missing from the ring-3 argument decoder, so every program
+that called 207 received `NotImplemented` while the handler's tests passed;
+the call now has its decoder branch and the metadata case passes on all four
+machines.
 
 Two habits, each of which cost a session before it was learned:
 
@@ -204,13 +214,13 @@ Two habits, each of which cost a session before it was learned:
 ### What the gate runs
 
 The tiers accumulate.  **`p0`** runs the source and document checks, every
-crate on the host, and builds the kernel for every target.  **`p1`** adds the
-boot on every machine with an image: x86_64, aarch64, riscv64 and riscv64-aia,
-three architectures and four images, each with its own required lines, plus the
-x86_64 hotplug run.  **`p2`** adds the five checks: architecture, layering,
-per-crate tests, and repository integrity in both directions.  **`p3`** adds
-clippy in every configuration, including every declared feature, and the
-foreign judges.
+crate on the host, the six ratchet scripts and one x86_64 bare-metal build.
+**`p1`** adds `cargo doc`, clippy in every configuration the tree builds, and
+the aarch64 and riscv64 kernel builds.  **`p2`** adds the boots: the required
+lines on every machine with an image (x86_64, aarch64, riscv64 and
+riscv64-aia), the x86_64 hotplug run, the load boot, the interactive shell
+boot, and the quick system-test boot.  **`p3`** adds the full system-test
+suite and the foreign judges.
 
 ---
 

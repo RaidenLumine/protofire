@@ -474,6 +474,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "systest"
+version = "0.10.0"
+dependencies = [
+ "user_abi",
+]
+
+[[package]]
 name = "text"
 version = "0.10.0"
 

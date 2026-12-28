@@ -27,6 +27,7 @@
 
 mod required;
 
+use crate::build::SystestSuite;
 use crate::machine::Machine;
 
 impl Machine {
@@ -557,5 +558,37 @@ impl Machine {
     pub(crate) fn timed_cases(self) -> &'static [&'static str] {
         let _ = self;
         &["fork-wait", "file-roundtrip", "path-walk", "alloc-churn"]
+    }
+
+    /// The cases a system-test boot must run to a verdict, by suite.
+    ///
+    /// All four machines run the same program and the same suite file, so
+    /// each list is shared; it stays a method on `Machine` for the reason
+    /// `timed_cases` does.  The quick list is what p2 boots; the full list is
+    /// the quick cases plus the heavier ones p3 runs.
+    pub(crate) fn systest_cases(self, suite: SystestSuite) -> &'static [&'static str] {
+        let _ = self;
+        const QUICK: &[&str] = &[
+            "process-lifecycle",
+            "file-roundtrip",
+            "dir-roundtrip",
+            "ipc-roundtrip",
+            "error-arguments",
+            "metadata-records",
+        ];
+        const FULL: &[&str] = &[
+            "process-lifecycle",
+            "file-roundtrip",
+            "dir-roundtrip",
+            "ipc-roundtrip",
+            "error-arguments",
+            "metadata-records",
+            "many-files",
+            "large-write",
+        ];
+        match suite {
+            SystestSuite::Quick => QUICK,
+            SystestSuite::Full => FULL,
+        }
     }
 }

@@ -2239,6 +2239,30 @@ derived, so the allocator answers `OutOfMemory` or keeps searching instead of
 panicking on corrupt metadata.  A host test pins the zero, undersized and
 unaligned cases and lets an honest size through.
 
+## The system-test boot
+
+RFC 0043 adds a sequential case list beside the load: `systest` runs at the
+first-program path, speaks the same begin/pass/fail lines RFC 0032 fixes, and
+keeps its cases in their own paths. The quick suite is one boot per machine:
+
+```
+system-test case: process-lifecycle pass
+system-test case: file-roundtrip pass
+system-test case: dir-roundtrip pass
+system-test case: ipc-roundtrip pass
+system-test case: error-arguments pass
+system-test case: metadata-records pass
+system-test passed: <machine> 6 of 6 cases passed
+```
+
+`cargo xtask system-test --machine <m> --suite full` adds `many-files` and
+`large-write` for p3. The first quick boot found `FileTimestamps` missing from
+the ring-3 argument decoder in `kernel/src/process/io/registry.rs`: the handler
+and table slot existed, but every program that called 207 got
+`NotImplemented`. The metadata and error cases failed as `fault` and `answer`
+until the call was decoded; all four machines now pass quick, and x86_64
+passes the full suite.
+
 ## The interactive shell boot
 
 `just shell-x86_64`, spelled `cargo run --offline --quiet -p xtask -- shell

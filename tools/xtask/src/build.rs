@@ -120,6 +120,11 @@ const GREETING_CONTENT: &[u8] = b"the quick brown pyrofox";
 const INIT_PATH: &str = "/system/bin/init";
 const SHELL_PATH: &str = "/system/bin/shell";
 const SERVICE_MANAGER_PATH: &str = "/system/bin/service_manager";
+/// The path the system-test program spawns its own helper copy from.
+const SYSTEST_PATH: &str = "/system/bin/systest";
+/// The file that tells the system-test program which suite to run, because
+/// the kernel's first-program path takes no arguments.
+const SYSTEST_SUITE_PATH: &str = "/system/systest-suite";
 
 /// The profile every boot's `init` is built in.
 ///
@@ -133,6 +138,15 @@ const INIT_PROFILE: &str = "release";
 /// CPUs a load boot starts.  The gate compares this with what the guest
 /// reports, so the build argument and the assertion cannot drift apart.
 pub(crate) const LOAD_SMP: u8 = 4;
+
+/// Which system-test cases the guest program runs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, clap::ValueEnum)]
+pub(crate) enum SystestSuite {
+    /// The small cases every bootable machine runs in p2.
+    Quick,
+    /// The quick cases plus the heavier ones p3 runs.
+    Full,
+}
 
 /// Which program the kernel execs first, and how many CPUs the image gets.
 ///
@@ -150,12 +164,15 @@ pub(crate) enum BootMode {
     /// The interactive boot: the shell at `INIT_PATH`, two CPUs.  No scripted
     /// keys and no gate rows; a person drives it through the host's stdin.
     Interactive,
+    /// The system-test boot: `systest` at `INIT_PATH`, two CPUs, the suite
+    /// named by a file the image carries.
+    Systest(SystestSuite),
 }
 
 impl BootMode {
     fn smp(self) -> u8 {
         match self {
-            Self::Normal | Self::Interactive => 2,
+            Self::Normal | Self::Interactive | Self::Systest(_) => 2,
             Self::Load => LOAD_SMP,
         }
     }
@@ -166,6 +183,17 @@ impl BootMode {
 
     fn is_interactive(self) -> bool {
         matches!(self, Self::Interactive)
+    }
+
+    fn is_systest(self) -> bool {
+        matches!(self, Self::Systest(_))
+    }
+
+    fn systest_suite(self) -> Option<SystestSuite> {
+        match self {
+            Self::Systest(suite) => Some(suite),
+            _ => None,
+        }
     }
 }
 
@@ -312,6 +340,30 @@ pub(crate) fn run_load(machine: Machine, profile: &str, timeout: u64) -> Result<
         None,
         None,
         BootMode::Load,
+        false,
+        None,
+    )
+}
+
+/// Boot a machine with the system-test program as its first process.
+///
+/// The suite is named by a file in the image, because the kernel's
+/// first-program path takes no arguments.  The returned log is what the
+/// per-case verdict matcher reads; everything else about the boot, including
+/// the deadline rule, is `run`'s.
+pub(crate) fn run_systest(
+    machine: Machine,
+    profile: &str,
+    timeout: u64,
+    suite: SystestSuite,
+) -> Result<Boot> {
+    run_inner(
+        machine,
+        profile,
+        timeout,
+        None,
+        None,
+        BootMode::Systest(suite),
         false,
         None,
     )
@@ -568,15 +620,26 @@ fn run_inner(
     } else {
         None
     };
+    let systest = if mode.is_systest() {
+        Some(build_program(machine, "systest")?)
+    } else {
+        None
+    };
     // The interactive image puts the shell where `init` or `load` would be.
     // Its parent is then zero, which is the shell's own signal to stay: the
-    // shipped image still starts `init`, and no other program changes.
+    // shipped image still starts `init`, and no other program changes.  A
+    // system-test image puts `systest` there, and also at its own path so a
+    // case can spawn a copy of it.
     let first = if mode.is_interactive() {
         &shell
+    } else if let Some(load) = load.as_ref() {
+        load
+    } else if let Some(systest) = systest.as_ref() {
+        systest
     } else {
-        load.as_ref().unwrap_or(&init)
+        &init
     };
-    let volume_entries = [
+    let mut volume_entries = vec![
         fs::pyrofs::ImageEntry {
             path: GREETING_PATH,
             data: GREETING_CONTENT,
@@ -605,6 +668,20 @@ fn run_inner(
             data: HOME_WELCOME_CONTENT,
         },
     ];
+    if let Some(systest) = systest.as_ref() {
+        volume_entries.push(fs::pyrofs::ImageEntry {
+            path: SYSTEST_PATH,
+            data: systest,
+        });
+        let suite: &[u8] = match mode.systest_suite() {
+            Some(SystestSuite::Full) => b"full\n",
+            _ => b"quick\n",
+        };
+        volume_entries.push(fs::pyrofs::ImageEntry {
+            path: SYSTEST_SUITE_PATH,
+            data: suite,
+        });
+    }
     let volume = fs::pyrofs::PyroFs::build_image_with_headroom(
         VOLUME_LABEL,
         &volume_entries,

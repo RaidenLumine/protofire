@@ -48,9 +48,11 @@ use anyhow::Result;
 use anyhow::bail;
 
 use crate::build::LOAD_SMP;
+use crate::build::SystestSuite;
 use crate::build::run;
 use crate::build::run_load;
 use crate::build::run_shell_scripted;
+use crate::build::run_systest;
 use crate::machine::Machine;
 
 use cases::check_cases;
@@ -288,6 +290,46 @@ pub(crate) fn check_load(machine: Machine, profile: &str, timeout: u64) -> Resul
             // says which one failed before the reader reaches the cases.
             bail!(
                 "check-load failed for {} ({}):\n{verdicts}",
+                machine.label(),
+                machine.triple()
+            );
+        }
+    }
+}
+
+/// Boot a machine's system-test program and require every named case to pass.
+///
+/// The same per-case matcher `check_load` uses, on a different named list and
+/// a shorter boot: the cases are sequential, so there is no CPU-count row and
+/// the summary count is the evidence that every case ran.  The failure names
+/// the failing case before the log, as the load's does.
+pub(crate) fn check_systest(
+    machine: Machine,
+    profile: &str,
+    timeout: u64,
+    suite: SystestSuite,
+) -> Result<()> {
+    let cases = machine.systest_cases(suite);
+    let boot = run_systest(machine, profile, timeout, suite)?;
+    let outcome = check_cases(&boot.log, cases);
+    match outcome {
+        Ok(summary) => {
+            for name in cases {
+                let line = format!("protofire: case {name} pass");
+                if expect_line(&boot.log, &line).is_ok() {
+                    println!("system-test case: {name} pass");
+                }
+            }
+            println!(
+                "system-test passed: {} ({}) {summary}",
+                machine.label(),
+                machine.triple()
+            );
+            Ok(())
+        }
+        Err(verdicts) => {
+            bail!(
+                "system-test failed for {} ({}):\n{verdicts}",
                 machine.label(),
                 machine.triple()
             );
@@ -541,6 +583,7 @@ mod tests {
     //! These are why this tool is Rust.  In a shell the failure path of a gate
     //! is the one nobody runs; here it is a function call.
 
+    use crate::build::SystestSuite;
     use crate::gate::SHELL_ALIAS;
     use crate::gate::SHELL_CONTENT;
     use crate::gate::SHELL_ECHO;
@@ -550,6 +593,7 @@ mod tests {
     use crate::gate::SHELL_IF;
     use crate::gate::SHELL_MULTI;
     use crate::gate::SHELL_SOURCE;
+    use crate::gate::check_cases;
     use crate::gate::expect_count_in_range;
     use crate::gate::expect_line;
     use crate::gate::expect_line_prefix;
@@ -787,6 +831,38 @@ mod tests {
                     prefix
                 );
             }
+        }
+    }
+
+    /// A system-test log must name every case in its suite, and a missing
+    /// terminal line is a failure named by the matcher rather than a pass on
+    /// the remaining cases.
+    #[test]
+    fn a_system_boot_needs_every_named_case() {
+        let cases = Machine::X8664.systest_cases(SystestSuite::Quick);
+        assert_eq!(cases.len(), 6);
+        let mut log = String::new();
+        for name in cases {
+            log.push_str(&format!(
+                "protofire: case {name} begin\nprotofire: case {name} pass\n"
+            ));
+        }
+        log.push_str(&format!(
+            "protofire: cases {} of {} passed\n",
+            cases.len(),
+            cases.len()
+        ));
+        assert!(check_cases(&log, cases).is_ok());
+
+        let missing = log.replace(&format!("protofire: case {} pass\n", cases[0]), "");
+        let error = check_cases(&missing, cases).unwrap_err();
+        assert!(error.contains(cases[0]), "{error}");
+
+        // The full suite is the quick cases plus the heavier ones.
+        let full = Machine::X8664.systest_cases(SystestSuite::Full);
+        assert_eq!(full.len(), 8);
+        for name in cases {
+            assert!(full.contains(name), "{name} missing from full");
         }
     }
 }

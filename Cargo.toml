@@ -51,6 +51,7 @@ members = [
     "apps/shell",
     "apps/service_manager",
     "apps/load",
+    "apps/systest",
     "tools/xtask",
 ]
 

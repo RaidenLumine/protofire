@@ -464,6 +464,36 @@ pub(super) fn serve_registry(
         let outcome = through_registry(&mut context, Some(path), None, Some(name));
         return Some(outcome);
     }
+    if number == SyscallNumber::FileTimestamps as usize {
+        // `FileTimestamps(path, record, length)`: the path first, then the
+        // twenty-four-byte record the handler fills.  RFC 0042 added the
+        // handler and the public table slot, and this ring-3 decoder did not
+        // name it, so every program that called 207 was answered
+        // `NotImplemented` while the handler's own tests passed.  The first
+        // system-test boot of the metadata case is what found the gap.
+        let mut path_bytes = [0u8; OPEN_PATH_MAX];
+        let Ok(path) = copy_user_path(call.arguments[0], &mut path_bytes) else {
+            return Some(CallOutcome::Return(abi::syscall::encode_error(
+                abi::Error::InvalidArgument,
+            )));
+        };
+        let record = call.arguments[1];
+        let length = call.arguments[2];
+        if !crate::address_space::user_range(record, length, true) {
+            return Some(CallOutcome::Return(abi::syscall::encode_error(
+                abi::Error::InvalidArgument,
+            )));
+        }
+        let mut context = syscall::SyscallContext::new(number, call.arguments)
+            .with_identity(security::mac::MAC_TYPE_SYSTEM)
+            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        // SAFETY: the range is inside the user window and mapped in the
+        // calling task's own root, which `user_range` checked.  The handler
+        // writes the record and nothing past it.
+        let destination = unsafe { core::slice::from_raw_parts_mut(record as *mut u8, length) };
+        let outcome = through_registry(&mut context, Some(path), None, Some(destination));
+        return Some(outcome);
+    }
     if number == SyscallNumber::PermissionMetadata as usize
         || number == SyscallNumber::PermissionMetadataFd as usize
     {

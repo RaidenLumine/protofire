@@ -38,6 +38,7 @@
 #   VERIFY_NO_BOOT=1 sh scripts/verify.sh p2   # the boot tier without images
 #   VERIFY_NO_LOAD=1 sh scripts/verify.sh p2   # the boot tier without load boots
 #   VERIFY_NO_SHELL=1 sh scripts/verify.sh p2  # the boot tier without shell boots
+#   VERIFY_NO_SYSTEM=1 sh scripts/verify.sh p2  # the boot tier without system-test boots
 #   VERIFY_NO_JUDGES=1 sh scripts/verify.sh p3 # the floor without a foreign judge
 #   VERIFY_TIMING=1 sh scripts/verify.sh p3    # print elapsed seconds at each step
 
@@ -101,6 +102,11 @@ NO_LOAD="${VERIFY_NO_LOAD:-0}"
 # other boot steps it asserts a person-facing path, and a gate that never ran
 # it could call a broken shell implemented.
 NO_SHELL="${VERIFY_NO_SHELL:-0}"
+
+# The system-test boot: one short boot per bootable machine in p2 for the
+# quick cases, and the full suite in p3.  Declined the same way as the other
+# boots, with the line that says so.
+NO_SYSTEM="${VERIFY_NO_SYSTEM:-0}"
 
 # Optional timing: every step line names how many seconds have passed since the
 # run started, so the gap between adjacent lines is the previous step's cost.
@@ -439,10 +445,43 @@ run_p2() {
                 || fail "the interactive shell did not pass on $machine"
         done
     fi
+
+    # The system-test boot: one short boot per bootable machine, its named
+    # cases each answering for themselves.  The quick suite is small on
+    # purpose; the heavy cases wait for p3.  `VERIFY_NO_SYSTEM=1` declines the
+    # boot and prints that it did.
+    if [ "$NO_SYSTEM" = "1" ]; then
+        step "system-test boot declined (VERIFY_NO_SYSTEM=1)"
+        printf 'verify[%s]: system-test boot declined (VERIFY_NO_SYSTEM=1), this run checked no system cases\n' \
+            "$VERIFY_TIER"
+    else
+        for machine in $BOOTABLE_MACHINES; do
+            step "cargo xtask system-test --machine $machine --suite quick"
+            cargo run --offline --quiet -p xtask -- system-test --machine "$machine" \
+                --suite quick --timeout 120 \
+                || fail "the system cases did not pass on $machine"
+        done
+    fi
 }
 
 run_p3() {
     run_p2
+
+    # The full system-test suite: the quick cases plus the heavier ones
+    # (many-files and large-write), on every bootable machine.  The same
+    # decline flag that skips the quick boot names the skip here.
+    if [ "$NO_SYSTEM" = "1" ]; then
+        step "full system-test suite declined (VERIFY_NO_SYSTEM=1)"
+        printf 'verify[%s]: full system-test suite declined (VERIFY_NO_SYSTEM=1), this run checked no heavy cases\n' \
+            "$VERIFY_TIER"
+    else
+        for machine in $BOOTABLE_MACHINES; do
+            step "cargo xtask system-test --machine $machine --suite full"
+            cargo run --offline --quiet -p xtask -- system-test --machine "$machine" \
+                --suite full --timeout 180 \
+                || fail "the full system cases did not pass on $machine"
+        done
+    fi
 
     # The foreign judges: one per format, each mounting a volume the format's
     # own tool made and handing the result to that tool's checker.

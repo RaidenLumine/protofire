@@ -74,6 +74,7 @@ shell-core           5637   49 # syntax, history, language state, glob, the comm
 sound                   7    0
 sync                  355    3
 syscall               322    4
+systest              1036    4
 text                  804   18
 unicode              4628   31
 user_abi             2726    1 # fell from 2 in the change that derives the numbering from `abi`: the identity test became a compile error there, and the frozen literals are the one test left

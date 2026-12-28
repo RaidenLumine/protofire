@@ -37,12 +37,14 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::Parser;
 
+use crate::build::SystestSuite;
 use crate::build::build;
 use crate::build::run;
 use crate::build::run_shell;
 use crate::gate::check;
 use crate::gate::check_load;
 use crate::gate::check_shell;
+use crate::gate::check_systest;
 use crate::hotplug::hotplug;
 use crate::justfile::check_justfile;
 use crate::machine::Machine;
@@ -117,6 +119,23 @@ enum Commands {
         #[arg(long, default_value_t = 180)]
         timeout: u64,
     },
+    /// Boot the system-test program and check its per-case verdicts.
+    ///
+    /// Its own boot rather than a step of `check`: the cases are named one at
+    /// a time and each has a verdict, while the normal boot's log stays short
+    /// and fixed.  `--suite quick` is the p2 list; `full` adds the heavier
+    /// p3 cases.
+    SystemTest {
+        #[arg(long, value_enum, default_value = "x86_64")]
+        machine: Machine,
+        #[arg(long, default_value = "debug")]
+        profile: String,
+        #[arg(long, value_enum, default_value = "quick")]
+        suite: SystestSuite,
+        /// How long to let the cases run, in seconds.
+        #[arg(long, default_value_t = 120)]
+        timeout: u64,
+    },
     /// Boot the interactive shell, type a fixed script, and check its answers.
     ///
     /// The same image and serial terminal as `shell`, with a fixed script and
@@ -186,6 +205,12 @@ fn main() -> Result<()> {
             profile,
             timeout,
         } => check_shell(machine, &profile, timeout),
+        Commands::SystemTest {
+            machine,
+            profile,
+            suite,
+            timeout,
+        } => check_systest(machine, &profile, timeout, suite),
         Commands::CheckJustfile => check_justfile(),
         Commands::Hotplug {
             machine,
