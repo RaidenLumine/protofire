@@ -20,6 +20,7 @@ use super::Claim;
 use super::PidWait;
 use super::Scheduler;
 use super::Task;
+use super::core::MAX_TASKS;
 use super::starting_context;
 
 use crate::scheduler::task::FutexKey;
@@ -1118,7 +1119,7 @@ fn a_reaped_slot_is_reused_in_place() {
 
     let mut replacement = Task::without_space("replacement");
     replacement.identify(4, 0);
-    scheduler.admit_task(replacement);
+    assert!(scheduler.admit_task(replacement).is_none());
 
     assert_eq!(scheduler.len(), 1, "the stale slot was reused");
     assert_eq!(scheduler.tasks[0].name, "replacement");
@@ -1144,7 +1145,7 @@ fn a_zombie_without_a_wait_keeps_its_slot() {
 
     let mut next = Task::without_space("next");
     next.identify(4, 10);
-    scheduler.admit_task(next);
+    assert!(scheduler.admit_task(next).is_none());
 
     assert_eq!(
         scheduler.len(),
@@ -2124,4 +2125,118 @@ fn a_thread_waiting_for_its_own_process_gets_the_main_status() {
         PidWait::NoSuchProcess,
         "the status was consumed once"
     );
+}
+
+/// A full task table refuses the admission past `MAX_TASKS` and consumes no id.
+#[test]
+fn the_task_table_refuses_an_admission_at_its_cap() {
+    let mut scheduler = Scheduler::new();
+    for _ in 0..MAX_TASKS - 1 {
+        scheduler.add(Task::without_space("filler"));
+    }
+    assert!(scheduler.has_room(), "one slot is left below the cap");
+    assert!(scheduler.admit_task(Task::without_space("last")).is_none());
+    assert_eq!(scheduler.len(), MAX_TASKS);
+    assert!(!scheduler.has_room());
+
+    let mut overflow = Task::without_space("overflow");
+    overflow.identify(90, 0);
+    let next_pid = scheduler.next_pid;
+    assert!(
+        scheduler.admit_task(overflow).is_some(),
+        "the cap refuses the next admission"
+    );
+    assert_eq!(scheduler.len(), MAX_TASKS);
+    assert_eq!(scheduler.next_pid, next_pid, "a refusal consumes no pid");
+}
+
+/// A reaped slot returns capacity at the cap without growing the vector.
+#[test]
+fn a_reaped_slot_admits_at_the_cap_without_growing() {
+    let mut scheduler = Scheduler::new();
+    for index in 0..MAX_TASKS {
+        let mut task = Task::without_space("held");
+        task.identify(index as u32 + 10, 0);
+        scheduler.add(task);
+    }
+    assert_eq!(scheduler.len(), MAX_TASKS);
+    assert!(!scheduler.has_room());
+
+    scheduler.tasks[3].state = State::Finished;
+    scheduler.tasks[3].status = Some(0);
+    scheduler.tasks[3].status_reported = true;
+    assert!(scheduler.has_room(), "a reaped slot is room");
+
+    let mut replacement = Task::without_space("replacement");
+    replacement.identify(90, 0);
+    assert!(scheduler.admit_task(replacement).is_none());
+    assert_eq!(scheduler.len(), MAX_TASKS, "the slot was reused in place");
+    assert_eq!(scheduler.tasks[3].pid(), 90);
+    assert!(!scheduler.has_room());
+}
+
+/// An unreported zombie keeps its slot at the cap until a wait reports it.
+#[test]
+fn an_unreported_zombie_holds_a_slot_until_reported() {
+    let mut scheduler = Scheduler::new();
+    for _ in 0..MAX_TASKS - 1 {
+        scheduler.add(Task::without_space("held"));
+    }
+    let mut zombie = Task::without_space("zombie");
+    zombie.identify(20, 0);
+    scheduler.add(zombie);
+    assert_eq!(scheduler.len(), MAX_TASKS);
+    scheduler.tasks[MAX_TASKS - 1].state = State::Finished;
+    scheduler.tasks[MAX_TASKS - 1].status = Some(0);
+    assert!(!scheduler.has_room(), "an unreported zombie is not room");
+    assert!(
+        scheduler
+            .admit_task(Task::without_space("overflow"))
+            .is_some()
+    );
+
+    scheduler.tasks[MAX_TASKS - 1].status_reported = true;
+    assert!(
+        scheduler.has_room(),
+        "reporting the status returns the slot"
+    );
+    assert!(
+        scheduler
+            .admit_task(Task::without_space("replacement"))
+            .is_none()
+    );
+    assert_eq!(scheduler.len(), MAX_TASKS);
+}
+
+/// `has_room` answers exactly what the next admission will do, including the
+/// running-task exclusion from a reusable slot.
+#[test]
+fn the_capacity_query_agrees_with_admission() {
+    let mut scheduler = Scheduler::new();
+    for _ in 0..MAX_TASKS {
+        scheduler.add(Task::without_space("held"));
+    }
+    assert!(!scheduler.has_room());
+    scheduler.tasks[0].state = State::Finished;
+    scheduler.tasks[0].status = Some(0);
+    scheduler.tasks[0].status_reported = true;
+    scheduler.running[0] = Some(0);
+    assert!(
+        !scheduler.has_room(),
+        "a reaped slot a CPU still holds is not reusable"
+    );
+    assert!(
+        scheduler
+            .admit_task(Task::without_space("overflow"))
+            .is_some()
+    );
+    scheduler.running[0] = None;
+    assert!(scheduler.has_room());
+    assert!(
+        scheduler
+            .admit_task(Task::without_space("replacement"))
+            .is_none()
+    );
+    assert!(!scheduler.has_room());
+    assert_eq!(scheduler.len(), MAX_TASKS);
 }

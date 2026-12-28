@@ -860,7 +860,7 @@ mod tests {
 
         // The full suite is the quick cases plus the heavier ones.
         let full = Machine::X8664.systest_cases(SystestSuite::Full);
-        assert_eq!(full.len(), 11);
+        assert_eq!(full.len(), 12);
         for name in cases {
             assert!(full.contains(name), "{name} missing from full");
         }

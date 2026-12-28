@@ -45,6 +45,11 @@ impl Scheduler {
     pub fn fork_current(&mut self, cpu: usize, frame: &Context) -> Option<(usize, u32)> {
         let parent = self.running.get(cpu).copied().flatten()?;
         let parent_pid = self.tasks.get(parent)?.pid();
+        // A full table refuses before the parent's pages are copied and before
+        // a pid is taken, so the refusal leaves no space, task or id behind.
+        if !self.has_room() {
+            return None;
+        }
         let parent_context = *frame;
 
         // The parent's **process** space, shared frame by frame.  Read through
@@ -140,7 +145,15 @@ impl Scheduler {
         // returns the pid in one process and zero in the other, which is the
         // whole of what `fork` answers.
         arch::set_return_value(child.context_mut(), 0);
-        self.admit_task(child);
+        if let Some(mut rejected) = self.admit_task(child) {
+            self.next_pid = pid;
+            if let Some(space) = rejected.space.take() {
+                // SAFETY: the child was never admitted or installed, and its
+                // space was built for it alone.
+                unsafe { space.release() };
+            }
+            return None;
+        }
 
         // **The child starts with its parent's descriptors**, copied and owned
         // by the child.  A `fork` that handed the child nothing would make
@@ -576,6 +589,15 @@ impl Scheduler {
         built: crate::scheduler::BuiltImage,
     ) -> Result<u32, abi::Error> {
         let (space, entry, block_top) = built;
+        // `spawn_process` checked before building the image; the authoritative
+        // check runs here under the scheduler's lock, because another CPU can
+        // take the last slot in between.  A refusal releases the built image
+        // and consumes no pid.
+        if !self.has_room() {
+            // SAFETY: built for this call and never installed.
+            unsafe { space.release() };
+            return Err(abi::Error::OutOfMemory);
+        }
         let pid = self.next_pid;
         self.next_pid += 1;
 
@@ -583,7 +605,15 @@ impl Scheduler {
         child.identify(pid, parent_pid);
         child.set_image_path(path);
         child.set_arguments(arguments);
-        self.admit_task(child);
+        if let Some(mut rejected) = self.admit_task(child) {
+            self.next_pid = pid;
+            if let Some(space) = rejected.space.take() {
+                // SAFETY: the child was never admitted or installed, and its
+                // space was built for it alone.
+                unsafe { space.release() };
+            }
+            return Err(abi::Error::OutOfMemory);
+        }
         Ok(pid)
     }
 
@@ -621,6 +651,11 @@ impl Scheduler {
             let task = self.tasks.get(caller)?;
             (task.pid, task.parent)
         };
+        // A full table refuses before a thread id is taken and before a task
+        // is built, so the refusal consumes no id and leaves no slot.
+        if !self.has_room() {
+            return None;
+        }
         // A thread of a process that already has one: the pid names the
         // process, and the tid is a fresh number from the same counter, so a
         // tid can never equal a live pid that means something else.
@@ -657,7 +692,10 @@ impl Scheduler {
         thread.current_dir_len = directory.1;
         thread.process_name = name.0;
         thread.process_name_len = name.1;
-        self.admit_task(thread);
+        if self.admit_task(thread).is_some() {
+            self.next_pid = tid;
+            return None;
+        }
         Some(tid)
     }
 

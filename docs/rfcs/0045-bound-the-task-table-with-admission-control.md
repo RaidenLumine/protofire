@@ -1,6 +1,6 @@
 # RFC 0045: Bound the task table with admission control
 
-- **Status:** Draft
+- **Status:** Implemented
 - **Author(s):** Raiden Lumine <2557597107@qq.com>
 - **Date:** 2026-12-28
 - **Supersedes:** none
@@ -202,8 +202,10 @@ is not a scoring target.
 
 ## Unresolved questions
 
-- Exact value of `MAX_TASKS` after measuring the load boot (64 is the
-  starting proposal, not a measured optimum).
+- The measured peaks at the cap's introduction are 6 tasks for the normal
+  x86_64 boot and 7 for the four-CPU load boot; 64 is kept with headroom
+  rather than set to the peak.  Whether a later workload needs a different
+  value is the constant's own review, not a change to the contract.
 - Whether the cap should be visible through `SystemInfo`; that belongs with
   RFC 0049's query work if it is wanted at all.
 - Per-uid admission once RFC 0050 makes more than one identity possible.

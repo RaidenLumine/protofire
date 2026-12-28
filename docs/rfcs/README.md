@@ -124,7 +124,7 @@ its status says which of the two happened.
 | [0048](0048-let-a-program-wait-for-a-thread.md) | Draft | Let a program wait for a thread and read its status |
 | [0047](0047-split-ring-3-decoding-from-execution.md) | Draft | Split ring-3 decoding from execution and dispatch every call once |
 | [0046](0046-let-a-signal-terminate-a-process.md) | Draft | Let a signal terminate a process and finish exits once |
-| [0045](0045-bound-the-task-table-with-admission-control.md) | Draft | Bound the task table with admission control |
+| [0045](0045-bound-the-task-table-with-admission-control.md) | Implemented | Bound the task table with admission control |
 | [0044](0044-scope-process-waits-to-children-and-reap-orphans.md) | Implemented | Scope process waits to children and reap orphans |
 | [0043](0043-add-a-system-test-suite-with-per-case-verdicts.md) | Implemented | Add a system-test suite with per-case verdicts |
 | [0042](0042-expose-file-timestamps.md) | Implemented | Expose file timestamps to programs |

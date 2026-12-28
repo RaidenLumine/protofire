@@ -202,6 +202,14 @@ Rules the shape encodes:
   `Error::PermissionDenied` are the vocabulary.  A `panic!`/`unwrap` in a
   handler takes down the kernel because of a user's mistake.
 
+- **Task-creating calls share one capacity answer.**  `Fork`, `SpawnProcess`
+  and `ThreadSpawn` answer `OutOfMemory` when the task table is full
+  (`MAX_TASKS`, 64, processes and threads together with unreported zombies
+  holding slots).  The refusal is checked before a space is copied, an image
+  is mapped or an id is taken, so it consumes no pid or tid and leaves no
+  mapped space; a wait that reaps a zombie returns the slot.  RFC 0045 is the
+  decision.
+
 - **No `unsafe`, and that is a testable claim.**  `kernel/src/syscall/mod.rs`
   contains no `unsafe` block.  A handler that needs one is a handler whose
   argument should have arrived as a borrow, add the borrow to `Arguments`
@@ -332,7 +340,9 @@ The calls a ring-3 program can make today, and the slots each carries:
   zero.  Answers zero.
 - **`SpawnProcess`**, `a0` the path of the program to run, NUL-terminated;
   `a1`-`a5` reserved zero.  Answers the child's pid; the caller is the
-  parent, and the child inherits nothing.
+  parent, and the child inherits nothing.  Answers `OutOfMemory` when the
+  task table is full and no slot is reusable, before reading the image and
+  without consuming a pid.
 - **`SendSignal`**, `a0` the target pid; `a1` the signal, `1..=31`; `a2` the
   payload; `a3` the flags; `a4`-`a5` reserved zero.  Answers zero, or
   `NotFound` for a pid no task carries and `Busy` for a full ring.

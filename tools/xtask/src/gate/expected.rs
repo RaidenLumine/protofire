@@ -589,6 +589,7 @@ impl Machine {
             "ipc-roundtrip",
             "error-arguments",
             "metadata-records",
+            "process-table-limit",
             "many-files",
             "large-write",
         ];

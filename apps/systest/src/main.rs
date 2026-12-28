@@ -9,7 +9,8 @@
 //!
 //! `quick` is the p2 suite: process, file, directory, IPC, error-argument and
 //! metadata cases, each small and sequential.  `full` adds the heavier cases
-//! (many-files and large-write) for p3.  The image carries the suite name in
+//! (process-table-limit, many-files and large-write) for p3.  The image
+//! carries the suite name in
 //! `/system/systest-suite` because the kernel's first-program path is fixed
 //! and takes no arguments.
 //!
@@ -77,7 +78,7 @@ mod run {
     ];
 
     /// The full suite: the quick cases plus the heavier ones.
-    const CASES_FULL: [&str; 11] = [
+    const CASES_FULL: [&str; 12] = [
         "process-lifecycle",
         "wait-scope",
         "wait-order",
@@ -87,6 +88,7 @@ mod run {
         "ipc-roundtrip",
         "error-arguments",
         "metadata-records",
+        "process-table-limit",
         "many-files",
         "large-write",
     ];
@@ -116,6 +118,11 @@ mod run {
     /// them.  A fixed count, never a duration target.
     const ITERATIONS: usize = 128;
 
+    /// How many fork attempts the table-limit case makes before concluding the
+    /// cap never arrived.  The task table's cap is 64 slots; the bound is
+    /// generous headroom and still finite.
+    const TABLE_ATTEMPTS: usize = 96;
+
     /// Per-case watchdog budget in nanoseconds.  A stalled case fails as
     /// `timeout` instead of holding the boot deadline for the rest of the
     /// suite.
@@ -123,6 +130,7 @@ mod run {
 
     static SUITE_PATH: &[u8] = b"/system/systest-suite\0";
     static SPAWN_PATH: &[u8] = b"/system/bin/systest\0";
+    static ABSENT_PROGRAM: &[u8] = b"/system/bin/no-such-program\0";
     static ROOT: &[u8] = b"/tmp/systest\0";
 
     static FILE_PATH: &[u8] = b"/tmp/systest/file\0";
@@ -579,6 +587,131 @@ mod run {
             return Err(logic::Reason::Answer);
         }
         timed(Ok(()), budget)
+    }
+
+    /// `process-table-limit`: a full task table refuses creation with
+    /// `OutOfMemory` and consumes no id, and waiting returns capacity.
+    ///
+    /// Children exit at once and stay unreported zombies until waited, so
+    /// repeated forks fill the table.  The refused fork and a refused spawn
+    /// must both answer `OutOfMemory`; draining the children returns capacity;
+    /// two spawned copies after the refusals take the next two pids, proving
+    /// neither refusal consumed one.  A fork after the drain succeeds again.
+    fn process_table_limit(budget: logic::Budget) -> Result<(), logic::Reason> {
+        drain_children(budget)?;
+        let mut forked = 0usize;
+        let mut last_child = 0usize;
+        let mut refused = false;
+        let mut answer = Ok(());
+        while forked < TABLE_ATTEMPTS {
+            let child = user_abi::sys_fork();
+            if is_error(child) {
+                if decode_error(child) == Some(user_abi::Error::OutOfMemory) {
+                    refused = true;
+                } else {
+                    answer = Err(logic::Reason::Fault);
+                }
+                break;
+            }
+            if child == 0 {
+                user_abi::sys_exit(0);
+            }
+            last_child = child;
+            forked += 1;
+        }
+        if answer.is_ok() && !refused {
+            answer = Err(logic::Reason::Answer);
+        }
+
+        // The table is full now: a spawn must refuse before reading the
+        // image and must not take a pid.  A path that does not exist proves
+        // the refusal comes before the file is read: a path error here would
+        // mean the image was built for a call the table could not admit.
+        if answer.is_ok() {
+            let refused_spawn = user_abi::sys_spawn(SPAWN_PATH.as_ptr() as usize);
+            if is_error(refused_spawn)
+                && decode_error(refused_spawn) == Some(user_abi::Error::OutOfMemory)
+            {
+                // Refused as required, nothing to clean.
+            } else {
+                if !is_error(refused_spawn) {
+                    let _ = user_abi::sys_wait_process_of(refused_spawn);
+                }
+                answer = Err(logic::Reason::Answer);
+            }
+        }
+        if answer.is_ok() {
+            let refused_missing = user_abi::sys_spawn(ABSENT_PROGRAM.as_ptr() as usize);
+            if !is_error(refused_missing)
+                || decode_error(refused_missing) != Some(user_abi::Error::OutOfMemory)
+            {
+                if !is_error(refused_missing) {
+                    let _ = user_abi::sys_wait_process_of(refused_missing);
+                }
+                answer = Err(logic::Reason::Answer);
+            }
+        }
+
+        // Waiting reaps every zombie and returns the slots, even when a step
+        // above already failed, so the next case starts with a free table.
+        if let Err(reason) = drain_children(budget) {
+            if answer.is_ok() {
+                answer = Err(reason);
+            }
+        }
+
+        if answer.is_ok() {
+            let first = user_abi::sys_spawn(SPAWN_PATH.as_ptr() as usize);
+            if is_error(first) {
+                answer = Err(logic::Reason::Fault);
+            } else {
+                let first_status = user_abi::sys_wait_process_of(first);
+                if first_status != SPAWN_EXIT {
+                    answer = Err(if is_error(first_status) {
+                        logic::Reason::Fault
+                    } else {
+                        logic::Reason::Answer
+                    });
+                } else if first != last_child + 1 {
+                    answer = Err(logic::Reason::Answer);
+                } else {
+                    let second = user_abi::sys_spawn(SPAWN_PATH.as_ptr() as usize);
+                    if is_error(second) {
+                        answer = Err(logic::Reason::Fault);
+                    } else {
+                        let second_status = user_abi::sys_wait_process_of(second);
+                        if second_status != SPAWN_EXIT {
+                            answer = Err(if is_error(second_status) {
+                                logic::Reason::Fault
+                            } else {
+                                logic::Reason::Answer
+                            });
+                        } else if second != first + 1 {
+                            answer = Err(logic::Reason::Answer);
+                        }
+                    }
+                }
+            }
+        }
+
+        if answer.is_ok() {
+            let child = user_abi::sys_fork();
+            if is_error(child) {
+                answer = Err(logic::Reason::Fault);
+            } else if child == 0 {
+                user_abi::sys_exit(0);
+            } else {
+                let status = user_abi::sys_wait_process_of(child);
+                if status != 0 {
+                    answer = Err(if is_error(status) {
+                        logic::Reason::Fault
+                    } else {
+                        logic::Reason::Answer
+                    });
+                }
+            }
+        }
+        timed(answer, budget)
     }
 
     /// `file-roundtrip`: create a file, write across a block boundary, read it
@@ -1109,6 +1242,7 @@ mod run {
             "ipc-roundtrip" => ipc_roundtrip,
             "error-arguments" => error_arguments,
             "metadata-records" => metadata_records,
+            "process-table-limit" => process_table_limit,
             "many-files" => many_files,
             "large-write" => large_write,
             _ => unreachable!(),

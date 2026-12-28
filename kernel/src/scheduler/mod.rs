@@ -1704,6 +1704,14 @@ pub fn exec_current(
     Err(abi::Error::NotImplemented)
 }
 
+/// Whether the task table can take one more task now.
+///
+/// The early query `spawn_process` makes before building an image; the
+/// authoritative answer is `Scheduler::has_room` under the lock.
+pub fn has_room() -> bool {
+    with_scheduler(|scheduler| scheduler.as_ref().is_some_and(|s| s.has_room()))
+}
+
 /// Start a new process running the program at `path`, and answer its pid.
 ///
 /// The caller is the parent, which is what makes the child a process the
@@ -1717,6 +1725,12 @@ pub fn spawn_process(path: &str, arguments: &str) -> Result<u32, abi::Error> {
     let Some(caller) = current_pid() else {
         return Err(abi::Error::NotImplemented);
     };
+    // A table with no room refuses before the image is read and mapped; the
+    // check is repeated under the scheduler's lock in `spawn_from_file`, which
+    // is the authoritative one when another CPU can take the last slot.
+    if !has_room() {
+        return Err(abi::Error::OutOfMemory);
+    }
     // Built before the lock, for the reason `exec_current`'s comment gives.
     let built = Scheduler::build_image_space(path, arguments)?;
     with_scheduler(|scheduler| {

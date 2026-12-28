@@ -47,6 +47,19 @@ use super::task::Task;
 /// service loop from turning diagnostic history into an unbounded allocation.
 pub const EXIT_HISTORY_LIMIT: usize = 256;
 
+/// The most tasks the scheduler holds at once, processes and threads together.
+///
+/// A slot is a task, and a finished task whose status no wait has consumed is
+/// still a zombie that answers a wait, so it keeps its slot.  A slot whose
+/// task is finished, reported and holds no space is reusable in place, which
+/// is how waiting returns capacity without growing the task vector.  The cap
+/// is the scheduler's constant, not an ABI one: a program meets it as
+/// `OutOfMemory` from `Fork`, `SpawnProcess` and `ThreadSpawn`.  The value
+/// was chosen with headroom against the measured boot peaks at its
+/// introduction: the normal x86_64 boot reaches 6 tasks and the four-CPU load
+/// boot reaches 7.
+pub const MAX_TASKS: usize = 64;
+
 /// One process, as a listing answers it.
 ///
 /// The scheduler's `Task` is not this: a task carries a context, an address
@@ -238,29 +251,59 @@ impl Scheduler {
     /// answer to "who is running this", and the two would disagree the moment
     /// a second CPU took a task at start.
     pub fn add(&mut self, task: Task) {
-        self.admit_task(task);
+        // The boot adds a known handful of tasks, far below `MAX_TASKS`.  A
+        // boot that outgrew the table is a boot bug, so it fails loudly here
+        // rather than silently truncating the rotation.
+        assert!(
+            self.admit_task(task).is_none(),
+            "the boot added more than MAX_TASKS tasks"
+        );
+    }
+
+    /// The first slot a new task may replace in place.
+    ///
+    /// A slot is reusable when its task is finished, its status has been
+    /// reported so no wait can still answer it, its space has been released,
+    /// and no CPU is currently holding it.  Until a wait consumes the status
+    /// the slot is a zombie and stays visible.
+    fn reusable_slot(&self) -> Option<usize> {
+        self.tasks.iter().enumerate().find_map(|(index, held)| {
+            (held.state == State::Finished
+                && held.status_reported
+                && held.space.is_none()
+                && !self.running.contains(&Some(index)))
+            .then_some(index)
+        })
+    }
+
+    /// Whether the table can take one more task now.
+    ///
+    /// True below `MAX_TASKS`, and at the cap when a reusable slot exists, so
+    /// the answer is the same question [`Self::admit_task`] asks.
+    pub(crate) fn has_room(&self) -> bool {
+        self.tasks.len() < MAX_TASKS || self.reusable_slot().is_some()
     }
 
     /// Put a new task into the rotation, reusing a fully reaped slot first.
     ///
     /// Task indices are held by `running` and by the migration record, so
     /// compacting the vector would invalidate live scheduler state.  A slot
-    /// whose process is finished, whose status a wait consumed, and whose space
-    /// is already released is safe to replace in place.  Until a wait consumes
-    /// the status the slot is a zombie and stays visible.
-    pub(crate) fn admit_task(&mut self, task: Task) {
+    /// is reusable when its task is finished, its status reported, its space
+    /// released and no CPU is holding it, and a new task replaces it in place.
+    /// At `MAX_TASKS` with no reusable slot the admission is refused and
+    /// answers `Some(task)` so the caller can release whatever it built; an
+    /// admitted task answers `None`.  A refusal does not move `next_pid`.
+    pub(crate) fn admit_task(&mut self, task: Task) -> Option<Task> {
+        let reusable = self.reusable_slot();
+        if reusable.is_none() && self.tasks.len() >= MAX_TASKS {
+            return Some(task);
+        }
         // The id counter follows the ids the boot actually gave, so a forked
-        // child cannot collide with a program the boot started.
+        // child cannot collide with a program the boot started.  The update
+        // happens only on an admission that succeeds.
         if task.pid() >= self.next_pid {
             self.next_pid = task.pid() + 1;
         }
-        let reusable = self.tasks.iter().enumerate().find_map(|(index, held)| {
-            (held.state == State::Finished
-                && held.status_reported
-                && held.space.is_none()
-                && !self.running.contains(&Some(index)))
-            .then_some(index)
-        });
         if let Some(index) = reusable {
             if self
                 .last_migration
@@ -275,6 +318,7 @@ impl Scheduler {
         } else {
             self.tasks.push(task);
         }
+        None
     }
 
     /// The number of programs, for a boot line.

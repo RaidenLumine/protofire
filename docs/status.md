@@ -195,6 +195,19 @@ recorded, while a boot-owned program (parent zero) keeps its status for a
 named wait.  Exit history is recorded separately from the reusable slot,
 retaining the boot report after the zombie itself is gone.
 
+The task table is bounded: at most `MAX_TASKS` (64) tasks, processes and
+threads together, with a finished task whose status no wait has consumed
+still holding its slot as a zombie.  `Fork`, `SpawnProcess` and `ThreadSpawn`
+check for room before copying a space, reading and mapping an image or taking
+a pid or tid, and answer `OutOfMemory` when the table is full and no slot is
+reusable; the refusal consumes no id, maps no space and takes no slot.
+Waiting for a zombie returns its slot.  The measured peaks at the cap's
+introduction are 6 tasks for the normal x86_64 boot and 7 for the four-CPU
+load boot.  [RFC 0045](rfcs/0045-bound-the-task-table-with-admission-control.md)
+is the decision; the full system suite's `process-table-limit` case fills the
+table, sees the refusal for both fork and spawn, drains the zombies and
+creates again.
+
 ### The descriptor and file interface
 
 **Descriptor duplication** is served, `Dup` and `Dup2`, and the pair is what a
