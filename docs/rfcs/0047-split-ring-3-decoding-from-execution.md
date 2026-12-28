@@ -27,7 +27,9 @@ The ring-3 argument decoder is a place defects hide from every host test.
 and unit tests for the handler; the ring-3 branch in
 `kernel/src/process/io/registry.rs` that validates the pointer and copies the
 record was missing.  Every program that called 207 got `NotImplemented`, and
-only the new system-test boot found it (RFC 0043 records the discovery).  The
+only the new system-test boot found it (RFC 0043 records the discovery).  That
+branch has since been added in `22b7c322`; no host test would fail if it were
+removed again, which is what this RFC's table and decoder tests supply.  The
 same shape exists in every family: `kernel/src/process/lifecycle.rs`,
 `signals.rs`, `identity.rs`, `memory.rs`, `timer.rs` and `epoll.rs` have no
 host tests of their own, because they read raw words from `arch::CallFrame`,
@@ -38,10 +40,11 @@ There are also two dispatch mechanisms.  `kernel/src/process/mod.rs::serve_inner
 tries a chain of family functions (`serve_lifecycle`, `serve_io`, ...), and
 the registry in `kernel/src/syscall/table/mod.rs` maps numbers to handlers with
 its own table; the ring-3 wrappers in `kernel/src/process/io/` are a third
-layer that decodes words to call `through_registry`.  `abi/src/number.rs`
-already notes the table has room for every defined number, and
-`kernel/src/syscall/handlers/mod.rs` reports the frozen range count, but
-nothing checks that a number a handler defines is reachable from ring 3.
+layer that decodes words to call `through_registry`.  The dispatch table is
+sized by `PUBLIC_SYSCALL_COUNT` (`MAX_SYSCALLS` in
+`kernel/src/syscall/table/mod.rs`), and `kernel/src/syscall/handlers/mod.rs`
+reports the frozen range count with `FROZEN_SYSCALL_COUNT = 121`, but nothing
+checks that a number a handler defines is reachable from ring 3.
 
 ## Current state
 
@@ -53,8 +56,8 @@ nothing checks that a number a handler defines is reachable from ring 3.
   `reads.rs`, `stream_reads.rs`, `streams.rs`, `writes.rs`) decode words into
   borrowed `Arguments` for the registry handlers in
   `kernel/src/syscall/table/mod.rs`; `kernel/src/process/io/registry.rs`
-  alone contains
-  fifteen hand-written `with_identity(MAC_TYPE_SYSTEM)` contexts and
+  alone contains seventeen hand-written
+  `.with_identity(security::mac::MAC_TYPE_SYSTEM)` contexts and
   pointer-validation blocks.
 - `kernel/src/syscall/table/tests.rs` tests handlers behind the table with a
   local `SyscallTable` and `SyscallContext`; it cannot see whether a handler
@@ -67,8 +70,9 @@ nothing checks that a number a handler defines is reachable from ring 3.
   instances and `arch::set_resume_address`; that pattern is the model for
   testing a call's logic on the host without a machine.
 - Many families are `#[cfg(target_os = "none")]` (for example `fork_current`
-  and `exec_current` in `kernel/src/scheduler/mod.rs`), so making them
-  host-callable includes splitting the machine-only half from the logic half.
+  and `exec_current` in `kernel/src/scheduler/mod.rs` and their `Scheduler`
+  halves in `kernel/src/scheduler/core/life.rs`), so making them host-callable
+  includes splitting the machine-only half from the logic half.
 
 ## Design
 

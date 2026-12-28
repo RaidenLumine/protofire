@@ -11,7 +11,8 @@ Add one syscall, `WaitThread(tid)` (next free number, 208), by which a process
 waits for one of its spawned threads to finish and receives the thread's
 `Exit` status exactly once.  It blocks while the thread runs, answers
 `NotFound` for a tid that is not a live or unreported sibling of the caller's
-process, and `InvalidArgument` for the process's own pid.  Consuming the
+process, and `InvalidArgument` for the process's own pid or the caller's own
+tid.  Consuming the
 status marks the thread's task slot reusable, and a process's final exit
 releases all of its unreported finished threads, fixing a leak where a
 spawned thread's slot is never reused today.
@@ -69,13 +70,15 @@ buffer.  It answers:
   a thread that died from a fault), once;
 - `NotFound` when the tid names no task, names a task of another process, or
   names a thread whose status has already been consumed;
-- `InvalidArgument` when `tid` equals the caller's own pid: the main thread is
-  waited for with `WaitProcessOf`, and keeping the two calls apart is what
-  keeps a process wait from ever answering a thread and vice versa.
+- `InvalidArgument` when `tid` equals the caller's own pid or the caller's own
+  tid: the main thread is waited for with `WaitProcessOf`, keeping the two
+  calls apart, and a thread naming itself would park on its own exit.
 
-The target must be a spawned thread: `task.pid == caller_pid && task.tid ==
-tid && task.tid != task.pid`.  Any thread of the process may wait, the main
-thread or a sibling.  A live target parks the caller; the existing exit wake
+The target must be a spawned thread and not the caller:
+`task.pid == caller_pid && task.tid == tid && task.tid != task.pid &&
+task.tid != caller_tid`.  Any thread of the process may wait for any other
+spawned thread of the process, the main thread or a sibling.  A live target
+parks the caller; the existing exit wake
 resumes the wait for a retry, the same discipline as `block_unless_pid` in
 `kernel/src/scheduler/core/wait.rs`.  If the target has finished before the
 call, the status is returned without parking.
@@ -87,9 +90,10 @@ process ends; that is what makes a join reliable rather than a race.
 
 ### Reclaiming at process end
 
-When a process's last thread exits (the existing `begin_exit` answer `true`,
-and RFC 0044 identifies this as the process's final exit), every finished
-spawned thread of that pid whose status is unreported is marked reported:
+When a process's last thread exits (the existing `begin_exit` answer `true`
+and `process_ends` in `kernel/src/scheduler/core/switch.rs`, where RFC 0044's
+orphan release runs), every finished spawned thread of that pid whose status
+is unreported is marked reported:
 there is no thread left that could wait for it.  The main thread's zombie is
 handled by RFC 0044's parent rule, not by this one.
 
@@ -148,8 +152,8 @@ Host tests in `kernel/src/scheduler/tests.rs`:
 - a finished thread's status is returned once, and a second wait is
   `NotFound`;
 - a wait for a running thread parks and is woken by its exit;
-- a tid of another process is `NotFound`, and the process's own pid is
-  `InvalidArgument`;
+- a tid of another process is `NotFound`, and the process's own pid or the
+  caller's own tid is `InvalidArgument`;
 - a finished thread's slot is reusable after its wait, and is not reusable
   before it;
 - a process's final exit marks its finished unwaited threads reported, making

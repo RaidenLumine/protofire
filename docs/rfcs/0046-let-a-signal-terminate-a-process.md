@@ -84,8 +84,10 @@ target's CPU.
   second process exit.
 - `SetSignalHandler(signal = 9, ...)` and `SetSignalMask`/`SigSuspend` with
   bit 9 set answer `InvalidArgument`: the signal is neither catchable nor
-  blockable.  `SIGNAL_KNOWN_MASK` in `kernel/src/process/signals.rs` is the
-  name to change or test against.
+  blockable.  `SIGNAL_KNOWN_MASK` is defined in `kernel/src/process/mod.rs`
+  and imported by `kernel/src/process/signals.rs`; bit 9 is in that mask
+  today, so both the mask constant and the handler check have to refuse the
+  signal.
 - The existing sender-authority rule (any sender pid may target any pid, as
   long as the call's flags validate) is inherited unchanged.  Restricting
   termination to a parent or a privileged uid needs the identity model of RFC
@@ -144,13 +146,21 @@ owned, or released by the finish path", recording any exception it finds:
 - descriptors (`release_owned`): pipe ends, timer, epoll, mq, signalfd,
   eventfd; `kernel/src/process/timer.rs` and `kernel/src/process/epoll.rs`
   attach their objects as descriptors owned by the pid;
-- shared-memory attachments: detached at the process's last-thread exit in
-  `kernel/src/shm/`;
+- shared-memory attachments: `AddressSpace::detach_logical_attachments` runs
+  from `kernel/src/scheduler/core/switch.rs` at the last thread's exit, and
+  `kernel/src/shm/` drops the region's attach count from there;
 - address space: released on the last thread's switch;
-- service registrations and diagnostic quiet bits (`kernel/src/service/`,
-  `kernel/src/scheduler/core/mod.rs`), which must be cleared or shown to be
-  keyed by task slot and reset on admission;
-- signal ring, delivery slot and handlers: task-owned, reset on reuse.
+- service handles: descriptors owned by the pid (`attach_service` in
+  `kernel/src/process/service.rs`); the service table itself is boot-installed
+  and frozen (`kernel/src/service/mod.rs`, `kernel/src/service/table.rs`) and
+  has no per-process entries to clear;
+- diagnostic quiet bits: a static pid-bitmask `DIAGNOSTIC_QUIET` in
+  `kernel/src/scheduler/mod.rs` (pids below 64, larger refused), not keyed to
+  a task slot and not cleared on exit; it is safe today only because pids are
+  never reused, so the finish path should clear the bit or the audit must
+  record that invariant;
+- signal ring, delivery slot and handlers: task-owned fields on `Task`,
+  initialised by every constructor for a new task.
 
 ## Alternatives
 

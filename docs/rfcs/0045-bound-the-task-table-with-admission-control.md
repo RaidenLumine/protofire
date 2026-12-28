@@ -38,14 +38,20 @@ for nothing, or burn an id on a call that failed.
 
 ## Current state
 
-- `Scheduler::admit_task` replaces the first reusable slot or pushes; it has
-  no capacity test and returns nothing.
-- `Scheduler::fork_current` returns `Option<u32>` (mapped to `OutOfMemory` by
-  the handler in `kernel/src/process/lifecycle.rs`), and its only `None` is a
-  machine/state failure, not a table limit.
-- `spawn_from_file` and `spawn_thread` return `Result<u32, abi::Error>` and
-  `Option<u32>`; the spawn handler maps the error through, the thread handler
-  maps `None` to `OutOfMemory`.
+- `Scheduler::admit_task` replaces a fully reaped slot (finished, status
+  reported, no space and not currently claimed by a CPU) or pushes; it has no
+  capacity test and returns nothing.
+- `Scheduler::fork_current` in `kernel/src/scheduler/core/life.rs` returns
+  `Option<(usize, u32)>` (the child slot and pid); the public
+  `scheduler::fork_current` wrapper in `kernel/src/scheduler/mod.rs` answers
+  `Option<u32>`, and the `Fork` handler in `kernel/src/process/lifecycle.rs`
+  maps `None` to `OutOfMemory`.  Its failures are machine and allocation
+  failures, not a table limit.
+- `Scheduler::spawn_from_file` in `kernel/src/scheduler/core/life.rs` returns
+  `Result<u32, abi::Error>` and consumes the image built by `spawn_process` in
+  `kernel/src/scheduler/mod.rs`; `Scheduler::spawn_thread` in that same
+  `life.rs` returns `Option<u32>`.  The spawn handler maps the error through,
+  the thread handler maps `None` to `OutOfMemory`.
 - `kernel/src/programs.rs` adds the boot's first tasks through `Scheduler::add`.
 - The load program in `apps/load/src/main.rs` runs at most eight workers
   (`MAX_WORKERS`) per case on four CPUs; the boot tree's peak is well below
@@ -64,7 +70,8 @@ for nothing, or burn an id on a call that failed.
 - Capacity is a slot, not a live process: a finished task waiting for its
   parent to consume the status still occupies a slot, which is what makes a
   wait the way capacity comes back.  `admit_task` already considers a slot
-  reusable when `Finished && status_reported && space.is_none()`; the cap is
+  reusable when `Finished && status_reported && space.is_none()` and no CPU
+  holds it (`!running.contains(&Some(index))`); the cap is
   `tasks.len() < MAX_TASKS || reusable_slot_exists`.
 - A per-uid quota is **not** in this plan.  Every process runs as the only
   user today; the second identity arrives in RFC 0050, and a quota with one

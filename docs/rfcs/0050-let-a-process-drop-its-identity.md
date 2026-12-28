@@ -32,17 +32,18 @@ even copy it: its child is built with `Task::new` defaults, so a spawned child
 is root regardless of who called it.
 
 The identity reaches almost nothing.  `GetUid`/`GetGid` in
-`kernel/src/process/identity.rs` read it, and the three administrative calls
-(users, passwords, security descriptors) test `privileged()` against it.  File
-access does not: the ring-3 wrappers in `kernel/src/process/io/registry.rs`
-construct every `SyscallContext` with
+`kernel/src/process/identity.rs` read it, and the four administrative calls
+(`AddUser`, `RemoveUser`, `SetUserPassword`, `SetSecurityDescriptor`) test
+`privileged()` against it.  File access does not: the ring-3 wrappers in
+`kernel/src/process/io/registry.rs` construct every `SyscallContext` with
 `.with_identity(security::mac::MAC_TYPE_SYSTEM)`, with a comment saying the
 caller's identity is the boot's own label because no per-process label exists.
 `access_query` in `kernel/src/syscall/handlers/filesystem/metadata.rs` then
-builds its token from that label, not the process's uid.  So the tree cannot
-construct a non-root caller, cannot test that a lowered process is denied a
-mode-protected file, and cannot test that administrative calls refuse a
-non-root caller except by constructing a host fixture.
+builds its token from that label, not the process's uid, and
+`SecurityToken::for_mac_type` always supplies the guest ids 1000/1000.  So the
+tree cannot construct a non-root caller, cannot test that a lowered process is
+denied a mode-protected file, and cannot test that administrative calls refuse
+a non-root caller except by constructing a host fixture.
 
 ## Current state
 
@@ -53,13 +54,23 @@ non-root caller except by constructing a host fixture.
   `add`/`remove`; `kernel/src/process/identity.rs` exposes `AddUser`,
   `RemoveUser`, `SetUserPassword` and `SetSecurityDescriptor` to ring 3,
   each guarded by `privileged()` (uid == `ROOT_USER_ID`).
-- `kernel/src/process/io/registry.rs` has fifteen
-  `.with_identity(MAC_TYPE_SYSTEM)` constructions; the other decoders
-  (`kernel/src/process/io.rs` and its siblings) and the network and service
-  families build contexts the same way or pass no identity.
+- `kernel/src/process/io/registry.rs` has seventeen
+  `.with_identity(security::mac::MAC_TYPE_SYSTEM)` constructions; the other
+  decoders in `kernel/src/process/io/paths.rs`, `kernel/src/process/io/reads.rs`
+  and `kernel/src/process/io/streams.rs`, plus
+  `kernel/src/process/memory.rs`, `kernel/src/process/network/` and
+  `kernel/src/volume.rs`, build contexts the same way; `kernel/src/policy.rs`
+  passes an explicit identity through `open_as`.  There are 53
+  `.with_identity(` sites across those files.
 - `mac::check_file` and `mac::check_process` in `security/src/mac/check.rs`
-  take a `MacType` subject and an audit uid; the mode bits are evaluated
-  against the token built in `access_query`.
+  take a `MacType` subject and an audit uid and consult only the MAC policy;
+  the shipped policy starts with `enabled: false` in
+  `security/src/mac/policy.rs`, and `open_resolved` in
+  `kernel/src/syscall/handlers/filesystem/io.rs` passes the label with audit
+  uid `0`.  Mode bits are evaluated only in `access_query_resolved` in
+  `kernel/src/syscall/handlers/filesystem/metadata.rs`, through
+  `SecurityToken::for_mac_type(label)`, which gives every label the guest
+  uid/gid 1000/1000 rather than the calling process's identity.
 - `Scheduler::fork_current` copies `(user_id, group_id, cpu_affinity)` from
   the parent; `spawn_from_file` in `kernel/src/scheduler/core/life.rs` calls
   `Task::new` and `identify`, inheriting nothing; `spawn_thread` copies the
@@ -73,9 +84,11 @@ non-root caller except by constructing a host fixture.
 
 `SetUid(uid)` and `SetGid(gid)`:
 
-- Target uid/gid must be a registered account (`security::users::by_uid`);
-  an unregistered id answers `NotFound`, so a process cannot slide into an id
-  no user table describes.
+- Target uid/gid must be a registered account: uid through
+  `security::users::by_uid`, and gid through a lookup the change adds beside
+  it (the table has no `by_gid` today, only each user's `gid` field).  An
+  unregistered id answers `NotFound`, so a process cannot slide into an id no
+  user table describes.
 - A privileged caller (`uid == ROOT_USER_ID`) may set any registered uid or
   gid.  A non-privileged caller may pass its current id as a no-op and gets
   `PermissionDenied` for anything else; it can never raise itself.
@@ -105,16 +118,33 @@ derivation from the caller's identity, used at every context construction:
   `security::token`), so a family that forgets to use it is a missed call site
   found by the audit, not a second policy.
 
-The audit is part of the change: every `.with_identity(...)` or context
-construction in `kernel/src/process/` and `kernel/src/syscall/handlers/` must
-call the derivation; a host test checks that a non-root token produced from a
-given uid grants/denies mode bits as the file's owner and mode require, and a
-ring-3 case confirms the end-to-end denial.
+Deriving the label alone does not make a lowered caller denied a
+mode-protected file: `mac::check_file` is the MAC policy (shipped disabled),
+and mode bits are consulted only by `AccessQuery` today.  The design therefore
+also wires the derived token into `open_resolved` in
+`kernel/src/syscall/handlers/filesystem/io.rs`: an `Open` of an existing file
+must evaluate the requested read or write permission against the file's
+`PermissionMetadata` with that token, answering `PermissionDenied` when the
+owner, group and other bits do not grant it.  `AccessQuery` uses the same
+token, so its record reports the same decision instead of a guest-uid guess.
+Creating a new file keeps the volume's default owner and mode; assigning the
+creator's uid/gid and checking directory write bits is out of scope for this
+change and named under unresolved questions.
 
-`spawn_from_file` copies the parent's `(user_id, group_id)` (and the derived
-label) from the task named by `parent_pid` at the time it admits the child, or
-returns `InternalError`/`NotFound` if the parent vanished; a spawned child
-runs as its caller, matching `fork`'s inheritance.
+The audit is part of the change: every `.with_identity(...)` or context
+construction in `kernel/src/process/`, `kernel/src/syscall/handlers/`,
+`kernel/src/volume.rs` and `kernel/src/policy.rs` must call the derivation or
+pass an identity already derived from the caller; a host test checks that a
+non-root token produced from a given uid grants/denies mode bits as the file's
+owner and mode require, and a ring-3 case confirms the end-to-end denial.
+
+`spawn_from_file` in `kernel/src/scheduler/core/life.rs` copies the parent's
+`(user_id, group_id)` (and the derived label) from the task named by
+`parent_pid` at the time it admits the child, or returns `NotFound` if the
+parent vanished; a spawned child runs as its caller, matching `fork`'s
+inheritance.  Because the method is `#[cfg(target_os = "none")]`, the copy is
+factored into a host-callable helper so a host test can drive it, with the
+ring-3 case proving the same on a machine.
 
 ### What stays out
 
@@ -123,6 +153,8 @@ runs as its caller, matching `fork`'s inheritance.
 - A capability set beyond uid == root is not added.  The tree's security
   model is uid-based; splitting capabilities would be its own RFC.
 - Changing another process's identity is not added; only self-change.
+- Assigning a creator's uid/gid to newly created files and enforcing
+  directory write bits are not added; the system case opens existing files.
 
 ## Alternatives
 
@@ -160,10 +192,11 @@ Both calls are additive.  The visible change for existing programs is none:
 every boot program runs as root, derives `MAC_TYPE_SYSTEM` as before, and
 keeps every privilege.  `spawn_from_file` inherits identity from the parent,
 which for existing callers is root.  Update `docs/fmts/syscall-abi.md`,
-`docs/status.md` and `SECURITY.md` where they describe identity as
-inherited-only; the comments in `kernel/src/process/identity.rs` and
-`kernel/src/scheduler/core/life.rs` that say nothing changes a running
-process's identity must be corrected too.
+`docs/status.md` where it describes identity as inherited-only; the family
+comment in `kernel/src/process/identity.rs` and the fork identity comment in
+`kernel/src/scheduler/core/life.rs`, both of which say nothing in this ABI
+changes a running process's identity, must be corrected too.  `SECURITY.md`
+does not describe identity today and needs no edit for this clause.
 
 ## How this is proven
 
@@ -176,20 +209,21 @@ Host tests:
   change its uid; setting its current uid is a no-op success;
 - `SetUid` to an unregistered uid is `NotFound`;
 - the derived token from uid 1000 against a file owned by 1000 mode 0600
-  grants owner bits and denies another uid; the `access_query` handler returns
-  the denial under the derived label;
-- `spawn_from_file`'s child carries the parent's identity in the scheduler's
-  record (no machine needed if the test constructs through the scheduler
-  helper).
+  grants owner bits and denies another uid; the `access_query` record reports
+  that denial in its granted bits (the call itself returns a record, not an
+  error), and `open_resolved` returns `PermissionDenied` for the denied case;
+- the factored identity-copy helper carries the parent's identity into a
+  spawned child's scheduler record, with the ring-3 case below proving the
+  same path on a machine.
 
 Ring-3 system tests in `apps/systest/src/main.rs` (full suite, since they
 need add-user setup and a mode-protected file):
 
-- `identity-drop`: as root, add a user uid 1000/gid 1000, create a file under
-  the scratch directory and set its owner to 1000 with mode 0600 through
-  `SetSecurityDescriptor`; `SetUid`/`SetGid` to 1000 and assert `GetUid` and
-  `GetGid`; read the file succeeds, a second file owned by root mode 0600 is
-  denied, creating/opening a forbidden file answers `PermissionDenied`;
+- `identity-drop`: as root, add a user uid 1000/gid 1000, create two files
+  under the scratch directory, one owned by 1000 with mode 0600 and one owned
+  by root with mode 0600, through `SetSecurityDescriptor`; `SetUid`/`SetGid`
+  to 1000 and assert `GetUid` and `GetGid`; opening and reading the first
+  succeeds, opening the second (for read or write) answers `PermissionDenied`;
 - after the drop, `AddUser` and `SetSecurityDescriptor` answer
   `PermissionDenied`, and `SetUid(0)` does too;
 - a forked child and a spawned child of the dropped process both report uid
@@ -199,7 +233,9 @@ need add-user setup and a mode-protected file):
 
 The case must restore nothing (the process cannot regain root); its directory
 and file cleanup happens before the drop, or is left harmless in the scratch
-path.
+path.  Run `identity-drop` as the last full-suite case, or inside a forked
+child that the root parent waits for, so the systest process that runs other
+cases stays root after this one.
 
 ## Execution plan
 
@@ -211,11 +247,15 @@ path.
    tasks of the caller's pid in `kernel/src/scheduler/core/` and the accessors
    in `kernel/src/scheduler/mod.rs`; make `spawn_from_file` inherit identity.
    Done when the host tests for change, refusal and inheritance pass.
-3. **Label derivation.**  Introduce the single derivation function and its
-   token; replace the fixed `MAC_TYPE_SYSTEM` contexts in
-   `kernel/src/process/io/registry.rs` and every other decoder site; audit the
-   families.  Done when the audit has no fixed label left and the host token
-   tests pass.
+3. **Label derivation and open-path mode check.**  Introduce the single
+   derivation function and its token; replace the fixed `MAC_TYPE_SYSTEM`
+   contexts in `kernel/src/process/io/registry.rs` and every other decoder
+   site; audit the families; enforce the file's mode bits with that token in
+   `open_resolved` in
+   `kernel/src/syscall/handlers/filesystem/io.rs`, answering
+   `PermissionDenied`, and have `AccessQuery` use the same token.  Done when
+   the audit has no fixed label left and the host token and open-denial tests
+   pass.
 4. **Handlers.**  Add the two decode/execute entries on the RFC 0047 table;
    map `NotFound`/`PermissionDenied` per the rules.  Done when the handler
    tests pass.
@@ -240,4 +280,8 @@ identity leak, not a reason to relax the rule.
   answers.
 - Whether a future capability model replaces `uid == ROOT_USER_ID` as the
   privilege test.
-- Whether group membership beyond the primary gid is needed for file access.
+- Whether group membership beyond the primary gid is needed for file access;
+  the RFC checks only the primary gid against the file's group.
+- Whether newly created files should take the creator's uid/gid and whether
+  directory write bits should be enforced on create; both are out of scope
+  here, and the system case opens files created before the drop.

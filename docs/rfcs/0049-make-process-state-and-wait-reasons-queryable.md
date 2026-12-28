@@ -60,8 +60,8 @@ read the calling process's name but nothing reads another process's name.
 - `Scheduler::process_listing` in `kernel/src/scheduler/core/mod.rs` maps
   every task; `Scheduler::consume_exit_status` and the wait parking functions
   are in `kernel/src/scheduler/core/wait.rs`.
-- Task state is `State` in `kernel/src/scheduler/task.rs` with `Sleeping`,
-  `Blocked`, `Waiting` and `Finished`; park sites are `sleep_until`,
+- Task state is `State` in `kernel/src/scheduler/task.rs` with `Runnable`,
+  `Sleeping`, `Blocked`, `Waiting` and `Finished`; park sites are `sleep_until`,
   `block_unless_exit`, `block_unless_pid`, `wait_signal_current`,
   `sigsuspend_current`, `wait_on`, `block_on_object` and the epoll/timer park
   paths, some calling a shared block helper.
@@ -80,10 +80,12 @@ one record per task with each task's real tid.  Both use the same record
 shape and existing size; `reserved` stays zero.  A host test over
 `Scheduler::process_listing` (or a filtered helper beside it) asserts that a
 process with one spawned thread produces one process record and two thread
-records, and that the process record's thread id equals the pid.  Boot
-expectations that count "listed N process(es)" are checked; a boot with no
-live threads at that line is unchanged, and a boot that has one gets the
-corrected count with its range note updated in the same change.
+records, and that the process record's thread id equals the pid.  No required
+boot line asserts a process count (the required line is `protofire: listed the
+machine's own processes`, and the boot's listing exercise checks pid and
+parent fields), so the boot's own single-process listings are unchanged; any
+host test or fixture that records `listed N process(es)` is checked and
+updated where a live thread changes it.
 
 ### Recording a wait reason
 
@@ -101,17 +103,22 @@ cleared when it runs again:
 The reason is a plain field on the task, written only by the scheduler while
 the task is parked and read under the scheduler lock, so it needs no
 synchronisation of its own.  `ProcessSnapshot` carries it as a small enum plus
-one word of detail (the pid, tid or deadline).
+one word of detail (the pid, tid or deadline).  The reason is independent of
+the `State` value: `block_unless_exit` and `block_unless_pid` park through
+`Scheduler::block` as `Blocked` (not `Waiting`, which is the wait-key state
+`Waiting { key, deadline }`), so a process wait reports `PROCESS_STATE_BLOCKED`
+plus a `Process` reason, and `state` keeps its current mapping.
 
 ### The detail record and call
 
-`QueryProcess(pid, record, length)` with `tid` naming a process id (main
+`QueryProcess(pid, record, length)` with `pid` naming a process (its main
 thread):
 
 - `length < PROCESS_DETAIL_RECORD_SIZE` → `InvalidArgument`; the pointer is
   validated writable through the decoder's memory view; padding in a record
   is not read back.
-- Unknown pid, or a pid that names only threads, → `NotFound`.
+- Unknown pid, or a number that is not any process's main thread (such as a
+  thread's own tid), → `NotFound`.
 - Writes the record and answers zero.
 
 The record in `abi/src/introspect.rs` is a new `ProcessDetailRecord` with
@@ -204,14 +211,16 @@ using a sleep as an ordering device:
 
 - `query-wait-reason`: a child announces on a pipe that it is about to wait,
   then parks in `WaitProcessOf` on a sleeping grandchild; the parent polls
-  `QueryProcess(child)` in a bounded loop until the state is `WAITING` with
-  `wait_kind == Thread/Process` for the grandchild's pid, then asserts the
-  wait detail; the poll is bounded by the case budget, not a fixed sleep;
+  `QueryProcess(child)` in a bounded loop until the state is
+  `PROCESS_STATE_BLOCKED` with `wait_kind == Process` and the wait detail
+  equal to the grandchild's pid; the poll is bounded by the case budget, not a
+  fixed sleep;
 - `query-zombie-and-threads`: a finished child reported by `QueryProcess`
   shows `FINISHED`, `status_reported == 0` and the exit status; after
-  `WaitProcessOf` consumes it the pid answers `NotFound` or a different
-  generation; a process with one live spawned thread shows `thread_count == 2`
-  and is listed once by `ListProcesses`, twice by `ListThreads`;
+  `WaitProcessOf` consumes it the record still answers (or is gone only if
+  its slot was reused first) with `status_reported == 1`; a process with one
+  live spawned thread shows `thread_count == 2` and is listed once by
+  `ListProcesses`, twice by `ListThreads`;
 - `query-name`: a child sets its name with `Prctl`, the parent reads it back
   through `QueryProcess`.
 
