@@ -31,7 +31,7 @@
 # internal structure.  A module that loses tests fails even when its crate's
 # total does not fall.
 
-abi                  5970   88 # the IPv6 flag and the wider sender record: the frozen range's one permitted change, and the test that pins the two record sizes apart; the packed xattr record joined it, and its test walks the list
+abi                  6026   89 # the IPv6 flag and the wider sender record: the frozen range's one permitted change, and the test that pins the two record sizes apart; the packed xattr record joined it, and its test walks the list
 ahci                  953   24
 allocator            2706   15
 arch                21275    1
@@ -56,7 +56,7 @@ init                 3094    0 # exempt: entry symbols, a panic handler and an e
 inflate               795    8
 ipc                   343    9
 irq                   462   12
-kernel              68764  441
+kernel              69527  447
 load                  803    6
 memory               1871   35 # fault_profiler removed: its feature was never enabled and every counter was read only by its own tests
 net                 23735  337 # the protocols a machine configures and names itself with, beside the ones it carries: DHCP's four messages, DNS's query and answer, and the prefix a router lets a host configure itself from, each with the host tests a boot cannot isolate

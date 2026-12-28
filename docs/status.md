@@ -2332,6 +2332,23 @@ and table slot existed, but every program that called 207 got
 until the call was decoded; all four machines now pass quick, and x86_64
 passes the full suite.
 
+**One dispatch table, and decode separated from execution.**  Every ABI number
+now has one entry in `kernel/src/process/dispatch.rs`, and `serve_inner`
+contains no number comparison: it converts the raw word with
+`SyscallNumber::from_number` (generated with `ALL` from the same declaration
+as the enum) and dispatches from the table.  A lifecycle or signal call has a
+decode function that validates the six words against a `UserMemory` view and
+returns a typed request, and an executor that runs the request against an
+`Execution` context and a `Diagnostics` sink; ring 3 and the host tests call
+the same two functions.  The other families are table entries naming their
+existing family function, and thirteen numbers whose registry handler has no
+ring-3 decoder are explicit `NotImplemented` entries carrying the reason.  The
+`FileTimestamps` (207) path is a typed entry too, with a host test that decodes
+a valid call, rejects a short record and a bad pointer, and carries the
+recorded timestamp request through the executor; removing its table entry or
+decoder fails that test instead of a boot.  [RFC
+0047](rfcs/0047-split-ring-3-decoding-from-execution.md) is the decision.
+
 ## The interactive shell boot
 
 `just shell-x86_64`, spelled `cargo run --offline --quiet -p xtask -- shell

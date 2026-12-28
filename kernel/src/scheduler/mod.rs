@@ -2231,6 +2231,17 @@ pub fn spawn_thread(cpu: usize, entry: usize, argument: usize, stack_top: usize)
     })
 }
 
+/// A host has no process to start a thread in.
+#[cfg(not(target_os = "none"))]
+pub fn spawn_thread(
+    _cpu: usize,
+    _entry: usize,
+    _argument: usize,
+    _stack_top: usize,
+) -> Option<u32> {
+    None
+}
+
 /// A non-boot CPU the running task has run on, or `usize::MAX`.
 ///
 /// The question a program's exit asks when the boot reports that programs ran

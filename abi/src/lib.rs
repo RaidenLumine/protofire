@@ -48,6 +48,7 @@ pub use boot::DeviceTreeSummary;
 pub use boot::Loader;
 pub use error::Error;
 pub use error::Result;
+pub use number::ALL;
 pub use number::SyscallNumber;
 pub use power::CpuFreqDriver;
 pub use system::AbiInfo;

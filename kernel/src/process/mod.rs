@@ -165,73 +165,59 @@ pub fn serve(call: arch::CallFrame, frame: &mut arch::Context) -> arch::CallOutc
 fn serve_inner(call: arch::CallFrame, frame: &mut arch::Context) -> arch::CallOutcome {
     use arch::CallOutcome;
 
-    let number = call.number;
-    // Every call that reaches the descriptor table is the running process's,
-    // and the table checks that the descriptor belongs to it.  One binding, so
-    // a path that forgets it cannot pass the wrong one.
+    let Some(number) = syscall::SyscallNumber::from_number(call.number) else {
+        return CallOutcome::Return(abi::syscall::encode_error(abi::Error::NotImplemented));
+    };
     let caller = crate::scheduler::current_pid();
+    match dispatch::entry(number) {
+        dispatch::Entry::Typed { decode, execute } => {
+            let memory = dispatch::KernelMemory;
+            match decode(number, call.arguments, &memory) {
+                Ok(request) => {
+                    let mut environment = dispatch::KernelExecution { frame };
+                    let mut diagnostics = dispatch::SerialDiagnostics;
+                    execute(&request, &mut environment, &mut diagnostics)
+                }
+                Err(error) => CallOutcome::Return(abi::syscall::encode_error(error)),
+            }
+        }
+        dispatch::Entry::Family(family) => serve_family(family, call, frame, call.number, caller),
+        dispatch::Entry::NotImplemented(reason) => {
+            debug_assert!(!reason.is_empty());
+            CallOutcome::Return(abi::syscall::encode_error(abi::Error::NotImplemented))
+        }
+    }
+}
 
-    // The families, in the order this function used to try the branches.  A
-    // family answers `Some` when it serves the number and `None` when it does
-    // not, which is the same test the chain of `if number == ...` made.
-    // Each family is tried in turn and only while the previous ones answered
-    // `None`.  A list of calls would evaluate all five before any is inspected,
-    // and a family that is not the one serving the number would still run; the
-    // original chain of `if number == ...` stopped at the first match, so this
-    // does too.
-    if let Some(outcome) = serve_lifecycle(call, frame, number, caller) {
-        return outcome;
-    }
-    if let Some(outcome) = serve_futex(call, frame, number) {
-        return outcome;
-    }
-    if let Some(outcome) = serve_signals(call, frame, number, caller) {
-        return outcome;
-    }
-    if let Some(outcome) = serve_io(call, frame, number, caller) {
-        return outcome;
-    }
-    if let Some(outcome) = serve_memory(call, frame, number, caller) {
-        return outcome;
-    }
-    if let Some(outcome) = serve_network(call, frame, number, caller) {
-        return outcome;
-    }
-    if let Some(outcome) = serve_timer(call, frame, number, caller) {
-        return outcome;
-    }
-    if let Some(outcome) = serve_epoll(call, frame, number, caller) {
-        return outcome;
-    }
-    if let Some(outcome) = serve_mq(call, frame, number, caller) {
-        return outcome;
-    }
-    if let Some(outcome) = serve_identity(call, frame, number, caller) {
-        return outcome;
-    }
-    if let Some(outcome) = serve_introspect(call, frame, number, caller) {
-        return outcome;
-    }
-    if let Some(outcome) = serve_mount(call, frame, number, caller) {
-        return outcome;
-    }
-    if let Some(outcome) = serve_app(call, frame, number, caller) {
-        return outcome;
-    }
-    if let Some(outcome) = serve_power(call, frame, number, caller) {
-        return outcome;
-    }
-    if let Some(outcome) = serve_gpu(call, frame, number, caller) {
-        return outcome;
-    }
-    if let Some(outcome) = serve_service(call, frame, number, caller) {
-        return outcome;
-    }
-
-    // Everything else is a call this boot does not serve.  `encode_error` is
-    // the ABI's own encoding, so the program reads the same word it would from
-    // a handler that answered through the registry.
-    CallOutcome::Return(abi::syscall::encode_error(abi::Error::NotImplemented))
+/// Route one number to the family function that still serves it.
+#[cfg(target_os = "none")]
+fn serve_family(
+    family: dispatch::Family,
+    call: arch::CallFrame,
+    frame: &mut arch::Context,
+    number: usize,
+    caller: Option<u32>,
+) -> arch::CallOutcome {
+    use dispatch::Family;
+    let served = match family {
+        Family::Introspect => serve_introspect(call, frame, number, caller),
+        Family::Identity => serve_identity(call, frame, number, caller),
+        Family::Futex => serve_futex(call, frame, number),
+        Family::Memory => serve_memory(call, frame, number, caller),
+        Family::Timer => serve_timer(call, frame, number, caller),
+        Family::Epoll => serve_epoll(call, frame, number, caller),
+        Family::Mq => serve_mq(call, frame, number, caller),
+        Family::App => serve_app(call, frame, number, caller),
+        Family::Mount => serve_mount(call, frame, number, caller),
+        Family::Power => serve_power(call, frame, number, caller),
+        Family::Gpu => serve_gpu(call, frame, number, caller),
+        Family::Service => serve_service(call, frame, number, caller),
+        Family::Network => serve_network(call, frame, number, caller),
+        Family::Io => serve_io(call, frame, number, caller),
+    };
+    served.unwrap_or_else(|| {
+        arch::CallOutcome::Return(abi::syscall::encode_error(abi::Error::NotImplemented))
+    })
 }
 
 // The families, each in a file of its own.  `serve` is the list; a family is
@@ -242,6 +228,7 @@ mod app;
 // syscalls and no lines to keep quiet.
 #[cfg_attr(not(target_os = "none"), allow(dead_code))]
 mod diag;
+mod dispatch;
 #[cfg(target_os = "none")]
 mod epoll;
 #[cfg(target_os = "none")]
@@ -254,7 +241,6 @@ mod identity;
 mod introspect;
 #[cfg(target_os = "none")]
 mod io;
-#[cfg(target_os = "none")]
 mod lifecycle;
 #[cfg(target_os = "none")]
 mod memory;
@@ -270,7 +256,6 @@ mod network;
 pub(crate) mod power;
 #[cfg(target_os = "none")]
 mod service;
-#[cfg(target_os = "none")]
 mod signals;
 #[cfg(target_os = "none")]
 mod timer;
@@ -290,8 +275,6 @@ use introspect::serve_introspect;
 #[cfg(target_os = "none")]
 use io::serve_io;
 #[cfg(target_os = "none")]
-use lifecycle::serve_lifecycle;
-#[cfg(target_os = "none")]
 use memory::serve_memory;
 #[cfg(target_os = "none")]
 use mount::serve_mount;
@@ -304,8 +287,6 @@ use power::serve_power;
 #[cfg(target_os = "none")]
 use service::serve_service;
 #[cfg(target_os = "none")]
-use signals::serve_signals;
-#[cfg(target_os = "none")]
 use timer::serve_timer;
 
 /// The mask bits the ABI defines: one per signal, `1..=31`, except
@@ -315,17 +296,17 @@ use timer::serve_timer;
 /// define, and a mask word that named one would be a promise about a signal
 /// no send can carry.  `SIGKILL` is refused as well because it is neither
 /// blockable nor catchable: a process cannot hold back its own termination.
-#[cfg(target_os = "none")]
+#[cfg_attr(not(target_os = "none"), allow(dead_code))]
 const SIGNAL_KNOWN_MASK: usize = 0xFFFF_FDFE;
 
 /// The byte length of the ABI's `ProcessSignalRecord`, the record `WaitSignal`
 /// answers with: three words, signal, sender, payload.
-#[cfg(target_os = "none")]
+#[cfg_attr(not(target_os = "none"), allow(dead_code))]
 const SIGNAL_RECORD_BYTES: usize = 24;
 
 /// Write a `ProcessSignalRecord` into the caller's memory, little-endian word
 /// by word, the same layout rule `Stat`'s record keeps.
-#[cfg(target_os = "none")]
+#[cfg_attr(not(target_os = "none"), allow(dead_code))]
 fn write_signal_record(buffer: &mut [u8], signal: usize, sender_pid: u32, payload: usize) {
     buffer[..8].copy_from_slice(&signal.to_le_bytes());
     buffer[8..16].copy_from_slice(&(sender_pid as usize).to_le_bytes());
@@ -401,57 +382,6 @@ fn copy_user_path(path_ptr: usize, bytes: &mut [u8; OPEN_PATH_MAX]) -> Result<&s
         length += 1;
     }
     core::str::from_utf8(&bytes[..length]).map_err(|_| abi::Error::InvalidArgument)
-}
-
-/// Fill `bytes` with the arguments a spawn or an exec was given.
-///
-/// A pointer of **zero** is "no arguments" and not an error, which is what lets
-/// an existing caller pass nothing in the slot and keep working: `SpawnProcess`
-/// and `ExecProcess` gained an argument where their second word used to be
-/// reserved zero, so every call in this tree that already passed zero there
-/// means what it always did.  The answer is then an empty string, which is also
-/// what a program sees as `ArgCount == 0`.
-///
-/// A non-zero pointer is copied through [`copy_user_path`], so the bound, the
-/// window check and the per-page mapping walk are the ones a path gets: an
-/// address from ring 3 is a number until something validates it, and a second
-/// copy routine would be a second place to get that wrong.
-///
-/// The answer borrows `bytes` rather than returning a string, because the text
-/// lives in the caller's buffer and a `&'static str` would be a claim that it
-/// does not.
-/// The same, but a pointer the caller did not mean is not an error.
-///
-/// `SpawnProcess` and `ExecProcess` gained their argument in the slot that used
-/// to be reserved zero, and the boot's own ring-3 programs are **machine code**
-/// written against the old signature: they pass a path in `a0` and leave `a1`
-/// holding whatever their own code had there.  Measured: one left `4` in it,
-/// and treating that as a pointer printed a refusal the boot's log had never
-/// carried.
-///
-/// A slot that does not name a readable string is therefore "no arguments"
-/// rather than a refusal, which is what makes the change additive: every caller
-/// this tree shipped before the argument existed keeps the behaviour it had,
-/// and one that passes a real pointer gets it read.  The cost is that a program
-/// whose argument pointer is genuinely wrong is told "none" rather than
-/// refused; that is the safer direction, because the alternative is refusing a
-/// call whose caller never meant to pass anything.
-#[cfg(target_os = "none")]
-fn fill_optional_text(
-    pointer: usize,
-    bytes: &mut [u8; OPEN_PATH_MAX],
-) -> Result<usize, abi::Error> {
-    if pointer == 0 || !crate::address_space::is_user_range(pointer, 1) {
-        bytes[0] = 0;
-        return Ok(0);
-    }
-    match copy_user_path(pointer, bytes) {
-        Ok(text) => Ok(text.len()),
-        Err(_) => {
-            bytes[0] = 0;
-            Ok(0)
-        }
-    }
 }
 
 /// The most bytes one call carries through a kernel buffer.
@@ -634,6 +564,31 @@ fn through_registry_with(
         second_buffer,
     };
     finish_registry_call(&mut arguments)
+}
+
+/// The decoded `FileTimestamps` path's registry call.
+///
+/// The typed decoder has already copied and validated the path and record
+/// range, so this builds the context the registry handler takes and returns
+/// the handler's answer as the error or success the executor expects.
+#[cfg(target_os = "none")]
+pub(crate) fn file_timestamps_from_ring3(
+    path: &str,
+    record: usize,
+    length: usize,
+) -> Result<(), abi::Error> {
+    let number = syscall::SyscallNumber::FileTimestamps as usize;
+    let caller = crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS);
+    let mut context = syscall::SyscallContext::new(number, [0, 0, 0, 0, 0, 0])
+        .with_identity(security::mac::MAC_TYPE_SYSTEM)
+        .with_caller(caller);
+    // SAFETY: the decoder checked the range is writable and at least the
+    // record size in the calling task's own root.
+    let destination = unsafe { core::slice::from_raw_parts_mut(record as *mut u8, length) };
+    match through_registry(&mut context, Some(path), None, Some(destination)) {
+        arch::CallOutcome::Return(status) => abi::syscall::decode_result(status).map(|_| ()),
+        arch::CallOutcome::Exit => Err(abi::Error::InternalError),
+    }
 }
 
 /// Serve one call and act on its outcome.

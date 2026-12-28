@@ -32,9 +32,38 @@
 //! have hard-coded.  A test is the only form this promise can take, because a
 //! renumbering reaches another handler and both numbers are valid.
 
-#[repr(usize)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SyscallNumber {
+macro_rules! syscall_numbers {
+    ($( $(#[$meta:meta])* $variant:ident = $value:expr, )+) => {
+        #[repr(usize)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum SyscallNumber {
+            $( $(#[$meta])* $variant = $value, )+
+        }
+
+        /// Every syscall number this ABI declares, in declaration order.
+        ///
+        /// Generated from the same declaration as the enum, so a variant
+        /// added to the enum is in this list without a second edit.  A host
+        /// test walks it to check that every number has one dispatch entry.
+        pub const ALL: &[SyscallNumber] = &[ $( SyscallNumber::$variant ),+ ];
+
+        impl SyscallNumber {
+            /// The variant a raw number names, or `None` for a number no
+            /// variant carries.
+            ///
+            /// The numbering is sparse (retired numbers leave gaps), so this
+            /// is the one place a raw word becomes a variant.
+            pub const fn from_number(number: usize) -> Option<SyscallNumber> {
+                match number {
+                    $( $value => Some(SyscallNumber::$variant), )+
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+syscall_numbers! {
     Yield = 0,
     WriteDebug = 1,
     Open = 2,
@@ -501,5 +530,31 @@ mod tests {
         assert_eq!(SyscallNumber::TlsConnect as usize, 121);
         assert_eq!(SyscallNumber::TrustAnchorRemove as usize, 195);
         assert_eq!(SyscallNumber::WaitProcessOf as usize, 196);
+    }
+
+    /// The generated list is distinct, in range, and names the last variant.
+    ///
+    /// A number missing from `ALL` would be skipped by the exhaustive
+    /// dispatch test, so the list is pinned against the count and a few
+    /// boundaries as well as the last variant.
+    #[test]
+    fn every_variant_is_listed_once_and_in_range() {
+        use super::ALL;
+        let mut seen = [false; PUBLIC_SYSCALL_COUNT as usize];
+        for number in ALL {
+            let value = *number as usize;
+            assert!(value < seen.len(), "{number:?} is outside the range");
+            assert!(!seen[value], "{number:?} is listed twice");
+            seen[value] = true;
+        }
+        assert!(ALL.contains(&SyscallNumber::Yield));
+        assert!(ALL.contains(&SyscallNumber::FileTimestamps));
+        assert_eq!(SyscallNumber::from_number(0), Some(SyscallNumber::Yield));
+        assert_eq!(
+            SyscallNumber::from_number(207),
+            Some(SyscallNumber::FileTimestamps)
+        );
+        assert_eq!(SyscallNumber::from_number(208), None);
+        assert_eq!(SyscallNumber::from_number(usize::MAX), None);
     }
 }

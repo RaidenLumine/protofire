@@ -1,6 +1,6 @@
 # RFC 0047: Split ring-3 decoding from execution and dispatch every call once
 
-- **Status:** Draft
+- **Status:** Implemented
 - **Author(s):** Raiden Lumine <2557597107@qq.com>
 - **Date:** 2026-12-28
 - **Supersedes:** none
