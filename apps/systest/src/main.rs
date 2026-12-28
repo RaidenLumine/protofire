@@ -53,6 +53,8 @@ mod run {
     use user_abi::PERMISSION_METADATA_RECORD_OWNER_GID_OFFSET;
     use user_abi::PERMISSION_METADATA_RECORD_OWNER_UID_OFFSET;
     use user_abi::PERMISSION_METADATA_RECORD_SIZE;
+    use user_abi::PROCESS_RECORD_SIZE;
+    use user_abi::PROCESS_STATE_FINISHED;
     use user_abi::PROT_READ_WRITE;
     use user_abi::TIME_RECORD_BYTES;
     use user_abi::decode_error;
@@ -62,8 +64,11 @@ mod run {
     use user_abi::time_words;
 
     /// The suite list: the small cases run on every bootable machine.
-    const CASES_QUICK: [&str; 6] = [
+    const CASES_QUICK: [&str; 9] = [
         "process-lifecycle",
+        "wait-scope",
+        "wait-order",
+        "orphan-reap",
         "file-roundtrip",
         "dir-roundtrip",
         "ipc-roundtrip",
@@ -72,8 +77,11 @@ mod run {
     ];
 
     /// The full suite: the quick cases plus the heavier ones.
-    const CASES_FULL: [&str; 8] = [
+    const CASES_FULL: [&str; 11] = [
         "process-lifecycle",
+        "wait-scope",
+        "wait-order",
+        "orphan-reap",
         "file-roundtrip",
         "dir-roundtrip",
         "ipc-roundtrip",
@@ -82,6 +90,13 @@ mod run {
         "many-files",
         "large-write",
     ];
+
+    /// How many process records a listing buffer holds for the cases below.
+    const LISTING_BYTES: usize = 16 * PROCESS_RECORD_SIZE;
+
+    /// Microseconds one bounded poll sleeps between readings.  The loop is
+    /// bounded by the case's monotonic budget, not by a count of sleeps.
+    const POLL_SLEEP_US: usize = 1_000;
 
     /// The kernel's permission metadata names a file with kind 2; the value is
     /// `abi::fs::FILE_KIND_FILE`, which programs do not link `abi` to read.
@@ -192,6 +207,92 @@ mod run {
         }
     }
 
+    /// The ten words of one process record, as a program reads them.
+    fn process_record(listing: &[u8], index: usize) -> [usize; 10] {
+        let at = index * PROCESS_RECORD_SIZE;
+        let mut words = [0usize; 10];
+        for (position, word) in words.iter_mut().enumerate() {
+            let offset = at + position * 8;
+            let mut bytes = [0u8; 8];
+            bytes.copy_from_slice(&listing[offset..offset + 8]);
+            *word = usize::from_le_bytes(bytes);
+        }
+        words
+    }
+
+    /// The record for `pid` in a fresh listing: state, parent, status and
+    /// whether a wait has reported it.  `None` when the pid is not listed.
+    fn process_entry(pid: usize) -> Option<(usize, usize, usize, bool)> {
+        let mut listing = [0u8; LISTING_BYTES];
+        let count = user_abi::sys_list_processes(&mut listing);
+        if is_error(count) {
+            return None;
+        }
+        for index in 0..count {
+            let record = process_record(&listing, index);
+            if record[0] == pid {
+                return Some((record[2], record[1], record[5], record[6] != 0));
+            }
+        }
+        None
+    }
+
+    /// Poll a predicate until it holds or the case budget runs out.
+    fn poll_until(
+        budget: logic::Budget,
+        mut ready: impl FnMut() -> bool,
+    ) -> Result<(), logic::Reason> {
+        loop {
+            if ready() {
+                return Ok(());
+            }
+            if budget.expired(now()) {
+                return Err(logic::Reason::Timeout);
+            }
+            let _ = user_abi::sys_sleep(POLL_SLEEP_US);
+        }
+    }
+
+    /// Write a pid as eight little-endian bytes on a pipe.
+    fn write_pid(fd: usize, pid: usize) -> bool {
+        let bytes = pid.to_le_bytes();
+        user_abi::sys_write(fd, &bytes) == 8
+    }
+
+    /// Read a pid written by [`write_pid`].
+    fn read_pid(fd: usize) -> Result<usize, logic::Reason> {
+        let mut bytes = [0u8; 8];
+        let count = user_abi::sys_read(fd, &mut bytes);
+        if is_error(count) || count != 8 {
+            return Err(logic::Reason::Fault);
+        }
+        Ok(usize::from_le_bytes(bytes))
+    }
+
+    /// Split the packed descriptor pair a pipe answers into its two ends.
+    fn pipe_ends(pair: usize) -> (usize, usize) {
+        (pair & 0xFFFF, pair >> 16)
+    }
+
+    /// Consume any child exits inherited before this program exec'd.
+    ///
+    /// The image's first program is the boot's own exercise before it execs
+    /// this one, and `exec` keeps a process's children: a zombie the exercise
+    /// left unreported is still this process's child.  A case that uses the
+    /// anonymous wait drains first so its own children are the only exits that
+    /// wait can see.
+    fn drain_children(budget: logic::Budget) -> Result<(), logic::Reason> {
+        loop {
+            let stale = user_abi::sys_wait_process();
+            if is_error(stale) {
+                return Ok(());
+            }
+            if budget.expired(now()) {
+                return Err(logic::Reason::Timeout);
+            }
+        }
+    }
+
     /// `process-lifecycle`: a forked child's exit status reaches its parent,
     /// and a spawned program runs and answers its status.
     fn process_lifecycle(budget: logic::Budget) -> Result<(), logic::Reason> {
@@ -211,6 +312,270 @@ mod run {
             return Err(logic::Reason::Fault);
         }
         if user_abi::sys_wait_process_of(spawned) != SPAWN_EXIT {
+            return Err(logic::Reason::Answer);
+        }
+        timed(Ok(()), budget)
+    }
+
+    /// `wait-scope`: the anonymous wait answers the caller's own child, not a
+    /// stranger's finished child; a parent's exit releases its zombie child.
+    ///
+    /// The child forks a grandchild that exits at once, reports its pid and
+    /// parks on a gate.  The parent waits until the grandchild is listed as
+    /// finished and unreported, then releases the child.  The anonymous wait
+    /// must answer the parent's own child (31), not the grandchild's earlier
+    /// status (11); the child's exit releases its unreported zombie grandchild,
+    /// and the grandchild pid is no longer waitable by name afterwards.
+    fn wait_scope(budget: logic::Budget) -> Result<(), logic::Reason> {
+        drain_children(budget)?;
+        let ready = user_abi::sys_pipe();
+        let gate = user_abi::sys_pipe();
+        if is_error(ready) || is_error(gate) {
+            return Err(logic::Reason::Fault);
+        }
+        let (ready_read, ready_write) = pipe_ends(ready);
+        let (gate_read, gate_write) = pipe_ends(gate);
+        let child = user_abi::sys_fork();
+        if is_error(child) {
+            return Err(logic::Reason::Fault);
+        }
+        if child == 0 {
+            let _ = user_abi::sys_close(ready_read);
+            let _ = user_abi::sys_close(gate_write);
+            let grandchild = user_abi::sys_fork();
+            if is_error(grandchild) {
+                user_abi::sys_exit(90);
+            }
+            if grandchild == 0 {
+                let _ = user_abi::sys_close(ready_write);
+                user_abi::sys_exit(11);
+            }
+            if !write_pid(ready_write, grandchild) {
+                user_abi::sys_exit(91);
+            }
+            let _ = user_abi::sys_close(ready_write);
+            let mut byte = [0u8; 1];
+            let _ = user_abi::sys_read(gate_read, &mut byte);
+            let _ = user_abi::sys_close(gate_read);
+            user_abi::sys_exit(31);
+        }
+        let _ = user_abi::sys_close(gate_read);
+        let _ = user_abi::sys_close(ready_write);
+        let grandchild = match read_pid(ready_read) {
+            Ok(pid) => pid,
+            Err(reason) => {
+                let _ = user_abi::sys_close(ready_read);
+                let _ = user_abi::sys_close(gate_write);
+                let _ = user_abi::sys_wait_process_of(child);
+                return Err(reason);
+            }
+        };
+        let _ = user_abi::sys_close(ready_read);
+        let zombie_ready = poll_until(budget, || {
+            matches!(
+                process_entry(grandchild),
+                Some((PROCESS_STATE_FINISHED, _, 11, false))
+            )
+        });
+        if let Err(reason) = zombie_ready {
+            let _ = user_abi::sys_write(gate_write, b"x");
+            let _ = user_abi::sys_close(gate_write);
+            let _ = user_abi::sys_wait_process_of(child);
+            return Err(reason);
+        }
+        let _ = user_abi::sys_write(gate_write, b"x");
+        let _ = user_abi::sys_close(gate_write);
+        let status = user_abi::sys_wait_process();
+        if status != 31 {
+            return Err(if is_error(status) {
+                logic::Reason::Fault
+            } else {
+                logic::Reason::Answer
+            });
+        }
+        let released = poll_until(budget, || {
+            matches!(
+                process_entry(grandchild),
+                Some((PROCESS_STATE_FINISHED, _, 11, true))
+            )
+        });
+        if let Err(reason) = released {
+            return Err(reason);
+        }
+        let refused = user_abi::sys_wait_process_of(grandchild);
+        if !is_error(refused) || decode_error(refused) != Some(NOT_FOUND) {
+            return Err(logic::Reason::Answer);
+        }
+        timed(Ok(()), budget)
+    }
+
+    /// `wait-order`: the anonymous wait answers children in exit order, once.
+    ///
+    /// The first child exits at once; the parent polls until its record is
+    /// finished and unreported.  Only then does it release the second child
+    /// through a pipe, so the exit order is fixed by observation rather than
+    /// by timing.  The anonymous wait then returns the first child's status,
+    /// the second's, and finally `NotFound` because both were reaped.
+    fn wait_order(budget: logic::Budget) -> Result<(), logic::Reason> {
+        drain_children(budget)?;
+        let gate = user_abi::sys_pipe();
+        if is_error(gate) {
+            return Err(logic::Reason::Fault);
+        }
+        let (gate_read, gate_write) = pipe_ends(gate);
+        let first = user_abi::sys_fork();
+        if is_error(first) {
+            return Err(logic::Reason::Fault);
+        }
+        if first == 0 {
+            let _ = user_abi::sys_close(gate_read);
+            let _ = user_abi::sys_close(gate_write);
+            user_abi::sys_exit(41);
+        }
+        let second = user_abi::sys_fork();
+        if is_error(second) {
+            let _ = user_abi::sys_wait_process_of(first);
+            return Err(logic::Reason::Fault);
+        }
+        if second == 0 {
+            let _ = user_abi::sys_close(gate_write);
+            let mut byte = [0u8; 1];
+            let _ = user_abi::sys_read(gate_read, &mut byte);
+            user_abi::sys_exit(42);
+        }
+        let _ = user_abi::sys_close(gate_read);
+
+        let first_finished = poll_until(budget, || {
+            matches!(
+                process_entry(first),
+                Some((PROCESS_STATE_FINISHED, _, _, false))
+            )
+        });
+        if let Err(reason) = first_finished {
+            let _ = user_abi::sys_write(gate_write, b"x");
+            let _ = user_abi::sys_close(gate_write);
+            let _ = user_abi::sys_wait_process_of(first);
+            let _ = user_abi::sys_wait_process_of(second);
+            return Err(reason);
+        }
+        let _ = user_abi::sys_write(gate_write, b"x");
+        let _ = user_abi::sys_close(gate_write);
+        let second_finished = poll_until(budget, || {
+            matches!(
+                process_entry(second),
+                Some((PROCESS_STATE_FINISHED, _, _, false))
+            )
+        });
+        if let Err(reason) = second_finished {
+            let _ = user_abi::sys_wait_process_of(second);
+            return Err(reason);
+        }
+
+        let first_status = user_abi::sys_wait_process();
+        if is_error(first_status) {
+            return Err(logic::Reason::Fault);
+        }
+        if first_status != 41 {
+            return Err(logic::Reason::Answer);
+        }
+        let second_status = user_abi::sys_wait_process();
+        if is_error(second_status) {
+            return Err(logic::Reason::Fault);
+        }
+        if second_status != 42 {
+            return Err(logic::Reason::Answer);
+        }
+        let none = user_abi::sys_wait_process();
+        if !is_error(none) || decode_error(none) != Some(NOT_FOUND) {
+            return Err(logic::Reason::Answer);
+        }
+        timed(Ok(()), budget)
+    }
+
+    /// `orphan-reap`: a dead parent's child is detached, then released
+    /// without a wait, and cannot be waited for.
+    ///
+    /// The child forks a grandchild that waits on a gate, reports its pid and
+    /// exits.  Once the child is waited for, the living grandchild's listing
+    /// record shows parent zero; releasing it lets it exit, and its record
+    /// becomes finished with its status reported even though this process
+    /// never waited for it.  Asking for that pid as if it were a child is
+    /// `NotFound`.
+    fn orphan_reap(budget: logic::Budget) -> Result<(), logic::Reason> {
+        let gate = user_abi::sys_pipe();
+        let ready = user_abi::sys_pipe();
+        if is_error(gate) || is_error(ready) {
+            return Err(logic::Reason::Fault);
+        }
+        let (gate_read, gate_write) = pipe_ends(gate);
+        let (ready_read, ready_write) = pipe_ends(ready);
+        let child = user_abi::sys_fork();
+        if is_error(child) {
+            return Err(logic::Reason::Fault);
+        }
+        if child == 0 {
+            let _ = user_abi::sys_close(ready_read);
+            let grandchild = user_abi::sys_fork();
+            if is_error(grandchild) {
+                user_abi::sys_exit(90);
+            }
+            if grandchild == 0 {
+                let _ = user_abi::sys_close(ready_write);
+                let _ = user_abi::sys_close(gate_write);
+                let mut byte = [0u8; 1];
+                let _ = user_abi::sys_read(gate_read, &mut byte);
+                user_abi::sys_exit(21);
+            }
+            if !write_pid(ready_write, grandchild) {
+                user_abi::sys_exit(91);
+            }
+            let _ = user_abi::sys_close(ready_write);
+            user_abi::sys_exit(33);
+        }
+        let _ = user_abi::sys_close(gate_read);
+        let _ = user_abi::sys_close(ready_write);
+        let grandchild = match read_pid(ready_read) {
+            Ok(pid) => pid,
+            Err(reason) => {
+                let _ = user_abi::sys_close(ready_read);
+                let _ = user_abi::sys_close(gate_write);
+                let _ = user_abi::sys_wait_process_of(child);
+                return Err(reason);
+            }
+        };
+        let _ = user_abi::sys_close(ready_read);
+        let status = user_abi::sys_wait_process_of(child);
+        if status != 33 {
+            let _ = user_abi::sys_write(gate_write, b"x");
+            let _ = user_abi::sys_close(gate_write);
+            return Err(if is_error(status) {
+                logic::Reason::Fault
+            } else {
+                logic::Reason::Answer
+            });
+        }
+        let detached = poll_until(budget, || {
+            matches!(process_entry(grandchild), Some((_, 0, _, _)))
+        });
+        if let Err(reason) = detached {
+            let _ = user_abi::sys_write(gate_write, b"x");
+            let _ = user_abi::sys_close(gate_write);
+            return Err(reason);
+        }
+        let _ = user_abi::sys_write(gate_write, b"x");
+        let _ = user_abi::sys_close(gate_write);
+        let reaped = poll_until(budget, || {
+            matches!(
+                process_entry(grandchild),
+                Some((PROCESS_STATE_FINISHED, 0, 21, true))
+            )
+        });
+        if let Err(reason) = reaped {
+            let _ = user_abi::sys_wait_process_of(grandchild);
+            return Err(reason);
+        }
+        let refused = user_abi::sys_wait_process_of(grandchild);
+        if !is_error(refused) || decode_error(refused) != Some(NOT_FOUND) {
             return Err(logic::Reason::Answer);
         }
         timed(Ok(()), budget)
@@ -736,6 +1101,9 @@ mod run {
     fn dispatch(name: &str) -> fn(logic::Budget) -> Result<(), logic::Reason> {
         match name {
             "process-lifecycle" => process_lifecycle,
+            "wait-scope" => wait_scope,
+            "wait-order" => wait_order,
+            "orphan-reap" => orphan_reap,
             "file-roundtrip" => file_roundtrip,
             "dir-roundtrip" => dir_roundtrip,
             "ipc-roundtrip" => ipc_roundtrip,

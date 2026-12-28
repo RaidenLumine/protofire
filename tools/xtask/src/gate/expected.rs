@@ -570,6 +570,9 @@ impl Machine {
         let _ = self;
         const QUICK: &[&str] = &[
             "process-lifecycle",
+            "wait-scope",
+            "wait-order",
+            "orphan-reap",
             "file-roundtrip",
             "dir-roundtrip",
             "ipc-roundtrip",
@@ -578,6 +581,9 @@ impl Machine {
         ];
         const FULL: &[&str] = &[
             "process-lifecycle",
+            "wait-scope",
+            "wait-order",
+            "orphan-reap",
             "file-roundtrip",
             "dir-roundtrip",
             "ipc-roundtrip",

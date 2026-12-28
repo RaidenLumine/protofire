@@ -299,65 +299,33 @@ pub(crate) fn serve_lifecycle(
         );
     }
 
-    // Waiting for a process to end.
+    // Waiting for a child to end.
     //
-    // This boot has one process tree, the programs the kernel started, all
-    // children of the boot, so the only wait that can be answered is "has any
-    // process finished, and with what".  That is a real answer, and it is the
-    // one a parent in this tree can ask for.  A parent that needs a particular
-    // child uses `WaitProcessOf`, whose named status is consumed once.
+    // The caller is a process and the wait is about its own children: a main
+    // thread whose parent is the caller.  A finished child answers with its
+    // status and is consumed (reaped) by the same call; a living child means
+    // the caller parks until an exit wakes it; no child at all is `NotFound`
+    // rather than a wait that would never be answered.  The first child to
+    // exit is chosen by exit order, not by table order, so two children are
+    // answered in the order they ended.
     //
     // A wait with nothing finished **blocks** rather than spinning: the caller
-    // is parked like a pipe's reader, and a process exit is what wakes it.  A
-    // wait that answered zero would be a parent told its child exited with
-    // nothing, which is the kind of invented answer this tree refuses.
+    // is parked like a pipe's reader, and a child's exit is what wakes it.
     if number == SyscallNumber::WaitProcess as usize {
-        if let Some(status) = crate::scheduler::first_exit_status() {
-            // Reported, because a wait that answered silently and a wait that
-            // never ran print the same exit status two lines later.  The
-            // number is the status the wait handed the program, which is what
-            // the boot's own `exit statuses` line then repeats.
-            arch::serial::write_str("protofire: a wait answered status ");
-            arch::serial::write_u32(status as u32);
-            arch::serial::write_str("\n");
-            return Some(CallOutcome::Return(status));
-        }
-        if !crate::scheduler::has_other_unfinished() {
-            // No other task can finish, so no exit can arrive: answering "no
-            // such process" is the truth, and blocking would be a hang.  The
-            // question is "unfinished" and not "runnable": a child that is
-            // asleep will wake and exit, and the runnable question answered
-            // this wait `NotFound` for exactly that child.
-            //
-            // Reported, for the reason the answer above is: a program that
-            // exits with an error's encoding is the one failure here whose
-            // cause is invisible in the status line alone.
-            arch::serial::write_str("protofire: a wait has nothing to wait for\n");
-            return Some(CallOutcome::Return(abi::syscall::encode_error(
-                abi::Error::NotFound,
-            )));
-        }
-        // Park, with the same re-check the pipe's read parks under.  The
-        // wait's question is "has a process finished?", and a child on
-        // another CPU can finish between this call's own check and the park;
-        // a task parked after the wake it was waiting for is a task parked
-        // for ever.  The re-check and the park are one critical section, so
-        // the exit has only two orders to find: its status first, and the
-        // call answers it here, or the task first, and the exit's wake ends
-        // the wait.
         match crate::scheduler::block_unless_exit(frame) {
-            Some(status) => {
-                // The re-check under the scheduler's lock found the exit this
-                // call's own look a moment earlier had not: a process finished
-                // in the deciding instant.  Reported for the reason the
-                // immediate answer above is, a wait that answered and a wait
-                // that never ran print the same status line otherwise.
+            Some(crate::scheduler::PidWait::Ended(status)) => {
                 arch::serial::write_str("protofire: a wait answered status ");
                 arch::serial::write_u32(status as u32);
                 arch::serial::write_str("\n");
                 return Some(CallOutcome::Return(status));
             }
-            None => {
+            Some(crate::scheduler::PidWait::NoSuchProcess) => {
+                arch::serial::write_str("protofire: a wait has nothing to wait for\n");
+                return Some(CallOutcome::Return(abi::syscall::encode_error(
+                    abi::Error::NotFound,
+                )));
+            }
+            Some(crate::scheduler::PidWait::NotYet) => {
                 arch::serial::write_str("protofire: a program waits for a child\n");
                 if !crate::scheduler::has_selectable() {
                     crate::scheduler::idle_until_woken();
@@ -369,29 +337,34 @@ pub(crate) fn serve_lifecycle(
                 // task, so the epilogue resumes the waiter at the instruction
                 // after its `svc` with `x0` still holding whatever the call
                 // before left, the wait skipped, and the program exits with
-                // a number the wait never answered.  The sleep path answers
-                // the switch this way and has always worked; this branch and
-                // the pipe's read were the two that did not.
+                // a number the wait never answered.
                 return Some(crate::scheduler::switch_without_saving(frame));
+            }
+            // No scheduler: nothing can be waited for, and the honest answer
+            // is the one a host build gives for anything it cannot serve.
+            None => {
+                return Some(CallOutcome::Return(abi::syscall::encode_error(
+                    abi::Error::NotImplemented,
+                )));
             }
         }
     }
 
     // Waiting for **one named** process: `WaitProcessOf(pid)`.
     //
-    // The other half of the wait pair.  `WaitProcess` answers about whichever
-    // process finished first, which is all a boot with one process tree could
-    // say when it was added, and it is the wrong answer for a parent asking
-    // about its own child, because the child's status arrives only if the child
-    // happened to be first.  This call names the pid, so what it answers is
-    // about the process the caller meant.
+    // The other half of the wait pair.  `WaitProcessOf` names one pid and
+    // waits for that process wherever it is in the tree: the boot's pipe
+    // reader waits for the writer by pid, and a spawned thread waits for its
+    // own process's main thread by pid.  The anonymous `WaitProcess` above is
+    // the one scoped to the caller's children.  A pid no unreported process
+    // has, or an already consumed status, is `NotFound`.
     //
     // Three outcomes, and the difference between them is why the answer is not
     // a bare `Option`:
     //
-    // - the process ended: its status;
-    // - no unreported task has that pid: `NotFound`, either because it never
-    //   existed or because a wait already consumed its status;
+    // - the process ended: its status, consumed once;
+    // - no unreported process has that pid: `NotFound`, either because it never
+    //   existed or a wait already consumed it;
     // - it has not ended yet: park, and its exit is what wakes the park.
     if number == SyscallNumber::WaitProcessOf as usize {
         let pid = call.arguments[0] as u32;

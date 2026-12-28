@@ -164,42 +164,91 @@ impl Scheduler {
         answer
     }
 
-    /// Park the current task until a process exits, unless one already has.
+    /// Park the current task until one of its children exits, unless one has.
     ///
     /// The wait `WaitProcess` makes, written with the same discipline as
     /// [`Self::block_unless`] and for the same reason: the caller's own check
-    ///, has a process finished?, and the park have a gap, and on a machine
-    /// with two CPUs a child's exit can fire inside it, waking a blocked set
-    /// that does not hold the waiter yet.  The re-check reads the exit
-    /// statuses under the same lock, so a child that died while the call was
-    /// deciding to wait answers the call at once, and one that dies after
-    /// finds the task in the blocked set.
+    /// (has a child finished?) and the park have a gap, and on a machine with
+    /// two CPUs a child's exit can fire inside it, waking a blocked set that
+    /// does not hold the waiter yet.  The re-check reads the child exits under
+    /// the same lock, so a child that died while the call was deciding to wait
+    /// answers the call at once, and one that dies after finds the task in the
+    /// blocked set.
     ///
-    /// `Some(status)` is the first exit's status, and the caller hands it to
-    /// the program; `None` is a parked task.
-    pub fn block_unless_exit(&mut self, cpu: usize, frame: &Context) -> Option<usize> {
-        let answer = self.first_exited().and_then(|task| task.status());
-        if answer.is_none() {
-            self.block(cpu, frame);
+    /// The answer is a [`PidWait`] like the named wait's: `Ended(status)` is
+    /// the first child to exit, consumed here; `NotYet` is a living child and
+    /// the caller parked; `NoSuchProcess` is no child to wait for at all, so a
+    /// caller with none is told rather than parked for ever.
+    pub fn block_unless_exit(&mut self, cpu: usize, frame: &Context) -> PidWait {
+        let Some(caller) = self.current_pid(cpu) else {
+            return PidWait::NoSuchProcess;
+        };
+        if let Some(status) = self.first_child_exit(caller) {
+            return PidWait::Ended(status);
         }
-        answer
+        if !self.has_living_child(caller) {
+            return PidWait::NoSuchProcess;
+        }
+        self.block(cpu, frame);
+        PidWait::NotYet
     }
 
-    /// Park the current task until the process `pid` exits, unless it has.
+    /// Consume the first unreported finished child of `caller`, by exit order.
+    ///
+    /// "First" is the child that exited first, recorded on the task when the
+    /// main thread's status was stored, not the first slot in the table: a
+    /// task vector ordered by admission would answer a later child before an
+    /// earlier one whenever the earlier one was forked second.  The status is
+    /// marked reported as it is read, so an anonymous wait reaps the zombie
+    /// exactly as the named one does.
+    fn first_child_exit(&mut self, caller: u32) -> Option<usize> {
+        let index = self
+            .tasks
+            .iter()
+            .enumerate()
+            .filter(|(_, task)| {
+                Self::is_child_of(caller, task) && task.status.is_some() && !task.status_reported
+            })
+            .min_by_key(|(index, task)| (task.exit_order, *index))
+            .map(|(index, _)| index)?;
+        let task = self.tasks.get_mut(index)?;
+        task.status_reported = true;
+        task.status
+    }
+
+    /// Park the current task until the named process `pid` exits, unless it has.
     ///
     /// `WaitProcessOf`'s park, with the same lock discipline as
     /// [`Self::block_unless_exit`]: the lookup and the park are one critical
-    /// section, so a child's exit either happened before the lookup saw it or
-    /// finds the waiter already in the blocked set.
+    /// section, so the target's exit either happened before the lookup saw it
+    /// or finds the waiter already in the blocked set.  The named wait is by
+    /// pid across the tree; only a main thread naming its own pid is refused,
+    /// because that would be a task parking on itself.
     ///
     /// Answers a [`PidWait`], because the three outcomes are genuinely
     /// different and a caller that folded any two of them together would be
     /// wrong:
     ///
     /// - the process ended, with its status;
-    /// - no task has that pid, a fact to report, not a reason to wait;
+    /// - no unreported process has that pid, a fact to report, not a reason to
+    ///   wait;
     /// - it exists and has not ended, which is the one case that parks.
     pub fn block_unless_pid(&mut self, cpu: usize, frame: &Context, pid: u32) -> PidWait {
+        // The main thread cannot wait on its own process; that would be a task
+        // parking on itself.  A spawned thread of the same process may, which
+        // is how `apps/init` proves its pages outlive its main thread.
+        if let Some((caller_pid, caller_tid)) = self
+            .running
+            .get(cpu)
+            .copied()
+            .flatten()
+            .and_then(|index| self.tasks.get(index))
+            .map(|task| (task.pid, task.tid))
+            && caller_pid == pid
+            && caller_tid == caller_pid
+        {
+            return PidWait::NoSuchProcess;
+        }
         let answer = self.consume_exit_status(pid);
         if matches!(answer, PidWait::NotYet) {
             self.block(cpu, frame);
@@ -207,28 +256,35 @@ impl Scheduler {
         answer
     }
 
-    /// Consume the exit status of `pid`, if a wait for that process may take
-    /// it.
+    /// Consume the exit status of `pid`, if a wait for that process may take it.
+    ///
+    /// The named wait is by pid across the tree, as it has always been: the
+    /// boot's pipe reader waits for the writer it is not a child of, and a
+    /// spawned thread waits for its own process's main thread.  The anonymous
+    /// wait is the one scoped to the caller's children.
     ///
     /// The **main thread's** status, which is `tid == pid`: a spawned thread
     /// that exits finishes its task and leaves `status` `None`, so a search
     /// that did not exclude it would find the sibling first, answer `NotYet`,
-    /// and park a parent beside a process whose main thread had already
+    /// and park a waiter beside a process whose main thread had already
     /// finished.
     pub(crate) fn consume_exit_status(&mut self, pid: u32) -> PidWait {
-        match self
+        let Some(index) = self
             .tasks
             .iter()
-            .position(|task| task.pid == pid && task.tid == task.pid && !task.status_reported)
-        {
-            Some(index) => match self.tasks[index].status {
-                Some(status) => {
-                    self.tasks[index].status_reported = true;
-                    PidWait::Ended(status)
-                }
-                None => PidWait::NotYet,
-            },
-            None => PidWait::NoSuchProcess,
+            .position(|task| task.pid == pid && task.tid == task.pid)
+        else {
+            return PidWait::NoSuchProcess;
+        };
+        if self.tasks[index].status_reported {
+            return PidWait::NoSuchProcess;
+        }
+        match self.tasks[index].status {
+            Some(status) => {
+                self.tasks[index].status_reported = true;
+                PidWait::Ended(status)
+            }
+            None => PidWait::NotYet,
         }
     }
 

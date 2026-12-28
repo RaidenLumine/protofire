@@ -267,6 +267,14 @@ pub struct Task {
     /// a wait answers it, the slot may be reused by a later spawn or fork
     /// without changing any task index held by the scheduler.
     pub(crate) status_reported: bool,
+    /// When this main thread exited, relative to the scheduler's other exits.
+    ///
+    /// The anonymous wait answers the child that exited first, and a task
+    /// vector ordered by admission is not ordered by exit.  The number is
+    /// assigned once, when the main thread's status is recorded; zero is the
+    /// value a task that has not exited carries and the first exit also gets
+    /// zero, so the field is read only together with `status`.
+    pub(crate) exit_order: u64,
     /// Where this program's fault handler lives, or `None` for a program that
     /// has none.
     ///
@@ -676,6 +684,7 @@ impl Task {
             status: None,
             exiting: false,
             status_reported: false,
+            exit_order: 0,
             handler: None,
             last_cpu: usize::MAX,
             ran_off_boot_cpu: usize::MAX,
@@ -751,6 +760,7 @@ impl Task {
             status: None,
             exiting: false,
             status_reported: false,
+            exit_order: 0,
             handler: None,
             last_cpu: usize::MAX,
             ran_off_boot_cpu: usize::MAX,

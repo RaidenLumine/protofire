@@ -1010,21 +1010,6 @@ pub fn has_other_runnable() -> bool {
     })
 }
 
-/// Whether a task other than the running one could still finish.
-///
-/// The question `WaitProcess` asks before parking.  Deliberately not
-/// [`has_other_runnable`]: a task that is asleep or blocked is precisely what
-/// a wait is waiting for, and answering `NotFound` because the child was
-/// asleep would turn a wait into an error.
-pub fn has_other_unfinished() -> bool {
-    let cpu = this_cpu();
-    with_scheduler(|scheduler| {
-        scheduler
-            .as_ref()
-            .is_some_and(|scheduler| scheduler.has_other_unfinished(cpu))
-    })
-}
-
 /// Whether any installed task could be selected right now.
 pub fn has_selectable() -> bool {
     let cpu = this_cpu();
@@ -1078,12 +1063,13 @@ pub fn block_unless<T>(frame: &arch::Context, recheck: impl FnOnce() -> Option<T
     answer
 }
 
-/// Park the running task until the process `pid` exits, unless it has.
+/// Park the running task until the named process `pid` exits, unless it has.
 ///
 /// `None` when no scheduler is installed, the state before the boot installs
 /// one and the state a host test that never installs one is in.  Otherwise the
 /// answer is the scheduler's [`PidWait`], which names all three outcomes so a
-/// caller cannot fold "no such process" into "not yet".
+/// caller cannot fold "no such process" into "not yet".  The named wait is by
+/// pid across the tree; a main thread naming its own pid is refused.
 pub fn block_unless_pid(frame: &arch::Context, pid: u32) -> Option<PidWait> {
     let cpu = this_cpu();
     with_scheduler(|scheduler| {
@@ -1286,25 +1272,19 @@ pub fn placings_home() -> (usize, Option<(u32, usize)>) {
     })
 }
 
-/// Park the running task until a process exits, unless one already has.
+/// Park the running task until one of its children exits, unless one already has.
 ///
-/// `WaitProcess`'s own park.  The exit statuses are read **under the same
-/// lock** the exit's wake takes, the discipline [`block_unless`] argues
-/// so the exit and the park have exactly two orders: the process died first
-/// and its status comes back for the caller, or the task is parked before
-/// the exit's wake looks and the wake ends it.
-///
-/// `Some(status)` answers the call; `None` is a parked task, and the
-/// caller's next step is the wait it was already shaped for.
-pub fn block_unless_exit(frame: &arch::Context) -> Option<usize> {
+/// `WaitProcess`'s own park.  The child exits are read **under the same
+/// lock** the exit's wake takes, the discipline [`block_unless`] argues, so
+/// the exit and the park have exactly two orders: the child died first and its
+/// status comes back for the caller, or the task is parked before the exit's
+/// wake looks and the wake ends it.  The answer is a [`PidWait`] like the
+/// named wait's: `Ended(status)` answers the call, `NotYet` is a parked task,
+/// and `NoSuchProcess` is no child to wait for at all.  `None` is no
+/// scheduler installed, the host build's state.
+pub fn block_unless_exit(frame: &arch::Context) -> Option<PidWait> {
     let cpu = this_cpu();
-    let mut answer: Option<usize> = None;
-    with_scheduler(|scheduler| {
-        if let Some(scheduler) = scheduler {
-            answer = scheduler.block_unless_exit(cpu, frame);
-        }
-    });
-    answer
+    with_scheduler(|scheduler| scheduler.as_mut().map(|s| s.block_unless_exit(cpu, frame)))
 }
 
 /// How many installed tasks are blocked, for a boot line that reports it.
@@ -2158,22 +2138,6 @@ pub fn current_ran_off_boot_cpu() -> usize {
 pub fn current_parent() -> Option<u32> {
     let cpu = this_cpu();
     with_scheduler(|scheduler| scheduler.as_ref()?.current_parent(cpu))
-}
-
-/// The status of the first unreported process that has exited, if any has.
-///
-/// A wait in this boot has one process tree, so "the first exit" is the only
-/// answer it can give; a caller that needs a particular child needs a wait
-/// that names a pid.  This anonymous form does not reap the zombie; the named
-/// wait does, because only the pid identifies the status a supervisor takes
-/// responsibility for.
-pub fn first_exit_status() -> Option<usize> {
-    with_scheduler(|scheduler| {
-        scheduler
-            .as_ref()?
-            .first_exited()
-            .and_then(|task| task.status())
-    })
 }
 
 /// Every process that has exited, with its id and status.

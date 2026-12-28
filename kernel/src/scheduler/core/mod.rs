@@ -112,6 +112,8 @@ pub struct Scheduler {
     pub(crate) delivered_signals: usize,
     /// Programs that have exited.
     pub(crate) exited: usize,
+    /// The order number the next main-thread exit takes.
+    pub(crate) next_exit_order: u64,
     /// Every exit status, retained after its task slot is reused.
     ///
     /// Kept apart from the task slots because a reaped slot may be reused.
@@ -213,6 +215,7 @@ impl Scheduler {
             switches: 0,
             delivered_signals: 0,
             exited: 0,
+            next_exit_order: 0,
             exit_history: alloc::vec::Vec::new(),
             fault_history: alloc::vec::Vec::new(),
             next_pid: 1,
@@ -526,7 +529,11 @@ impl Scheduler {
             .map(|task| ProcessSnapshot {
                 pid: task.pid,
                 tid: task.tid,
-                parent: task.parent,
+                parent: if task.parent == crate::programs::NO_PARENT {
+                    crate::programs::BOOT_PROCESS
+                } else {
+                    task.parent
+                },
                 state: match task.state {
                     State::Runnable => abi::introspect::PROCESS_STATE_RUNNABLE,
                     State::Sleeping { .. } => abi::introspect::PROCESS_STATE_SLEEPING,
@@ -551,11 +558,84 @@ impl Scheduler {
         self.exit_history.push((pid, status));
     }
 
-    /// The first task that has exited, in the order it was added.
-    pub fn first_exited(&self) -> Option<&Task> {
+    /// Whether `pid` names a process that can still run or wait.
+    ///
+    /// A process is alive while any of its tasks is unfinished and has not
+    /// begun to exit.  A parent whose main thread has begun to exit is still
+    /// alive when a sibling thread remains; once every task of the pid is
+    /// finished or exiting, the process is gone and none of its children can
+    /// be waited for any more.  The boot's own id is treated as alive because
+    /// the boot owns the programs it starts and their statuses stay observable
+    /// by a named wait; the orphan marker is never alive.
+    pub(crate) fn process_alive(&self, pid: u32) -> bool {
+        if pid == crate::programs::BOOT_PROCESS {
+            return true;
+        }
+        if pid == crate::programs::NO_PARENT {
+            return false;
+        }
         self.tasks
             .iter()
-            .find(|task| task.status.is_some() && !task.status_reported)
+            .any(|task| task.pid == pid && task.state != State::Finished && !task.exiting)
+    }
+
+    /// Whether `task` is a main-thread child of `caller`.
+    ///
+    /// Only the main thread answers a wait for a process, and a process is
+    /// never its own child.  A spawned thread carries its process's pid and
+    /// parent, so the main-thread test is what keeps a sibling task from being
+    /// mistaken for a child.
+    fn is_child_of(caller: u32, task: &Task) -> bool {
+        task.tid == task.pid && task.parent == caller && task.pid != caller
+    }
+
+    /// Whether `caller` has a child that has not ended.
+    ///
+    /// The question the anonymous wait asks before parking: a child that is
+    /// asleep or parked can still finish, while no child at all is a fact to
+    /// report rather than a reason to wait.
+    pub(crate) fn has_living_child(&self, caller: u32) -> bool {
+        self.tasks
+            .iter()
+            .any(|task| Self::is_child_of(caller, task) && task.state != State::Finished)
+    }
+
+    /// Release what a process that has just ended left behind in the table.
+    ///
+    /// A finished child whose status nobody reported becomes unreachable the
+    /// moment its parent ends, so its zombie is reported here and its slot can
+    /// be reused.  A living child has no parent left to wait for it, so its
+    /// parent becomes the boot's own id, zero: when it exits it will be
+    /// released by the same rule that a parentless process is.  A task whose
+    /// parent is already zero is never one of these children.
+    fn release_orphaned_children(&mut self, pid: u32) {
+        // The process's own main status is kept for its parent when that
+        // parent is alive; when it is not and no thread survives, nobody can
+        // wait for it either.
+        let main_parent = self
+            .tasks
+            .iter()
+            .find(|task| task.pid == pid && task.tid == task.pid)
+            .map(|task| task.parent);
+        let parent_alive = main_parent.is_some_and(|parent| self.process_alive(parent));
+        for task in &mut self.tasks {
+            if task.pid == pid
+                && task.tid == task.pid
+                && task.state == State::Finished
+                && !task.status_reported
+                && !parent_alive
+            {
+                task.status_reported = true;
+            }
+            if task.tid != task.pid || task.parent != pid || task.pid == pid {
+                continue;
+            }
+            if task.state == State::Finished {
+                task.status_reported = true;
+            } else {
+                task.parent = crate::programs::NO_PARENT;
+            }
+        }
     }
 
     /// Begin the running task's exit, answering its pid and whether it is the
@@ -597,25 +677,6 @@ impl Scheduler {
                 && task.state == State::Runnable
                 && !self.is_running_elsewhere(cpu, index)
                 && Self::may_run_on(task, cpu)
-        })
-    }
-
-    /// Whether a task other than the current one could still finish.
-    ///
-    /// The question a `WaitProcess` asks before parking itself, and
-    /// deliberately **not** [`Self::has_other_runnable`]: that one asks whether
-    /// a switch would be a switch, and a sleeping task answers no to it.  A
-    /// sleeping task is exactly what a wait is waiting for, it will wake and
-    /// exit, so a wait that used the runnable question would answer
-    /// `NotFound` to a parent whose child was asleep, which is a hang reported
-    /// as an error.
-    ///
-    /// So this counts every task that is not `Finished` and is not the
-    /// current one, whatever the reason it is not running now.
-    pub fn has_other_unfinished(&self, cpu: usize) -> bool {
-        let mine = self.running.get(cpu).copied().flatten();
-        self.tasks.iter().enumerate().any(|(index, task)| {
-            index != mine.unwrap_or(usize::MAX) && task.state != State::Finished
         })
     }
 

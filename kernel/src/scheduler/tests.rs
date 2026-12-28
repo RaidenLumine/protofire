@@ -524,18 +524,29 @@ fn a_park_whose_question_is_still_open_parks_and_a_wake_ends_it() {
 #[test]
 fn a_wait_whose_exit_already_happened_answers_it_without_parking() {
     let mut scheduler = Scheduler::new();
-    scheduler.add(Task::without_space("a"));
-    scheduler.add(Task::without_space("b"));
+    let mut parent = Task::without_space("parent");
+    parent.identify(10, 0);
+    scheduler.add(parent);
+    let mut child = Task::without_space("child");
+    child.identify(11, 10);
+    scheduler.add(child);
     assert_eq!(scheduler.claim(0), Claim::Took(0));
-    let mut frame = starting_context(0, 0);
 
-    // a exits with 7; b is what this cpu runs next.
-    scheduler.schedule_on(0, &mut frame, true, true, Some(7));
-    let _ = scheduler.claim(0);
+    // The child exited with 7 before the parent's wait was made.
+    scheduler.tasks[1].state = State::Finished;
+    scheduler.tasks[1].status = Some(7);
     let waited_at = starting_context(0x80_0000_1234, 0x80_0000_2000);
 
     let answer = scheduler.block_unless_exit(0, &waited_at);
-    assert_eq!(answer, Some(7), "the first exit's status is the answer");
+    assert_eq!(
+        answer,
+        PidWait::Ended(7),
+        "the child's status is the answer"
+    );
+    assert!(
+        scheduler.tasks[1].status_reported,
+        "the anonymous wait reaps the zombie"
+    );
     assert_eq!(scheduler.blocked(), 0, "nothing parked");
     assert!(scheduler.has_selectable(0), "the waiter is still runnable");
 }
@@ -553,8 +564,12 @@ fn a_sleeping_task_is_a_reason_to_wait() {
     // other task, a child, is asleep.  Both predicates look at that
     // child, and they must disagree about it.
     let mut scheduler = Scheduler::new();
-    scheduler.add(Task::without_space("parent"));
-    scheduler.add(Task::without_space("child"));
+    let mut parent = Task::without_space("parent");
+    parent.identify(10, 0);
+    scheduler.add(parent);
+    let mut child = Task::without_space("child");
+    child.identify(11, 10);
+    scheduler.add(child);
     assert_eq!(scheduler.claim(0), Claim::Took(0));
 
     // The child asleep, reached directly: a host has one CPU slot, so there
@@ -567,8 +582,8 @@ fn a_sleeping_task_is_a_reason_to_wait() {
         "a switch now would be a timer tick, not a switch"
     );
     assert!(
-        scheduler.has_other_unfinished(0),
-        "but the sleeper will wake and exit, which is what a wait waits for"
+        scheduler.has_living_child(10),
+        "but the sleeper can wake and exit, which is what a wait waits for"
     );
 }
 
@@ -786,19 +801,32 @@ fn a_signal_surfaces_in_the_target_s_wait_and_no_one_else_s() {
 #[test]
 fn a_finished_task_is_not_a_reason_to_wait() {
     let mut scheduler = Scheduler::new();
-    scheduler.add(Task::without_space("parent"));
+    let mut parent = Task::without_space("parent");
+    parent.identify(10, 0);
+    scheduler.add(parent);
     assert_eq!(scheduler.claim(0), Claim::Took(0));
 
     assert!(
-        !scheduler.has_other_unfinished(0),
-        "the only task is the one asking"
+        !scheduler.has_living_child(10),
+        "the caller has no child to wait for"
     );
 
-    scheduler.add(Task::without_space("child"));
-    assert!(scheduler.has_other_unfinished(0), "a live child counts");
+    let mut child = Task::without_space("child");
+    child.identify(11, 10);
+    scheduler.add(child);
+    assert!(scheduler.has_living_child(10), "a live child counts");
 
-    // The parent exits; the child is the only unfinished task left, and a
-    // CPU running it would not be waiting on itself.
+    // Once the child is finished it is no longer a living child, even though
+    // its slot is still in the table.
+    scheduler.tasks[1].state = State::Finished;
+    scheduler.tasks[1].status = Some(0);
+    scheduler.tasks[1].status_reported = true;
+    assert!(
+        !scheduler.has_living_child(10),
+        "a finished child does not keep the wait open"
+    );
+
+    // The parent exits; the child is not waited for and the process ends.
     let mut frame = starting_context(0, 0);
     scheduler.schedule(0, &mut frame, true);
     assert_eq!(scheduler.exited(), 1);
@@ -815,19 +843,25 @@ fn a_finished_task_is_not_a_reason_to_wait() {
 #[test]
 fn a_pid_keyed_wait_answers_about_the_process_it_names() {
     let mut scheduler = Scheduler::new();
-    for (name, pid) in [("parent", 10u32), ("first", 11), ("second", 12)] {
+    let mut parent = Task::without_space("parent");
+    parent.identify(10, 0);
+    scheduler.add(parent);
+    for (name, pid) in [("first", 11u32), ("second", 12)] {
         let mut task = Task::without_space(name);
         task.identify(pid, 10);
         scheduler.add(task);
     }
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    scheduler.tasks[1].state = State::Finished;
     scheduler.tasks[1].status = Some(11);
+    scheduler.tasks[2].state = State::Finished;
     scheduler.tasks[2].status = Some(22);
 
     let assert_at = starting_context(0x80_0000_1234, 0x80_0000_2000);
     assert_eq!(
         scheduler.block_unless_pid(0, &assert_at, 12),
         PidWait::Ended(22),
-        "the process the caller named"
+        "the child the caller named"
     );
     assert_eq!(
         scheduler.block_unless_pid(0, &assert_at, 11),
@@ -844,7 +878,9 @@ fn a_pid_keyed_wait_answers_about_the_process_it_names() {
 #[test]
 fn a_pid_keyed_wait_refuses_a_process_that_does_not_exist() {
     let mut scheduler = Scheduler::new();
-    scheduler.add(Task::without_space("only"));
+    let mut parent = Task::without_space("only");
+    parent.identify(10, 0);
+    scheduler.add(parent);
     assert_eq!(scheduler.claim(0), Claim::Took(0));
     let frame = starting_context(0x80_0000_1234, 0x80_0000_2000);
 
@@ -863,9 +899,11 @@ fn a_pid_keyed_wait_refuses_a_process_that_does_not_exist() {
 #[test]
 fn a_pid_keyed_wait_parks_until_the_process_ends() {
     let mut scheduler = Scheduler::new();
-    scheduler.add(Task::without_space("parent"));
+    let mut parent = Task::without_space("parent");
+    parent.identify(10, 0);
+    scheduler.add(parent);
     let mut child = Task::without_space("child");
-    child.identify(42, 0);
+    child.identify(42, 10);
     scheduler.add(child);
     assert_eq!(scheduler.claim(0), Claim::Took(0));
     let frame = starting_context(0x80_0000_1234, 0x80_0000_2000);
@@ -874,17 +912,20 @@ fn a_pid_keyed_wait_parks_until_the_process_ends() {
     assert_eq!(scheduler.blocked(), 1, "the child has not ended");
 }
 
-/// A wait whose exit has not happened parks./// A wait whose exit has not
-/// happened parks.
+/// A wait whose child has not exited parks.
 #[test]
 fn a_wait_with_no_exit_parks() {
     let mut scheduler = Scheduler::new();
-    scheduler.add(Task::without_space("a"));
-    scheduler.add(Task::without_space("b"));
+    let mut parent = Task::without_space("parent");
+    parent.identify(10, 0);
+    scheduler.add(parent);
+    let mut child = Task::without_space("child");
+    child.identify(11, 10);
+    scheduler.add(child);
     assert_eq!(scheduler.claim(0), Claim::Took(0));
     let frame = starting_context(0, 0);
 
-    assert_eq!(scheduler.block_unless_exit(0, &frame), None);
+    assert_eq!(scheduler.block_unless_exit(0, &frame), PidWait::NotYet);
     assert_eq!(scheduler.blocked(), 1);
 }
 
@@ -899,12 +940,16 @@ fn a_wait_with_no_exit_parks() {
 #[test]
 fn a_process_finishing_wakes_what_waited_on_it() {
     let mut scheduler = Scheduler::new();
-    scheduler.add(Task::without_space("a"));
-    scheduler.add(Task::without_space("b"));
+    let mut parent = Task::without_space("parent");
+    parent.identify(10, 0);
+    scheduler.add(parent);
+    let mut child = Task::without_space("child");
+    child.identify(11, 10);
+    scheduler.add(child);
     assert_eq!(scheduler.claim(0), Claim::Took(0));
     let mut frame = starting_context(0, 0);
 
-    // A preemption puts b on the cpu and leaves a runnable beside it.
+    // A preemption puts the child on the cpu and leaves the parent runnable.
     scheduler.schedule(0, &mut frame, false);
 
     // The waiter parks, on a machine this is `block_unless_exit` parking
@@ -1045,8 +1090,9 @@ fn clearing_image_state_twice_is_harmless() {
 #[test]
 fn an_exit_status_is_reported_once() {
     let mut scheduler = Scheduler::new();
-    scheduler.add(Task::without_space("zombie"));
-    scheduler.tasks[0].identify(7, 0);
+    let mut child = Task::without_space("zombie");
+    child.identify(7, 10);
+    scheduler.add(child);
     scheduler.tasks[0].state = super::task::State::Finished;
     scheduler.tasks[0].status = Some(23);
 
@@ -1088,21 +1134,24 @@ fn a_reaped_slot_is_reused_in_place() {
 #[test]
 fn a_zombie_without_a_wait_keeps_its_slot() {
     let mut scheduler = Scheduler::new();
+    let mut parent = Task::without_space("parent");
+    parent.identify(10, 0);
+    scheduler.add(parent);
     scheduler.add(Task::without_space("zombie"));
-    scheduler.tasks[0].identify(3, 0);
-    scheduler.tasks[0].state = super::task::State::Finished;
-    scheduler.tasks[0].status = Some(0);
+    scheduler.tasks[1].identify(3, 10);
+    scheduler.tasks[1].state = super::task::State::Finished;
+    scheduler.tasks[1].status = Some(0);
 
     let mut next = Task::without_space("next");
-    next.identify(4, 0);
+    next.identify(4, 10);
     scheduler.admit_task(next);
 
     assert_eq!(
         scheduler.len(),
-        2,
+        3,
         "the unreported status still needs a slot"
     );
-    assert_eq!(scheduler.tasks[0].pid(), 3);
+    assert_eq!(scheduler.tasks[1].pid(), 3);
 }
 
 /// Exit history survives completion order and reports by process creation id.
@@ -1594,10 +1643,10 @@ fn a_thread_shares_its_process_pid_and_has_a_tid_of_its_own() {
 fn a_listing_names_threads_and_a_wait_names_processes() {
     let mut scheduler = Scheduler::new();
     let mut process = Task::without_space("process");
-    process.identify(7, 0);
+    process.identify(7, 1);
     scheduler.add(process);
     let mut thread = Task::without_space("thread");
-    thread.name_thread(11, 7, 0);
+    thread.name_thread(11, 7, 1);
     scheduler.add(thread);
 
     let listing = scheduler.process_listing();
@@ -1619,10 +1668,10 @@ fn a_listing_names_threads_and_a_wait_names_processes() {
 fn a_thread_s_exit_does_not_answer_for_its_process() {
     let mut scheduler = Scheduler::new();
     let mut process = Task::without_space("process");
-    process.identify(7, 0);
+    process.identify(7, 1);
     scheduler.add(process);
     let mut thread = Task::without_space("thread");
-    thread.name_thread(11, 7, 0);
+    thread.name_thread(11, 7, 1);
     scheduler.add(thread);
 
     // The thread finishes first, with a status of its own.  A process exit
@@ -1690,10 +1739,10 @@ fn a_signal_reaches_the_process_not_whichever_thread_is_first() {
 fn a_pin_applies_to_every_thread_of_a_process() {
     let mut scheduler = Scheduler::new();
     let mut process = Task::without_space("process");
-    process.identify(7, 0);
+    process.identify(7, 1);
     scheduler.add(process);
     let mut thread = Task::without_space("thread");
-    thread.name_thread(11, 7, 0);
+    thread.name_thread(11, 7, 1);
     scheduler.add(thread);
 
     assert_eq!(
@@ -1790,4 +1839,289 @@ fn a_diagnostic_quiet_bit_is_per_pid_and_bounded() {
     assert!(!super::diagnostics_quiet_for(pid));
     assert!(!super::set_diagnostics_quiet_for(64, true));
     assert!(!super::diagnostics_quiet_for(64));
+}
+
+/// Give a task an identity and add it to the scheduler.
+fn named_task(scheduler: &mut Scheduler, name: &'static str, pid: u32, parent: u32) {
+    let mut task = Task::without_space(name);
+    task.identify(pid, parent);
+    scheduler.add(task);
+}
+
+/// Switch the boot CPU from its current task to the next runnable one.
+fn step_to_next(scheduler: &mut Scheduler) {
+    let mut frame = starting_context(0, 0);
+    scheduler.schedule(0, &mut frame, false);
+}
+
+/// Run the current task to its exit with `status`.
+fn exit_current(scheduler: &mut Scheduler, status: usize) {
+    let mut frame = starting_context(0, 0);
+    scheduler.schedule_on(0, &mut frame, true, true, Some(status));
+}
+
+/// The anonymous wait never answers for a process that is not the caller's child.
+///
+/// Two processes can each have a child; the finished child of the stranger
+/// must not satisfy the caller's anonymous wait and must not have its status
+/// consumed by that refusal.  The named wait, by contrast, names a pid across
+/// the tree and takes it.
+#[test]
+fn an_anonymous_wait_does_not_answer_for_a_strangers_child() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "parent", 10, 0);
+    named_task(&mut scheduler, "stranger", 30, 0);
+    named_task(&mut scheduler, "strangers child", 20, 30);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+
+    scheduler.tasks[2].state = State::Finished;
+    scheduler.tasks[2].status = Some(5);
+    let frame = starting_context(0x80_0000_1234, 0x80_0000_2000);
+
+    assert_eq!(
+        scheduler.block_unless_exit(0, &frame),
+        PidWait::NoSuchProcess,
+        "the caller has no child of its own"
+    );
+    assert!(
+        !scheduler.tasks[2].status_reported,
+        "the anonymous wait did not consume the stranger's status"
+    );
+    assert_eq!(
+        scheduler.block_unless_pid(0, &frame, 20),
+        PidWait::Ended(5),
+        "the named wait takes the pid it was given"
+    );
+    assert!(scheduler.tasks[2].status_reported);
+    assert_eq!(scheduler.blocked(), 0);
+}
+
+/// The anonymous wait answers children in exit order, once each.
+///
+/// Two children exit in turn, first one and then the other; the wait returns
+/// the first child's status and reaps it, then the second's, then reports that
+/// nothing is left to wait for instead of parking.
+#[test]
+fn an_anonymous_wait_answers_children_in_exit_order() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "parent", 10, 0);
+    named_task(&mut scheduler, "first", 11, 10);
+    named_task(&mut scheduler, "second", 12, 10);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+
+    step_to_next(&mut scheduler);
+    exit_current(&mut scheduler, 31);
+    exit_current(&mut scheduler, 32);
+
+    let frame = starting_context(0x80_0000_1234, 0x80_0000_2000);
+    assert_eq!(scheduler.block_unless_exit(0, &frame), PidWait::Ended(31));
+    assert_eq!(scheduler.block_unless_exit(0, &frame), PidWait::Ended(32));
+    assert_eq!(
+        scheduler.block_unless_exit(0, &frame),
+        PidWait::NoSuchProcess,
+        "both children were consumed"
+    );
+    assert_eq!(
+        scheduler.block_unless_pid(0, &frame, 11),
+        PidWait::NoSuchProcess,
+        "the named wait cannot answer an already reaped child"
+    );
+    assert_eq!(scheduler.blocked(), 0);
+}
+
+/// Consuming a child's status frees its slot for a later admission.
+#[test]
+fn an_anonymous_wait_reaps_the_zombie_and_frees_its_slot() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "parent", 10, 0);
+    named_task(&mut scheduler, "child", 11, 10);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    step_to_next(&mut scheduler);
+    exit_current(&mut scheduler, 21);
+
+    let frame = starting_context(0x80_0000_1234, 0x80_0000_2000);
+    assert_eq!(scheduler.block_unless_exit(0, &frame), PidWait::Ended(21));
+    assert!(scheduler.tasks[1].status_reported);
+
+    named_task(&mut scheduler, "replacement", 12, 10);
+    assert_eq!(scheduler.len(), 2, "the reaped slot was reused");
+    assert_eq!(scheduler.tasks[1].pid(), 12);
+}
+
+/// A caller with no child is told so rather than parked for ever.
+#[test]
+fn a_wait_with_no_children_answers_rather_than_parking() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "parent", 10, 0);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    let frame = starting_context(0x80_0000_1234, 0x80_0000_2000);
+
+    assert_eq!(
+        scheduler.block_unless_exit(0, &frame),
+        PidWait::NoSuchProcess
+    );
+    assert_eq!(
+        scheduler.blocked(),
+        0,
+        "no child is a fact to report, not a reason to wait"
+    );
+}
+
+/// A child's exit is a zombie while its parent lives, and is waited for once.
+#[test]
+fn a_child_with_a_living_parent_keeps_its_zombie() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "parent", 10, 0);
+    named_task(&mut scheduler, "child", 11, 10);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    step_to_next(&mut scheduler);
+    exit_current(&mut scheduler, 44);
+
+    assert!(
+        !scheduler.tasks[1].status_reported,
+        "a living parent can still wait for this exit"
+    );
+    let frame = starting_context(0x80_0000_1234, 0x80_0000_2000);
+    assert_eq!(
+        scheduler.block_unless_pid(0, &frame, 11),
+        PidWait::Ended(44)
+    );
+    assert!(scheduler.tasks[1].status_reported);
+}
+
+/// A parent's exit releases its zombie child and detaches its living one.
+///
+/// A finished child whose status nobody reported becomes unreachable when the
+/// parent ends, so it is reported immediately; a living child has no parent to
+/// wait for it and is reparented to the boot's own id, zero.  The parent
+/// itself, whose parent is zero, is released at once too.
+#[test]
+fn a_parent_s_exit_releases_its_children() {
+    let mut scheduler = Scheduler::new();
+    // The parent itself is the child of a process that is already gone, so
+    // nobody can wait for the parent either.
+    named_task(&mut scheduler, "parent", 10, 99);
+    named_task(&mut scheduler, "zombie child", 11, 10);
+    named_task(&mut scheduler, "living child", 12, 10);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+
+    // The first child exits while the parent is alive, so it stays unreported.
+    step_to_next(&mut scheduler);
+    exit_current(&mut scheduler, 41);
+    assert!(!scheduler.tasks[1].status_reported);
+
+    // Back to the parent, which exits while its second child still runs.
+    step_to_next(&mut scheduler);
+    exit_current(&mut scheduler, 51);
+
+    assert!(
+        scheduler.tasks[1].status_reported,
+        "the unreachable zombie is released with the parent"
+    );
+    assert_eq!(
+        scheduler.tasks[2].parent,
+        crate::programs::NO_PARENT,
+        "the living child is detached from the parent that is gone"
+    );
+    let listing = scheduler.process_listing();
+    assert_eq!(
+        listing
+            .iter()
+            .find(|entry| entry.pid == 12)
+            .map(|entry| entry.parent),
+        Some(0),
+        "a listing shows the detached child with no parent"
+    );
+    assert!(
+        scheduler.tasks[0].status_reported,
+        "the parent whose own parent is gone is released"
+    );
+}
+
+/// An orphan's exit is auto-reaped; nobody could ever wait for it.
+#[test]
+fn an_orphan_s_exit_is_reaped_without_a_wait() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "parent", 10, 0);
+    named_task(&mut scheduler, "orphan", 11, 10);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+
+    // The parent exits first, orphaning its living child.
+    exit_current(&mut scheduler, 0);
+    assert_eq!(scheduler.tasks[1].parent, crate::programs::NO_PARENT);
+    let _ = scheduler.claim(0);
+
+    // The orphan exits: its parent is zero, so no task can wait for it and
+    // its status is released in the same exit bookkeeping.
+    exit_current(&mut scheduler, 61);
+    assert_eq!(scheduler.tasks[1].status, Some(61));
+    assert!(
+        scheduler.tasks[1].status_reported,
+        "an orphan is released rather than kept as a zombie"
+    );
+}
+
+/// A wait called from a spawned thread sees the process's children.
+///
+/// The caller's pid is the process's pid, whether the caller is the main
+/// thread or a sibling; a wait is a process's question, not one thread's.
+#[test]
+fn a_wait_from_a_thread_sees_the_process_s_children() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "main", 10, 0);
+    let mut thread = Task::without_space("thread");
+    thread.name_thread(12, 10, 0);
+    scheduler.add(thread);
+    named_task(&mut scheduler, "child", 11, 10);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    step_to_next(&mut scheduler);
+    assert_eq!(scheduler.current_pid(0), Some(10));
+
+    scheduler.tasks[2].state = State::Finished;
+    scheduler.tasks[2].status = Some(9);
+    let frame = starting_context(0x80_0000_1234, 0x80_0000_2000);
+    assert_eq!(scheduler.block_unless_exit(0, &frame), PidWait::Ended(9));
+}
+
+/// A spawned thread may wait for its own process's main thread.
+///
+/// This is the existing ordering `apps/init`'s thread exercise uses: the main
+/// thread exits and its sibling waits on the process's own pid to learn that
+/// the process's pages outlived it.  A process whose parent is gone still
+/// keeps that status while a sibling thread can wait for it; the main thread
+/// itself cannot wait for its own pid, because that would park on itself.
+#[test]
+fn a_thread_waiting_for_its_own_process_gets_the_main_status() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "main", 7, 99);
+    let mut thread = Task::without_space("thread");
+    thread.name_thread(12, 7, 99);
+    scheduler.add(thread);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    let frame = starting_context(0x80_0000_1234, 0x80_0000_2000);
+
+    assert_eq!(
+        scheduler.block_unless_pid(0, &frame, 7),
+        PidWait::NoSuchProcess,
+        "the main thread cannot wait on its own pid"
+    );
+    assert_eq!(scheduler.blocked(), 0);
+
+    // The main thread exits with the greeting byte while the sibling runs.
+    exit_current(&mut scheduler, 116);
+    assert!(
+        !scheduler.tasks[0].status_reported,
+        "a surviving thread can still wait for its process"
+    );
+
+    // The sibling takes the main status through its own process's pid.
+    assert_eq!(
+        scheduler.block_unless_pid(0, &frame, 7),
+        PidWait::Ended(116)
+    );
+    assert_eq!(
+        scheduler.block_unless_pid(0, &frame, 7),
+        PidWait::NoSuchProcess,
+        "the status was consumed once"
+    );
 }

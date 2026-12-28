@@ -131,6 +131,24 @@ impl Scheduler {
         #[cfg(target_os = "none")]
         let mut leaving_space = None;
         let mut exit_record = None;
+        // The main-thread exit captured for the parent and order bookkeeping
+        // after the task borrow ends: (task index, pid, parent).
+        let mut main_exit = None;
+        let leaving_pid = leaving.and_then(|index| self.tasks.get(index).map(|task| task.pid));
+        // Whether this exit ends the process: no other task of the pid is
+        // unfinished and none has begun to exit.  Computed before the task
+        // borrow, and independent of the address-space handoff below, because
+        // the reaping rules for children of the process run on the host too.
+        let process_ends = exiting
+            && match (leaving, leaving_pid) {
+                (Some(index), Some(pid)) => !self.tasks.iter().enumerate().any(|(other, held)| {
+                    other != index
+                        && held.pid == pid
+                        && held.state != State::Finished
+                        && !held.exiting
+                }),
+                _ => false,
+            };
         // Whether this exit belongs to a thread whose process survives it, and
         // which task takes the pages.  Computed **before** the mutable borrow
         // of the task, because `surviving_thread` reads the whole table, so it
@@ -176,6 +194,7 @@ impl Scheduler {
                 let main_thread = task.tid == task.pid;
                 if main_thread {
                     self.exited += 1;
+                    main_exit = Some((index, task.pid, task.parent));
                     if let Some(status) = status {
                         exit_record = Some((task.pid, status));
                     }
@@ -232,6 +251,33 @@ impl Scheduler {
                     arch::send_ipi_to_others()
                 };
             }
+        }
+
+        // A main-thread exit takes its place in exit order, and a process
+        // whose parent is no longer alive is released at once: no task remains
+        // that could ever wait for it, so keeping its zombie would hold a slot
+        // for nothing.  The exit history still records the exit, which is the
+        // boot report's source.
+        if let Some((index, _pid, parent)) = main_exit {
+            let order = self.next_exit_order;
+            self.next_exit_order += 1;
+            let parent_alive = self.process_alive(parent);
+            if let Some(task) = self.tasks.get_mut(index) {
+                task.exit_order = order;
+                // A main status with no parent waiting for it is released at
+                // once, unless a sibling thread of the process survives to
+                // wait for its own process's main thread.
+                if !parent_alive && process_ends {
+                    task.status_reported = true;
+                }
+            }
+        }
+        // A process's last thread has exited: its unreported zombie children
+        // become unreachable and are released, and its living children have no
+        // parent left to wait for them.  Both changes are under this switch's
+        // lock, so a waiter on either side sees one order or the other.
+        if process_ends && let Some(pid) = leaving_pid {
+            self.release_orphaned_children(pid);
         }
 
         // Where the finished thread's pages go.  A process with a surviving

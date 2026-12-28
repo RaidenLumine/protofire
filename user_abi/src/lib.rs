@@ -259,6 +259,8 @@ pub const SYS_SIGSUSPEND: usize = SyscallNumber::SigSuspend as usize;
 pub const SYS_SET_SIGNAL_HANDLER: usize = SyscallNumber::SetSignalHandler as usize;
 /// `SigReturn`, the resume a delivered signal's handler exits through.
 pub const SYS_SIGRETURN: usize = SyscallNumber::SigReturn as usize;
+/// `WaitProcess`, any child's exit status.
+pub const SYS_WAIT_PROCESS: usize = SyscallNumber::WaitProcess as usize;
 /// `WaitProcessOf`, one named process's exit status.
 pub const SYS_WAIT_PROCESS_OF: usize = SyscallNumber::WaitProcessOf as usize;
 /// `ExecProcess`, this process's image replaced.
@@ -1379,10 +1381,19 @@ pub fn sys_fork() -> usize {
     syscall6(SYS_FORK, 0, 0, 0, 0, 0, 0)
 }
 
-/// `wait_process_of(pid)`: that process's exit status.
+/// `wait_process()`: any child's exit status, first to exit first.
 ///
-/// Blocks until the named process has ended; a pid that is not a process of
-/// this boot answers the error encoding rather than parking for ever.
+/// Blocks until one of the caller's children has ended; a caller with no
+/// children answers the error encoding rather than parking for ever.
+#[cfg(target_os = "none")]
+pub fn sys_wait_process() -> usize {
+    syscall6(SYS_WAIT_PROCESS, 0, 0, 0, 0, 0, 0)
+}
+
+/// `wait_process_of(pid)`: that child's exit status.
+///
+/// Blocks until the named child has ended; a pid that is not one of the
+/// caller's children answers the error encoding rather than parking for ever.
 #[cfg(target_os = "none")]
 pub fn sys_wait_process_of(pid: usize) -> usize {
     syscall6(SYS_WAIT_PROCESS_OF, pid, 0, 0, 0, 0, 0)

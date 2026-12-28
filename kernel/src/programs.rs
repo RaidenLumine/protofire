@@ -34,6 +34,16 @@ use crate::scheduler::Task;
 /// program that forked it, recorded by the fork, not by the boot.
 pub const BOOT_PROCESS: u32 = 0;
 
+/// The parent id a process has when the process that started it is gone.
+///
+/// Zero is the boot's own id and stays meaningful: the programs the kernel
+/// starts are owned by the boot, whose statuses a named wait may still observe
+/// (the boot's pipe reader waits for the writer by pid).  An orphan has no
+/// such owner, and its zombie is released at exit; a value distinct from zero
+/// keeps that release from applying to the boot's own programs.  Listings show
+/// both as zero.
+pub const NO_PARENT: u32 = u32::MAX;
+
 /// How the boot's three programs are arranged.
 ///
 /// One program proves the entry path; it cannot prove a switch, because a

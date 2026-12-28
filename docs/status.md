@@ -180,12 +180,20 @@ Verified by `the timer preempted, `, `a write woke `,
 `copy-on-write promote at `, `loaded /bin/init, `, `process 1 exec'd /bin/init`,
 `process 1 opened /greeting.txt`, and `exit statuses 1 -> 116`.
 
-A task's exit status is consumed by a **named** `WaitProcessOf` that reads it.
-Until that wait, the finished task is a zombie and keeps its slot; afterwards a
-later spawn or fork replaces that slot in place, so task indices held by the
-scheduler stay stable.  The anonymous `WaitProcess` retains its older
-non-consuming diagnostic contract.  Exit history is recorded separately from
-the reusable slot, retaining the boot report after the zombie itself is gone.
+A task's exit status is consumed by a wait that reads it.  The anonymous
+`WaitProcess` answers only the caller's own children, in recorded exit order
+rather than slot order, and consumes and reaps the child it answers;
+`WaitProcessOf(pid)` names a process across the tree (the boot's pipe reader
+waits for the writer by pid and a spawned thread waits for its own process's
+main thread) and also consumes and reaps the status.  Until a wait, a finished
+child with a living parent is a zombie and keeps its slot; afterwards a later
+spawn or fork replaces that slot in place, so task indices held by the
+scheduler stay stable.  A parent's last thread releases its unreported zombie
+children and detaches its living children, which listings show with parent
+zero; a process whose real parent is gone is released when its exit is
+recorded, while a boot-owned program (parent zero) keeps its status for a
+named wait.  Exit history is recorded separately from the reusable slot,
+retaining the boot report after the zombie itself is gone.
 
 ### The descriptor and file interface
 
@@ -358,13 +366,14 @@ for `svc` and `ecall`, two for `int 0x80`), and a host test requires it.
 
 Two things a wait does not promise, one of which is now answered:
 
-- **`WaitProcess` answers about *some* process, not the one asked for.**  The
-  boot has four, and the forked child exits first, so the status that call
-  receives can be `139`, that child's fault status, not the writer's `0`.
-  `WaitProcessOf(pid)` (#196) is the answer and the boot's programs use it now:
-  it names the process, parks a caller whose pid has not exited, wakes it from
-  that exit, and answers `NotFound` for a pid no task has.  `WaitProcess`
-  remains for the caller that genuinely wants "whichever finished first".
+- **`WaitProcess` used to answer about *some* process, not the one asked for.**
+  The anonymous wait now answers only the caller's own children: it returns
+  the child that exited first by recorded exit order, consumes and reaps it,
+  and answers `NotFound` when no child remains instead of parking.  The named
+  `WaitProcessOf(pid)` (#196) stays by pid across the tree, which is what the
+  boot pipe reader's wait for the writer and a spawned thread's wait for its
+  own process's main thread rely on; it answers `NotFound` for an unknown or
+  already consumed pid, and the main thread cannot name its own pid.
 - **The reader's payload and its end-of-file are one call apart.**  The first
   read blocks and a retry returns the writer's four bytes; only the read after
   that sees the closed end.  That is a short read working as the contract says,
@@ -2247,16 +2256,21 @@ keeps its cases in their own paths. The quick suite is one boot per machine:
 
 ```
 system-test case: process-lifecycle pass
+system-test case: wait-scope pass
+system-test case: wait-order pass
+system-test case: orphan-reap pass
 system-test case: file-roundtrip pass
 system-test case: dir-roundtrip pass
 system-test case: ipc-roundtrip pass
 system-test case: error-arguments pass
 system-test case: metadata-records pass
-system-test passed: <machine> 6 of 6 cases passed
+system-test passed: <machine> 9 of 9 cases passed
 ```
 
-`cargo xtask system-test --machine <m> --suite full` adds `many-files` and
-`large-write` for p3. The first quick boot found `FileTimestamps` missing from
+RFC 0044 adds the three wait cases to the quick list: scope by parenthood,
+exit order for the anonymous wait, and orphan reaping.  `cargo xtask
+system-test --machine <m> --suite full` adds `many-files` and `large-write`
+for p3. The first quick boot found `FileTimestamps` missing from
 the ring-3 argument decoder in `kernel/src/process/io/registry.rs`: the handler
 and table slot existed, but every program that called 207 got
 `NotImplemented`. The metadata and error cases failed as `fault` and `answer`

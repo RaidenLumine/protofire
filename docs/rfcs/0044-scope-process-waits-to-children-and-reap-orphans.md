@@ -1,18 +1,22 @@
 # RFC 0044: Scope process waits to children and reap orphans
 
-- **Status:** Draft
+- **Status:** Implemented
 - **Author(s):** Raiden Lumine <2557597107@qq.com>
 - **Date:** 2026-12-28
 - **Supersedes:** none
 
 ## Summary
 
-Make `WaitProcess` and `WaitProcessOf` answer only about the caller's own
-children, order the anonymous wait by exit order, and have both consume the
-status they return.  A process whose parent is no longer running has its zombie
-released when it exits, and a parent's unreported zombie children are released
-when the parent's last thread exits instead of occupying a task slot for ever.
-No syscall number or record layout changes.
+Make the anonymous `WaitProcess` answer only about the caller's own children,
+in exit order, and have it consume the status it returns.  `WaitProcessOf(pid)`
+keeps naming a pid across the tree, which the boot's pipe reader waiting for
+the writer and a spawned thread waiting for its own process's main thread both
+rely on, and also consumes the status it returns.  A process whose real parent
+is no longer running has its zombie released when it exits, and a parent's
+unreported zombie children are released when the parent's last thread exits
+instead of occupying a task slot for ever; the boot's own programs (parent
+zero) stay owned by the boot so a named wait can still observe them.  No
+syscall number or record layout changes.
 
 This is the first plan in the process series and the base the others build on:
 RFC 0046's termination path and RFC 0048's thread reclaim both call the same
@@ -37,9 +41,16 @@ waits for keeps a task slot for ever.
   `state == Finished && status_reported && space.is_none()`.  A parent that
   exits without waiting leaves its children's zombies unreachable: no process
   can ever set their `status_reported`, so their slots are never reused.
-- `apps/init/src/main.rs` only ever calls `sys_wait_process_of` on its own
-  children, and `user_abi/src/lib.rs` exposes no wrapper for the anonymous
-  `WaitProcess`, so the scoped rule matches the one user that exists.
+- Two in-tree programs already use the named wait across the process tree and
+  must keep working: `apps/init/src/main.rs`'s spawned thread
+  (`thread_outlives_the_main_thread`) waits on its own process's pid for the
+  main thread's status, and each architecture's boot pipe reader
+  (`arch/x86_64/src/context.rs`, `arch/aarch64/src/program.rs`,
+  `arch/riscv64/src/program.rs`) waits on the writer's pid, which is a
+  sibling boot program rather than a child.  `WaitProcessOf` therefore stays a
+  by-pid wait; the anonymous `WaitProcess` is the child-scoped one.
+  `user_abi/src/lib.rs` exposes no wrapper for the anonymous `WaitProcess`
+  until this change adds one for the system case.
 
 The boot's own diagnostics read `exit_history`, not the zombie slots, so
 releasing a zombie slot does not change any `exit statuses` line.
@@ -81,10 +92,12 @@ already extracts in `kernel/src/process/mod.rs`; a caller with no pid gets
   is stored, so "first" means first to exit, not whichever slot comes first in
   the vector.  Both the anonymous and the named wait set
   `status_reported = true`; the anonymous wait no longer leaves a zombie.
-- `WaitProcessOf(pid)` accepts `pid` only when that task is a main-thread child
-  of the caller.  An unknown pid and a known non-child both answer `NotFound`;
-  the code is the same on purpose, because telling a caller "that pid exists,
-  but it is not yours" is a fact about another process's table.
+- `WaitProcessOf(pid)` names a process across the tree and answers its
+  main-thread status: the pid is explicit, so the caller is asking for that
+  process, and the boot's pipe reader and the thread's own-process wait depend
+  on naming one that is not a child.  A main thread naming its own pid is
+  refused rather than parked on itself.  An unknown pid and an already
+  consumed pid both answer `NotFound`.
 - `WaitProcess` with no unreported child and no living child answers
   `NotFound`.  With a living child it parks, and the existing exit wake resumes
   it for a retry; the park decision is "does the caller have a living child",
@@ -96,15 +109,22 @@ A process is alive while any task with its pid is not `Finished`; this covers
 the case where the main thread has exited and a sibling thread still runs.
 Three rules replace the current permanence:
 
-1. When a main thread finishes and its parent process is not alive, its status
-   is marked reported immediately: no process can ever wait for it, so the
-   zombie is released at once.  `exit_history` still records the exit.
+1. When a main thread finishes with no sibling thread surviving and its parent
+   is a real process that is no longer alive, its status is marked reported
+   immediately: no task can ever wait for it, so the zombie is released at
+   once.  A living parent, a surviving sibling thread, and the boot's own id
+   zero all keep the status waitable by name.  `exit_history` still records
+   the exit.
 2. When a process's last thread exits (`begin_exit` answers `true`), every
-   unreported finished main-thread child of that pid is marked reported, and
-   every living child has `parent` set to `BOOT_PROCESS` (`0`), the value the
-   boot's own first programs already carry.
-3. A task with `parent == 0` is never waitable; rule 1 releases its zombie at
-   exit because no process with pid `0` is alive.
+   unreported finished main-thread child of that pid is marked reported, every
+   living child has `parent` set to the internal `NO_PARENT` marker, and the
+   process's own unreported main status is released when its parent is a dead
+   real process.
+3. `NO_PARENT` is never alive and never a caller: an orphan's zombie is
+   released by rule 1 at its exit.  Listings show `NO_PARENT` as zero, the
+   same value a boot program's parent has, so a reader sees "no parent" for
+   both while the scheduler can still tell a boot-owned status from an
+   orphaned one.
 
 There is no reaper task: this tree's boot programs do not run a wait loop, and
 a child that no one can wait for needs its slot back rather than a new parent.
@@ -123,6 +143,12 @@ a child that no one can wait for needs its slot back rather than a new parent.
 **Keep `WaitProcess` global.**  It is a status theft bug, and a supervisor
 waiting for any child would get a stranger's status.  The tree's own comment
 admits the old form existed only because the boot had one process tree.
+
+**Scope `WaitProcessOf` to the caller's children as well.**  Tried against the
+tree and rejected: the boot's pipe reader waits for the writer by pid and a
+spawned thread waits for its own process's pid, neither of which is a child.
+The named wait asks for a specific pid, so it stays cross-tree; only the
+anonymous wait needs the child set to choose among.
 
 **Reparent orphans to an init-style reaper.**  POSIX does this because a
 long-lived init runs a wait loop.  This tree has no such loop, and a reaper
@@ -152,40 +178,52 @@ correctly.
 ## Compatibility and migration
 
 No syscall number, argument or record changes.  `docs/status.md`'s process
-model section must state the child-scoped rule and the orphan release, and the
-comments on `first_exit_status` and `consume_exit_status` that describe the
-global form are part of the change.  A half-landed change would either scope
-the query or the release without the other; both must move together because a
-scoped wait with unreaped orphans just leaks more slowly.
+model section must state the child-scoped anonymous wait, the by-pid named
+wait, and the orphan release, and the comments on `first_exit_status` and
+`consume_exit_status` that describe the global form are part of the change.  A
+half-landed change would either scope the query or the release without the
+other; both must move together because a scoped wait with unreaped orphans
+just leaks more slowly.  The boot's named-wait users keep working because the
+named wait stays by pid and boot-owned tasks are not auto-reaped; a change that
+broke them fails the normal boot's `a wait answered status` line and the
+init thread-outlived line, which is why both are part of the design.
 
 ## How this is proven
 
 Host tests in `kernel/src/scheduler/tests.rs`:
 
-- a finished child of another process is not returned by `WaitProcess` or
-  `WaitProcessOf`;
+- a finished child of another process is not returned by the anonymous
+  `WaitProcess`, and its status is not consumed by that refusal; the named wait
+  takes the pid it was given;
 - `WaitProcess` answers children in exit order, and a second wait on the same
   child is `NotFound`;
 - an anonymous wait marks the zombie reported and frees its slot for reuse;
 - a process with no living and no unreported children answers `NotFound`
   instead of parking;
 - a parent's exit releases an unreported zombie child and detaches a living
-  one to `parent == 0`;
+  one to the internal no-parent marker (listed as parent zero);
 - an orphan's exit is auto-reaped, while a child with a living parent keeps
-  its zombie until waited;
-- a wait from one thread of a process sees the process's children.
+  its zombie until waited, and a boot-owned task keeps its status for a named
+  wait;
+- a wait from one thread of a process sees the process's children, and the
+  main thread cannot wait on its own pid;
+- a spawned thread's own-process wait still returns the main thread's status.
 
 System tests in `apps/systest/src/main.rs`, listed in
 `tools/xtask/src/gate/expected.rs`:
 
-- `wait-scope`: a child waits on its own grandchild; the parent's attempt to
-  wait on the grandchild is `NotFound`; an unrelated child's exit is not
-  returned;
+- `wait-scope`: a grandchild's earlier finished status is never answered by
+  the parent's anonymous wait (the parent's own child answers), and the
+  child's exit releases its unreported zombie grandchild, whose pid is no
+  longer waitable by name;
 - `wait-order`: two children exit in a handshake-defined order and the
   anonymous wait returns their statuses in that order;
 - `orphan-reap`: a child forks a grandchild and exits; once the child is
-  waited, the grandchild's finish is released without any process waiting for
-  it, visible as its disappearance from the listing;
+  waited, the grandchild's listing record shows parent zero, and after it is
+  released its record is finished with `status_reported` set while no process
+  waited for it;
+- a spawned thread's own-process wait still returns the main thread's status
+  and the main thread cannot wait on its own pid;
 - the quick suite still fits its p2 budget on all four images.
 
 The p0 gate carries the new host tests through `scripts/verify.sh p0`, and
