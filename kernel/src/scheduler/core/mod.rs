@@ -795,6 +795,7 @@ impl Scheduler {
             (task.termination.is_some()
                 && !task.exiting
                 && task.state != State::Finished
+                && task.state != State::Starting
                 && !self.running.contains(&Some(index)))
             .then_some(index)
         })?;

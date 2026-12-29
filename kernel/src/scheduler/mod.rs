@@ -1831,11 +1831,14 @@ pub fn fork_current(frame: &arch::Context) -> Result<u32, abi::Error> {
     }
     // The child was held while its descriptors were copied; publish it only
     // after that copy is complete, so no CPU can run it against an empty table.
+    // If `SIGKILL` arrived while the child was `Starting`, finish it now that
+    // `inherit` has finished copying descriptors.
     with_scheduler(|scheduler| {
         scheduler
             .as_mut()
             .is_some_and(|scheduler| scheduler.publish_forked(pid as u32))
     });
+    finish_terminated_tasks();
     // SAFETY: the boot's own IPI path, installed before any program ran.
     unsafe { arch::send_ipi_to_others() };
     Ok(pid as u32)

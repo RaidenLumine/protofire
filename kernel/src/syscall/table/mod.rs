@@ -690,11 +690,18 @@ pub(crate) fn insert_unowned_with_rights(
     rights: u32,
 ) -> Option<usize> {
     let descriptor = descriptor.for_owner(owner);
-    REGISTRY
-        .lock()
-        .as_mut()?
-        .insert_with_rights(descriptor, rights)
-        .ok()
+    let mut fallback_effects = descriptors::CloseEffects::default();
+    fallback_effects.record(&descriptor);
+    let inserted = {
+        let mut guard = REGISTRY.lock();
+        guard
+            .as_mut()
+            .and_then(|table| table.insert_with_rights(descriptor, rights).ok())
+    };
+    if inserted.is_none() && !fallback_effects.is_empty() {
+        fallback_effects.notify(false);
+    }
+    inserted
 }
 
 #[cfg(target_os = "none")]

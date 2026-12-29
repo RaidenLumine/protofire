@@ -2999,3 +2999,32 @@ fn concurrent_thread_signal_deliveries_keep_separate_saved_contexts_and_masks() 
     assert_eq!(arch::resume_address(&popped_a), 0x1110);
     assert!(scheduler.tasks[0].pop_saved_context().is_none());
 }
+
+#[test]
+fn sigkill_on_starting_fork_child_waits_for_publish_before_claim() {
+    use super::task::State;
+
+    let mut scheduler = Scheduler::new();
+    let mut child = Task::without_space("forked-child");
+    child.identify(60, 1);
+    child.state = State::Starting;
+    scheduler.add(child);
+
+    assert_eq!(
+        scheduler.send_signal_to(1, 60, abi::process::SIGKILL, 0),
+        Ok(())
+    );
+    assert!(scheduler.tasks[0].termination.is_some());
+    assert!(
+        scheduler.claim_terminated_detached().is_none(),
+        "Starting child must not be claimed while parent is still inheriting descriptors"
+    );
+
+    // Once published to Runnable, detached claim can reap it cleanly.
+    scheduler.tasks[0].state = State::Runnable;
+    let claim = scheduler
+        .claim_terminated_detached()
+        .expect("published killed child must be claimable");
+    assert_eq!(claim.pid, 60);
+    assert!(claim.last_thread);
+}

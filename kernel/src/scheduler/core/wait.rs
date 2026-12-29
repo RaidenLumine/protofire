@@ -551,16 +551,30 @@ impl Scheduler {
         descriptor: crate::syscall::table::Descriptor,
         rights: u32,
     ) -> Result<(), (abi::Error, crate::syscall::table::Descriptor)> {
+        // Enforce uid isolation: root may send handles to any live process,
+        // while non-root callers may only send to processes sharing their uid.
+        let donor_uid = self
+            .tasks
+            .iter()
+            .find(|task| task.pid == donor_pid)
+            .map(|task| task.user_id)
+            .unwrap_or(security::token::ROOT_USER_ID);
         // The main thread's mailbox: the handle a process receives is the
         // process's, and a spawn that put it in a sibling's box would leave it
         // there, because only the main thread's `ReceiveHandle` reads.
-        let Some(target) = self
-            .tasks
-            .iter_mut()
-            .find(|task| task.pid == pid && task.tid == task.pid)
-        else {
+        // Reject exiting or finished targets so no handle lands after
+        // `release_descriptors_for` has already drained the mailbox.
+        let Some(target) = self.tasks.iter_mut().find(|task| {
+            task.pid == pid
+                && task.tid == task.pid
+                && task.state != State::Finished
+                && !task.exiting
+        }) else {
             return Err((abi::Error::NotFound, descriptor));
         };
+        if donor_uid != security::token::ROOT_USER_ID && donor_uid != target.user_id {
+            return Err((abi::Error::PermissionDenied, descriptor));
+        }
         target.push_handle(descriptor, donor_pid, rights)?;
         self.wake_blocked();
         #[cfg(target_os = "none")]
