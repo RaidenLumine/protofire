@@ -804,6 +804,16 @@ pub fn lookup_path(path: &str) -> Option<()> {
     namespace.lookup(path).ok().map(|_| ())
 }
 
+/// Whether `path` resolves to a directory node in the mounted namespace.
+#[cfg(target_os = "none")]
+pub fn lookup_directory(path: &str) -> Option<bool> {
+    let registry = REGISTRY.lock();
+    let namespace = registry.as_ref()?.namespace()?;
+    let (filesystem, relative) = namespace.resolve(path).ok()?;
+    let metadata = filesystem.stat(&relative).ok()?;
+    Some(metadata.kind == fs::NodeKind::Directory)
+}
+
 /// Every mount in the namespace, as the listing answers them.
 ///
 /// `None` when no registry is installed, which is the state before the boot

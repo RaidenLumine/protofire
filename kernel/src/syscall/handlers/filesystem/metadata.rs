@@ -359,14 +359,19 @@ fn access_query_resolved(
         return Err(Error::InvalidArgument);
     }
 
+    let token = crate::process::caller_token(context);
+    mac::check_file(
+        token.mac_type(),
+        resolved,
+        mac::MAC_CLASS_FILE,
+        mac::MAC_PERM_READ,
+        0,
+    )?;
+
     let namespace = table.namespace().ok_or(Error::NotFound)?;
     let (filesystem, relative) = namespace.resolve(resolved)?;
     let metadata = filesystem.stat(&relative)?;
 
-    // The caller's label, and a token that does not bypass the mode bits.  See
-    // the three handlers above for why the label is the whole of the identity
-    // the dispatcher can hand over.
-    let token = crate::process::caller_token(context);
     let record = metadata
         .access_query_context_for(required as u16, token)
         .public_access_query_record();

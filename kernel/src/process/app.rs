@@ -274,11 +274,27 @@ fn set_current_dir(call: arch::CallFrame) -> CallOutcome {
     let Ok(resolved) = fs::path::normalize_path(&path, &base) else {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     };
-    // The directory has to exist: resolving it through the namespace is what
-    // says so, and a lookup that fails is the answer that keeps a program from
-    // moving to nowhere.
-    if crate::syscall::table::lookup_path(&resolved).is_none() {
-        return CallOutcome::Return(abi::syscall::encode_error(Error::NotFound));
+    let subject = crate::scheduler::current_uid()
+        .map(security::token::SecurityToken::mac_label_for_uid)
+        .unwrap_or(security::mac::MAC_TYPE_SYSTEM);
+    if security::mac::check_file(
+        subject,
+        &resolved,
+        security::mac::MAC_CLASS_FILE,
+        security::mac::MAC_PERM_READ,
+        0,
+    )
+    .is_err()
+    {
+        return CallOutcome::Return(abi::syscall::encode_error(Error::PermissionDenied));
+    }
+    // The directory has to exist and actually be a directory.
+    match crate::syscall::table::lookup_directory(&resolved) {
+        Some(true) => {}
+        Some(false) => {
+            return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
+        }
+        None => return CallOutcome::Return(abi::syscall::encode_error(Error::NotFound)),
     }
     if !crate::scheduler::set_current_dir(resolved.as_bytes()) {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
