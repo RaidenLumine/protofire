@@ -118,6 +118,10 @@ its status says which of the two happened.
 <!-- rfcs-table:start -->
 | RFC | Status | Subject |
 |-----|--------|---------|
+| [0055](0055-put-administrative-and-filesystem-bypasses-under-identity.md) | Accepted | Put administrative and filesystem bypasses under the identity policy |
+| [0054](0054-keep-shared-memory-from-being-write-and-execute.md) | Accepted | Keep shared memory from being writable and executable |
+| [0053](0053-make-fork-and-copy-on-write-safe-on-a-shared-space.md) | Accepted | Make fork and copy-on-write safe on a shared address space |
+| [0052](0052-make-signals-process-scoped-and-authorize-senders.md) | Accepted | Make signals process-scoped and authorize the sender |
 | [0051](0051-guard-the-user-stack-with-an-unmapped-page.md) | Implemented | Guard the user stack with an unmapped page |
 | [0050](0050-let-a-process-drop-its-identity.md) | Implemented | Let a process drop its identity and carry it into access checks |
 | [0049](0049-make-process-state-and-wait-reasons-queryable.md) | Implemented | Make process state and wait reasons queryable |
