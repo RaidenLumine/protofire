@@ -109,6 +109,9 @@ fn device_info(call: arch::CallFrame) -> CallOutcome {
 /// makes.  A machine with no device answers `NotFound` for the reason
 /// `GpuDeviceInfo` gives.
 fn set_scanout() -> CallOutcome {
+    if !crate::process::privileged() {
+        return CallOutcome::Return(abi::syscall::encode_error(Error::PermissionDenied));
+    }
     let Some(device) = crate::virtio_gpu::device() else {
         return CallOutcome::Return(abi::syscall::encode_error(Error::NotFound));
     };
