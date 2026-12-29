@@ -652,3 +652,21 @@ fn a_lookup_sees_metadata_after_a_cached_inode_read() {
     assert_eq!(moved.size(), 5);
     volume.sync().expect("a flush");
 }
+
+#[test]
+fn an_out_of_range_group_index_returns_invalid_argument() {
+    let device = formatted();
+    let volume = mounted(&device);
+    let fs = volume.test_fs();
+    let past = fs.sb.block_group_count() as usize;
+    assert_eq!(
+        fs.block_bitmap(past),
+        Err(abi::Error::InvalidArgument),
+        "block_bitmap rejects a group index past the descriptor table"
+    );
+    assert_eq!(
+        fs.inode_bitmap(past),
+        Err(abi::Error::InvalidArgument),
+        "inode_bitmap rejects a group index past the descriptor table"
+    );
+}

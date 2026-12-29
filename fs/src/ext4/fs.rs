@@ -738,9 +738,10 @@ impl Ext4Fs {
 
     /// A group's block bitmap, made from the group's layout when the disk has
     /// none yet.
-    fn block_bitmap(&self, group: usize) -> Result<Vec<u8>> {
+    pub(super) fn block_bitmap(&self, group: usize) -> Result<Vec<u8>> {
         let (block, uninit, free) = {
-            let bg = &self.bg_descriptors.lock()[group];
+            let guard = self.bg_descriptors.lock();
+            let bg = guard.get(group).ok_or(Error::InvalidArgument)?;
             (
                 bg.bg_block_bitmap as u64,
                 bg.bg_flags & EXT4_BG_BLOCK_UNINIT != 0,
@@ -787,9 +788,15 @@ impl Ext4Fs {
 
     /// Write a group's block bitmap, and count what changed in it.
     fn store_block_bitmap(&self, group: usize, bitmap: &[u8], freed: i16) -> Result<()> {
-        let block = self.bg_descriptors.lock()[group].bg_block_bitmap as u64;
+        let block = self
+            .bg_descriptors
+            .lock()
+            .get(group)
+            .ok_or(Error::InvalidArgument)?
+            .bg_block_bitmap as u64;
         self.write_block(block, bitmap)?;
-        let bg = &mut self.bg_descriptors.lock()[group];
+        let mut guard = self.bg_descriptors.lock();
+        let bg = guard.get_mut(group).ok_or(Error::InvalidArgument)?;
         bg.bg_flags &= !EXT4_BG_BLOCK_UNINIT;
         bg.block_bitmap_dirty = true;
         bg.bg_free_blocks_count = bg.bg_free_blocks_count.saturating_add_signed(freed);
@@ -797,9 +804,10 @@ impl Ext4Fs {
     }
 
     /// A group's inode bitmap: every inode free, when the disk has none yet.
-    fn inode_bitmap(&self, group: usize) -> Result<Vec<u8>> {
+    pub(super) fn inode_bitmap(&self, group: usize) -> Result<Vec<u8>> {
         let (block, uninit) = {
-            let bg = &self.bg_descriptors.lock()[group];
+            let guard = self.bg_descriptors.lock();
+            let bg = guard.get(group).ok_or(Error::InvalidArgument)?;
             (
                 bg.bg_inode_bitmap as u64,
                 bg.bg_flags & EXT4_BG_INODE_UNINIT != 0,
@@ -818,9 +826,15 @@ impl Ext4Fs {
 
     /// Write a group's inode bitmap, and count what changed in it.
     fn store_inode_bitmap(&self, group: usize, bitmap: &[u8], freed: i16) -> Result<()> {
-        let block = self.bg_descriptors.lock()[group].bg_inode_bitmap as u64;
+        let block = self
+            .bg_descriptors
+            .lock()
+            .get(group)
+            .ok_or(Error::InvalidArgument)?
+            .bg_inode_bitmap as u64;
         self.write_block(block, bitmap)?;
-        let bg = &mut self.bg_descriptors.lock()[group];
+        let mut guard = self.bg_descriptors.lock();
+        let bg = guard.get_mut(group).ok_or(Error::InvalidArgument)?;
         bg.bg_flags &= !EXT4_BG_INODE_UNINIT;
         bg.inode_bitmap_dirty = true;
         bg.bg_free_inodes_count = bg.bg_free_inodes_count.saturating_add_signed(freed);
@@ -831,7 +845,13 @@ impl Ext4Fs {
     pub(super) fn allocate_block(&self) -> Result<u64> {
         self.check_writable()?;
         for group in 0..self.sb.block_group_count() as usize {
-            if self.bg_descriptors.lock()[group].bg_free_blocks_count == 0 {
+            let free = self
+                .bg_descriptors
+                .lock()
+                .get(group)
+                .ok_or(Error::InvalidArgument)?
+                .bg_free_blocks_count;
+            if free == 0 {
                 continue;
             }
             let mut bitmap = self.block_bitmap(group)?;
@@ -899,7 +919,14 @@ impl Ext4Fs {
                 continue;
             };
             // A group in use has both its bitmaps on the disk.
-            let uninit = self.bg_descriptors.lock()[group].bg_flags & EXT4_BG_BLOCK_UNINIT != 0;
+            let uninit = self
+                .bg_descriptors
+                .lock()
+                .get(group)
+                .ok_or(Error::InvalidArgument)?
+                .bg_flags
+                & EXT4_BG_BLOCK_UNINIT
+                != 0;
             if uninit {
                 let blocks = self.block_bitmap(group)?;
                 self.store_block_bitmap(group, &blocks, 0)?;
@@ -907,7 +934,8 @@ impl Ext4Fs {
             set_bit(&mut bitmap, bit);
             self.store_inode_bitmap(group, &bitmap, -1)?;
             {
-                let bg = &mut self.bg_descriptors.lock()[group];
+                let mut guard = self.bg_descriptors.lock();
+                let bg = guard.get_mut(group).ok_or(Error::InvalidArgument)?;
                 let after = (per_group as usize - bit - 1) as u16;
                 bg.bg_itable_unused = bg.bg_itable_unused.min(after);
                 if mode & EXT4_S_IFMT == EXT4_S_IFDIR {
@@ -933,7 +961,8 @@ impl Ext4Fs {
         clear_bit(&mut bitmap, self.sb.inode_index_in_group(ino) as usize)?;
         self.store_inode_bitmap(group, &bitmap, 1)?;
         if directory {
-            let bg = &mut self.bg_descriptors.lock()[group];
+            let mut guard = self.bg_descriptors.lock();
+            let bg = guard.get_mut(group).ok_or(Error::InvalidArgument)?;
             bg.bg_used_dirs_count = bg.bg_used_dirs_count.saturating_sub(1);
         }
         self.write_inode_zero(ino)
@@ -1716,7 +1745,7 @@ impl Ext4Fs {
                 let group_idx = block_idx * entries_per_block + i;
                 let offset = i * bg_size_per_entry;
                 let e = &mut buf[offset..offset + bg_size_per_entry];
-                let bg = &mut groups[group_idx];
+                let bg = groups.get_mut(group_idx).ok_or(Error::InvalidArgument)?;
                 e[0x0C..0x0E].copy_from_slice(&bg.bg_free_blocks_count.to_le_bytes());
                 e[0x0E..0x10].copy_from_slice(&bg.bg_free_inodes_count.to_le_bytes());
                 e[0x10..0x12].copy_from_slice(&bg.bg_used_dirs_count.to_le_bytes());

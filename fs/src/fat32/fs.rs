@@ -97,13 +97,21 @@ impl FatFs {
         match self.geom.fat_type {
             FatType::Fat12 => {
                 // Two 12-bit entries share three bytes: the byte offset is
-                // the cluster plus its half.
+                // the cluster plus its half.  An entry starting on the last
+                // byte of a sector spans into the next sector.
                 let fat_offset = cluster as u64 + (cluster as u64 >> 1);
                 let fat_lba = self.geom.fat_start_lba + fat_offset / BLOCK_SIZE as u64;
                 let offset_in_block = (fat_offset % BLOCK_SIZE as u64) as usize;
 
                 self.read_block(fat_lba)?;
-                let word = read_u16(&self.block_buf, offset_in_block);
+                let word = if offset_in_block == BLOCK_SIZE - 1 {
+                    let lo = self.block_buf[offset_in_block];
+                    self.read_block(fat_lba + 1)?;
+                    let hi = self.block_buf[0];
+                    u16::from_le_bytes([lo, hi])
+                } else {
+                    read_u16(&self.block_buf, offset_in_block)
+                };
                 if cluster & 1 == 0 {
                     Ok((word & 0x0FFF) as u32)
                 } else {
@@ -141,24 +149,38 @@ impl FatFs {
                 let fat_offset = cluster as u64 + (cluster as u64 >> 1);
                 let fat_lba = self.geom.fat_start_lba + fat_offset / BLOCK_SIZE as u64;
                 let offset_in_block = (fat_offset % BLOCK_SIZE as u64) as usize;
+                let spans = offset_in_block == BLOCK_SIZE - 1;
 
                 self.read_block(fat_lba)?;
-                let mut word = read_u16(&self.block_buf, offset_in_block);
+                let mut word = if spans {
+                    let lo = self.block_buf[offset_in_block];
+                    self.read_block(fat_lba + 1)?;
+                    let hi = self.block_buf[0];
+                    u16::from_le_bytes([lo, hi])
+                } else {
+                    read_u16(&self.block_buf, offset_in_block)
+                };
                 if cluster & 1 == 0 {
                     word = (word & 0xF000) | (value as u16 & 0x0FFF);
                 } else {
                     word = (word & 0x000F) | ((value as u16) << 4);
                 }
-                self.block_buf[offset_in_block] = word as u8;
-                self.block_buf[offset_in_block + 1] = (word >> 8) as u8;
-                self.write_block(fat_lba)?;
-
-                if self.geom.num_fats > 1 {
-                    let fat2_lba = fat_lba + self.geom.sectors_per_fat as u64;
-                    self.read_block(fat2_lba)?;
-                    self.block_buf[offset_in_block] = word as u8;
-                    self.block_buf[offset_in_block + 1] = (word >> 8) as u8;
-                    self.write_block(fat2_lba)?;
+                let fats = if self.geom.num_fats > 1 { 2 } else { 1 };
+                for fat in 0..fats {
+                    let lba = fat_lba + fat * self.geom.sectors_per_fat as u64;
+                    if spans {
+                        self.read_block(lba)?;
+                        self.block_buf[offset_in_block] = word as u8;
+                        self.write_block(lba)?;
+                        self.read_block(lba + 1)?;
+                        self.block_buf[0] = (word >> 8) as u8;
+                        self.write_block(lba + 1)?;
+                    } else {
+                        self.read_block(lba)?;
+                        self.block_buf[offset_in_block] = word as u8;
+                        self.block_buf[offset_in_block + 1] = (word >> 8) as u8;
+                        self.write_block(lba)?;
+                    }
                 }
             }
             FatType::Fat16 => {

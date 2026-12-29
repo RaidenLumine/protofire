@@ -217,22 +217,17 @@ pub fn read_node(
 
     let header = NodeHeader::parse(&buf).ok_or(Error::InvalidArgument)?;
 
-    let nritems = header.nritems as usize;
-    let mut items = Vec::with_capacity(nritems);
-    // A leaf and an interior node hold **different** item records, and using
-    // one layout for both was a real defect: a leaf's `btrfs_item` is 25 bytes
-    // and carries `data_offset`/`data_size`, while an interior node's
-    // `btrfs_key_ptr` is **33 bytes** and carries a child address and a
-    // generation where the leaf has those two fields.  Walking an interior
-    // node at 25 bytes read the child's high half as the next item's key and
-    // answered `InvalidArgument` on every tree taller than one leaf.  Measured
-    // on a fragmented volume whose extent tree was three leaves under one
-    // interior node.
     let (stride, payload) = if header.level == 0 {
         (ITEM_HEADER_SIZE, 0)
     } else {
         (KEY_PTR_SIZE, 8)
     };
+    let nritems = header.nritems as usize;
+    let max_items = buf.len().saturating_sub(NODE_HEADER_SIZE) / stride;
+    if nritems > max_items {
+        return Err(Error::InvalidArgument);
+    }
+    let mut items = Vec::with_capacity(nritems);
     for i in 0..nritems {
         let off = NODE_HEADER_SIZE + i * stride;
         let item = Item::parse(buf.get(off..).ok_or(Error::InvalidArgument)?)
@@ -1755,8 +1750,13 @@ pub fn items_of(node: &[u8], node_size: u32) -> Result<Vec<LeafItem>, Error> {
     if header.level != 0 {
         return Err(Error::InvalidArgument);
     }
-    let mut out = Vec::with_capacity(header.nritems as usize);
-    for i in 0..header.nritems as usize {
+    let nritems = header.nritems as usize;
+    let max_items = node.len().saturating_sub(NODE_HEADER_SIZE) / ITEM_HEADER_SIZE;
+    if nritems > max_items {
+        return Err(Error::InvalidArgument);
+    }
+    let mut out = Vec::with_capacity(nritems);
+    for i in 0..nritems {
         let at = NODE_HEADER_SIZE + i * ITEM_HEADER_SIZE;
         let item = Item::parse(node.get(at..).ok_or(Error::InvalidArgument)?)
             .ok_or(Error::InvalidArgument)?;

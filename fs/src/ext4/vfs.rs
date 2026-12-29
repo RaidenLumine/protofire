@@ -49,6 +49,11 @@ impl Ext4Volume {
         Ok(Arc::new(Self { name, fs }))
     }
 
+    #[cfg(test)]
+    pub(super) fn test_fs(&self) -> &Ext4Fs {
+        &self.fs
+    }
+
     /// Whether this mount replayed a dirty journal, the fact a check
     /// reports and a boot line can carry.
     pub fn journal_replayed(&self) -> bool {

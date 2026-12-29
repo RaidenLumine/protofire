@@ -498,3 +498,29 @@ fn a_name_that_fits_83_takes_no_long_name_entry() {
         "a name that fits 8.3 needs no long-name entry"
     );
 }
+
+#[test]
+fn fat12_entry_spanning_a_sector_boundary_reads_both_bytes() {
+    let mut image = vec![0u8; 400 * BYTES_PER_SECTOR];
+    put_u16(&mut image, 11, BYTES_PER_SECTOR as u16); // bytes_per_sector
+    image[13] = 1; // sectors_per_cluster
+    put_u16(&mut image, 14, 1); // reserved_sectors
+    image[16] = 2; // num_fats
+    put_u16(&mut image, 17, 16); // root_dir_entries (1 sector)
+    put_u16(&mut image, 19, 400); // total_sectors_16
+    put_u16(&mut image, 22, 2); // sectors_per_fat_16
+    image[super::types::BPB_FS_TYPE..super::types::BPB_FS_TYPE + 8].copy_from_slice(b"FAT12   ");
+    image[510] = 0x55;
+    image[511] = 0xAA;
+
+    // Cluster 341 => fat_offset = 341 + 170 = 511 (last byte of FAT sector 0).
+    let first_fat_byte = BYTES_PER_SECTOR;
+    image[first_fat_byte + BYTES_PER_SECTOR - 1] = 0xAB;
+    image[first_fat_byte + BYTES_PER_SECTOR] = 0xCD;
+    let device = MemoryBlockDevice::new("fat12-span", image, false);
+    let mut fs = super::fs::FatFs::open(device).expect("open fat12");
+    // Odd cluster 341 reads `(word >> 4)` where word = 0xCDAB => 0xCDA.
+    assert_eq!(fs.read_fat_entry(341).expect("spanning entry"), 0xCDA);
+    fs.write_fat_entry(341, 0x567).expect("write spanning");
+    assert_eq!(fs.read_fat_entry(341).expect("read back"), 0x567);
+}

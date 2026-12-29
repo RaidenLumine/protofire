@@ -3709,3 +3709,13 @@ fn a_volume_the_driver_grows_is_a_volume_btrfs_check_accepts() {
     }
     std::fs::write(&out, &whole).expect("leave the grown volume for btrfs check");
 }
+
+#[test]
+fn items_of_rejects_huge_nritems_without_preallocating() {
+    let mut node = vec![0u8; 4096];
+    write_node_header(&mut node, 0, 1, u32::MAX, 5);
+    assert_eq!(
+        items_of(&node, 4096).unwrap_err(),
+        abi::Error::InvalidArgument
+    );
+}
