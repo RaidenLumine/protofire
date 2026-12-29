@@ -169,7 +169,7 @@ fn delete(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
     use abi::syscall::encode_error;
 
     let descriptor = call.arguments[0];
-    match crate::syscall::table::close_descriptor_for(descriptor, caller) {
+    match crate::syscall::table::close_timer_for(descriptor, caller) {
         Ok(()) => {
             arch::serial::write_str("protofire: timer deleted, descriptor ");
             arch::serial::write_u32(descriptor as u32);

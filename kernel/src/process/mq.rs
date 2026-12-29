@@ -140,7 +140,7 @@ fn close(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
     use abi::syscall::encode_error;
 
     let descriptor = call.arguments[0];
-    match crate::syscall::table::close_descriptor_for(descriptor, caller) {
+    match crate::syscall::table::close_mq_for(descriptor, caller) {
         Ok(()) => {
             arch::serial::write_str("protofire: mq closed, descriptor ");
             arch::serial::write_u32(descriptor as u32);

@@ -215,16 +215,31 @@ impl Table {
     /// same reason closing a listening port does not reset the streams it
     /// opened.
     pub fn release(&mut self, name: &[u8]) -> bool {
+        self.release_with_pending(name).0
+    }
+
+    /// Release a name and return any unaccepted pending `EndId`s that were
+    /// still queued on the listener so the kernel can drop their pipes and
+    /// wake waiting peers.
+    pub fn release_with_pending(&mut self, name: &[u8]) -> (bool, Vec<EndId>) {
         let Ok(name) = core::str::from_utf8(name) else {
-            return false;
+            return (false, Vec::new());
         };
-        let before = self.listeners.len();
-        self.listeners.retain(|entry| entry.name != name);
-        let released = self.listeners.len() != before;
+        let mut dropped = Vec::new();
+        let mut released = false;
+        self.listeners.retain_mut(|entry| {
+            if entry.name == name {
+                released = true;
+                dropped.extend(entry.pending.drain(..).map(|pending| pending.server));
+                false
+            } else {
+                true
+            }
+        });
         if released {
             self.bound = self.bound.saturating_sub(1);
         }
-        released
+        (released, dropped)
     }
 
     /// Whether anything listens on `name`.

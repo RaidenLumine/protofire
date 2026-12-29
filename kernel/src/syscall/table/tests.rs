@@ -4575,6 +4575,70 @@ fn unprivileged_callers_cannot_modify_global_network_or_open_raw_sockets() {
     }
 }
 
+#[test]
+fn close_effects_cover_local_dedup_listeners_and_preserve_cloexec() {
+    let mut table = mounted();
+    let fd = open_as(&mut table, "/greeting.txt", fs_abi::OPEN_FLAG_READ, 7).expect("open");
+    table
+        .set_descriptor_flags_at(fd, fs_abi::FD_CLOEXEC as u8, Some(7))
+        .expect("set cloexec");
+    let dup = table.duplicate_for(fd, Some(7)).expect("dup");
+    assert_eq!(
+        table.descriptor_flags_at(dup, Some(7)),
+        Ok(fs_abi::FD_CLOEXEC as u8),
+        "duplicate_for must preserve FD_CLOEXEC"
+    );
+    assert!(table.inherit(7, 8) >= 2);
+    assert_eq!(
+        table.descriptor_flags_at(fd, Some(8)),
+        Ok(fs_abi::FD_CLOEXEC as u8),
+        "inherit must preserve FD_CLOEXEC across fork"
+    );
+
+    // Duplicated LocalListener must not release its bound name until the last
+    // listener descriptor is closed.
+    let listener = table
+        .insert(Descriptor::LocalListener {
+            name: alloc::string::String::from("dup-sock"),
+            owner: 7,
+        })
+        .expect("insert listener");
+    let listener_dup = table
+        .duplicate_for(listener, Some(7))
+        .expect("dup listener");
+    table.close_for(listener, Some(7)).expect("close first");
+    let first_effects = table.take_close_effects();
+    assert!(
+        first_effects.local_names.is_empty(),
+        "closing one copy of a duplicated listener must not release its name"
+    );
+    table
+        .close_for(listener_dup, Some(7))
+        .expect("close second");
+    let second_effects = table.take_close_effects();
+    assert_eq!(second_effects.local_names, alloc::vec!["dup-sock"]);
+
+    // Closing Descriptor::Local records pipe wake and both half keys.
+    let pipe_a = Arc::new(crate::pipe::Pipe::new(64));
+    let pipe_b = Arc::new(crate::pipe::Pipe::new(64));
+    let key_a = pipe_a.key();
+    let key_b = pipe_b.key();
+    let local_fd = table
+        .insert(Descriptor::Local {
+            halves: crate::local::Halves {
+                reader: crate::pipe::End::reader(pipe_a),
+                writer: crate::pipe::End::writer(pipe_b),
+            },
+            owner: 7,
+        })
+        .expect("insert local");
+    table.close_for(local_fd, Some(7)).expect("close local");
+    let local_effects = table.take_close_effects();
+    assert!(local_effects.woke_pipe_writer);
+    assert!(local_effects.keys.contains(&key_a));
+    assert!(local_effects.keys.contains(&key_b));
+}
+
 /// Closing a number frees it in that process and in no other.
 #[test]
 fn a_number_is_free_only_in_the_process_that_closed_it() {

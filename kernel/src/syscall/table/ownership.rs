@@ -190,15 +190,19 @@ impl SyscallTable {
                     number,
                     descriptor.for_owner(child),
                     self.descriptor_rights[slot],
+                    self.descriptor_flags[slot],
                 ));
             }
         }
         let mut copied = 0;
-        for (number, descriptor, mask) in inherited {
+        for (number, descriptor, mask, flags) in inherited {
             if self
                 .install_at(Some(child), number, descriptor, mask)
                 .is_ok()
             {
+                if let Ok(new_slot) = self.slot_of(number, Some(child)) {
+                    self.descriptor_flags[new_slot] = flags;
+                }
                 copied += 1;
             } else {
                 // The table is full.  What was copied stays and the count says
@@ -283,25 +287,14 @@ impl SyscallTable {
                 None => false,
             };
             if owned && let Some(taken) = self.descriptors[index].take() {
-                self.close_effects.record(&taken);
+                self.record_close_effect(&taken);
                 self.descriptor_flags[index] = 0;
                 self.descriptor_rights[index] = 0;
                 drop(taken);
                 released += 1;
             }
         }
-        // Retain explicit local-name cleanup for any descriptor whose name was
-        // already recorded, even before `notify` runs outside the lock.
-        for name in names {
-            if !self
-                .close_effects
-                .local_names
-                .iter()
-                .any(|existing| existing == &name)
-            {
-                self.close_effects.local_names.push(name);
-            }
-        }
+        let _ = names;
         // The process is gone, so no number of its may name a slot again.
         self.numbers.remove(&owner);
         released

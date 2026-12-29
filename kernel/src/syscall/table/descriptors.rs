@@ -29,6 +29,11 @@ impl CloseEffects {
                 }
                 self.keys.push(end.pipe().key());
             }
+            Descriptor::Local { halves, .. } => {
+                self.woke_pipe_writer = true;
+                self.keys.push(halves.reader.pipe().key());
+                self.keys.push(halves.writer.pipe().key());
+            }
             Descriptor::Event { event, .. } => self.keys.push(event.key()),
             Descriptor::Timer { timer, .. } => self.keys.push(timer.key()),
             Descriptor::Mq { queue, .. } => self.keys.push(queue.key()),
@@ -83,6 +88,25 @@ impl SyscallTable {
         core::mem::take(&mut self.close_effects)
     }
 
+    /// Record close side effects for `taken` (which has already been removed
+    /// from `self.descriptors`), suppressing `local::release(name)` while
+    /// another open `LocalListener` descriptor still holds the same `name`.
+    pub(crate) fn record_close_effect(&mut self, taken: &Descriptor) {
+        if let Descriptor::LocalListener { name, .. } = taken {
+            let still_open = self.descriptors.iter().any(|slot| {
+                matches!(
+                    slot,
+                    Some(Descriptor::LocalListener { name: held, .. }) if held == name
+                )
+            });
+            if !still_open {
+                self.close_effects.record(taken);
+            }
+            return;
+        }
+        self.close_effects.record(taken);
+    }
+
     /// Close a descriptor, returning its slot to the table.
     ///
     /// Refused for a descriptor another process opened: a `Close` a program did
@@ -96,7 +120,7 @@ impl SyscallTable {
             .ok_or(Error::InvalidArgument)?
             .take()
             .ok_or(Error::InvalidArgument)?;
-        self.close_effects.record(&taken);
+        self.record_close_effect(&taken);
         // The flags are the descriptor's, so closing it clears them.  A slot
         // that kept them would hand the next occupant an `FD_CLOEXEC` nobody
         // set, which `insert` also guards against and this makes redundant
@@ -164,7 +188,7 @@ impl SyscallTable {
                 self.clear_number(caller, number);
             }
             if let Some(taken) = self.descriptors[slot].take() {
-                self.close_effects.record(&taken);
+                self.record_close_effect(&taken);
                 drop(taken);
             }
             self.descriptor_flags[slot] = 0;
@@ -202,7 +226,12 @@ impl SyscallTable {
         // writable right it was granted away from, measured by
         // `a_duplicate_copies_the_mask` failing with 3 where it wanted 1.
         let mask = self.descriptor_rights[slot];
-        self.insert_with_rights(copy, mask)
+        let flags = self.descriptor_flags[slot];
+        let number = self.insert_with_rights(copy, mask)?;
+        if let Ok(new_slot) = self.slot_of(number, caller) {
+            self.descriptor_flags[new_slot] = flags;
+        }
+        Ok(number)
     }
 
     /// Duplicate a descriptor **onto** a number the caller names.
@@ -269,7 +298,7 @@ impl SyscallTable {
         // the copy goes into, which is what makes `Dup2` usable when the table
         // is full.
         if let Some(replaced) = self.descriptors[target_slot].take() {
-            self.close_effects.record(&replaced);
+            self.record_close_effect(&replaced);
             drop(replaced);
         }
         self.descriptor_flags[target_slot] = 0;

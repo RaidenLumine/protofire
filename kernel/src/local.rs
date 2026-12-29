@@ -184,7 +184,29 @@ pub fn waiting(name: &[u8]) -> usize {
 /// connections already made are untouched: a rendezvous that has done its job
 /// may go.
 pub fn release(name: &[u8]) -> bool {
-    with_registry(|registry| registry.names.release(name))
+    let (released, keys) = with_registry(|registry| {
+        let (released, pending) = registry.names.release_with_pending(name);
+        let mut keys = Vec::new();
+        if !pending.is_empty() {
+            registry.waiting.retain(|(id, connection)| {
+                if pending.contains(id) {
+                    keys.push(connection.server.reader.pipe().key());
+                    keys.push(connection.server.writer.pipe().key());
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        (released, keys)
+    });
+    if !keys.is_empty() {
+        let _ = crate::scheduler::wake_blocked();
+        for key in keys {
+            let _ = crate::epoll::notify(key);
+        }
+    }
+    released
 }
 
 /// Whether anything listens on `name`.

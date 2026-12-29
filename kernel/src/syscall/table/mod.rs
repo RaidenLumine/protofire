@@ -983,12 +983,62 @@ pub fn readiness_of_interest(
 /// close is the table's own accounting for that.  Refused on the same terms
 /// the table's `close_for` states: a descriptor another process opened is not
 /// this caller's to close.
+/// Close a descriptor for the process that holds it, running its close side
+/// effects outside the registry lock.
 pub fn close_descriptor_for(descriptor: usize, caller: Option<u32>) -> Result<()> {
-    REGISTRY
-        .lock()
-        .as_mut()
-        .ok_or(abi::Error::NotFound)?
-        .close_for(descriptor, caller)
+    let (result, effects) = {
+        let mut guard = REGISTRY.lock();
+        let table = guard.as_mut().ok_or(abi::Error::NotFound)?;
+        let result = table.close_for(descriptor, caller);
+        let effects = table.take_close_effects();
+        (result, effects)
+    };
+    if !effects.is_empty() {
+        effects.notify(false);
+    }
+    result
+}
+
+/// Close a descriptor only if it names an `Mq` handle, running close effects
+/// outside the registry lock.
+#[cfg(target_os = "none")]
+pub fn close_mq_for(descriptor: usize, caller: Option<u32>) -> Result<()> {
+    let (result, effects) = {
+        let mut guard = REGISTRY.lock();
+        let table = guard.as_mut().ok_or(abi::Error::NotFound)?;
+        let slot = table.slot_of(descriptor, caller)?;
+        if !matches!(table.descriptors[slot], Some(Descriptor::Mq { .. })) {
+            return Err(abi::Error::InvalidArgument);
+        }
+        let result = table.close_for(descriptor, caller);
+        let effects = table.take_close_effects();
+        (result, effects)
+    };
+    if !effects.is_empty() {
+        effects.notify(false);
+    }
+    result
+}
+
+/// Close a descriptor only if it names a `Timer` handle, running close effects
+/// outside the registry lock.
+#[cfg(target_os = "none")]
+pub fn close_timer_for(descriptor: usize, caller: Option<u32>) -> Result<()> {
+    let (result, effects) = {
+        let mut guard = REGISTRY.lock();
+        let table = guard.as_mut().ok_or(abi::Error::NotFound)?;
+        let slot = table.slot_of(descriptor, caller)?;
+        if !matches!(table.descriptors[slot], Some(Descriptor::Timer { .. })) {
+            return Err(abi::Error::InvalidArgument);
+        }
+        let result = table.close_for(descriptor, caller);
+        let effects = table.take_close_effects();
+        (result, effects)
+    };
+    if !effects.is_empty() {
+        effects.notify(false);
+    }
+    result
 }
 
 /// Copy every descriptor `parent` holds to `child`, answering how many.
