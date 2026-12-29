@@ -112,35 +112,11 @@ pub(crate) fn demux(frame: &[u8], protocol: [u8; 4]) {
     // **dropped here**: the checks that would have run on the plaintext are
     // checks on bytes an attacker chose, and running them is the defect ESP
     // exists to prevent.
-    // ESP is decapsulated here, before any transport reads a byte, and it is
-    // the one arriving protocol whose payload is **not** what the header
-    // claims: the IP header says 50 and the bytes inside are a UDP or TCP
-    // header this machine has to be told about.  A stack that demultiplexed on
-    // the outer number would deliver every protected packet to a protocol
-    // nothing listens on.
-    //
-    // A packet that fails its tag, or whose sequence the window refuses, is
-    // **dropped here**: the checks that would have run on the plaintext are
-    // checks on bytes an attacker chose, and running them is the defect ESP
-    // exists to prevent.
-    let decapsulated: alloc::vec::Vec<u8>;
-    let (protocol_number, payload): (u8, &[u8]) =
-        if packet.header.protocol == net::ipv4::PROTOCOL_ESP {
-            let Some((inner, next_header)) = ipsec_open(payload) else {
-                return;
-            };
-            decapsulated = inner;
-            (next_header, &decapsulated[..])
-        } else {
-            (packet.header.protocol, payload)
-        };
-
     // A piece of a larger packet is held rather than read as the whole: the
     // bytes at an offset are not a segment, and parsing them as one is how a
-    // stack answers with a truncated segment that looks complete.  The last
-    // piece completes the datagram, and what comes back is the payload as the
-    // sender wrote it, which then takes the same path an unfragmented
-    // packet's payload takes.
+    // stack answers with a truncated segment that looks complete.  Reassembly
+    // must run before ESP decapsulation so fragmented protected packets are
+    // authenticated and opened as a whole payload rather than per fragment.
     let whole;
     let payload = if packet.is_fragment() {
         let key = net::reassembly::Key {
@@ -167,6 +143,29 @@ pub(crate) fn demux(frame: &[u8], protocol: [u8; 4]) {
     } else {
         payload
     };
+
+    // ESP is decapsulated here, before any transport reads a byte, and it is
+    // the one arriving protocol whose payload is **not** what the header
+    // claims: the IP header says 50 and the bytes inside are a UDP or TCP
+    // header this machine has to be told about.  A stack that demultiplexed on
+    // the outer number would deliver every protected packet to a protocol
+    // nothing listens on.
+    //
+    // A packet that fails its tag, or whose sequence the window refuses, is
+    // **dropped here**: the checks that would have run on the plaintext are
+    // checks on bytes an attacker chose, and running them is the defect ESP
+    // exists to prevent.
+    let decapsulated: alloc::vec::Vec<u8>;
+    let (protocol_number, payload): (u8, &[u8]) =
+        if packet.header.protocol == net::ipv4::PROTOCOL_ESP {
+            let Some((inner, next_header)) = ipsec_open(payload) else {
+                return;
+            };
+            decapsulated = inner;
+            (next_header, &decapsulated[..])
+        } else {
+            (packet.header.protocol, payload)
+        };
 
     if protocol_number == net::ipv4::PROTOCOL_UDP
         && let Some(datagram) =

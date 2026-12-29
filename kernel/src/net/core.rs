@@ -869,37 +869,49 @@ pub fn send_datagram(
         // so is what a replay would be checked against), and only then
         // delivered.
         let mut datagram = alloc::vec![0; net::udp::datagram_len(bytes.len())];
-        net::udp::write_datagram(
-            &mut datagram,
-            protocol_number,
-            match destination {
-                net::address::Address::V4(bytes) => bytes,
-                net::address::Address::V6(_) => protocol_number,
-            },
-            source_port,
-            destination_port,
-            bytes,
-        );
-        let sealed = ipsec_seal(
-            protocol_number,
-            match destination {
-                net::address::Address::V4(bytes) => bytes,
-                net::address::Address::V6(_) => protocol_number,
-            },
-            net::ipv4::PROTOCOL_UDP,
-            Some((source_port, destination_port)),
-            &datagram,
-        )?;
-        let payload = match sealed {
-            Some(esp) => {
-                // Opened by the same demux path a frame from the card takes, so
-                // what is delivered is what a peer would have recovered.
-                let Some((inner, _)) = ipsec_open(&esp) else {
-                    return Err(Error::PermissionDenied);
-                };
-                inner
+        let payload = match destination {
+            net::address::Address::V4(dest_v4) => {
+                net::udp::write_datagram(
+                    &mut datagram,
+                    protocol_number,
+                    dest_v4,
+                    source_port,
+                    destination_port,
+                    bytes,
+                );
+                let sealed = ipsec_seal(
+                    protocol_number,
+                    dest_v4,
+                    net::ipv4::PROTOCOL_UDP,
+                    Some((source_port, destination_port)),
+                    &datagram,
+                )?;
+                match sealed {
+                    Some(esp) => {
+                        // Opened by the same demux path a frame from the card takes, so
+                        // what is delivered is what a peer would have recovered.
+                        let Some((inner, _)) = ipsec_open(&esp) else {
+                            return Err(Error::PermissionDenied);
+                        };
+                        inner
+                    }
+                    None => datagram,
+                }
             }
-            None => datagram,
+            net::address::Address::V6(dest_v6) => {
+                let net::address::Address::V6(local_v6) = local else {
+                    return Err(Error::InvalidArgument);
+                };
+                net::udp::write_datagram6(
+                    &mut datagram,
+                    local_v6,
+                    dest_v6,
+                    source_port,
+                    destination_port,
+                    bytes,
+                );
+                datagram
+            }
         };
         // The UDP header inside is this machine's own, and the datagram the
         // queue wants is what follows it.

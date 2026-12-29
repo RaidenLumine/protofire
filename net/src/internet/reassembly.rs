@@ -61,6 +61,13 @@ pub const MAX_PAYLOAD: usize = 65_535 - 20;
 /// dropped, which is what an unfragmented path would have done anyway.
 pub const MAX_ENTRIES: usize = 16;
 
+/// Global byte budget across all active reassembly entries.
+///
+/// Bounding entry count alone still allows sparse fragments near
+/// [`MAX_PAYLOAD`] to amplify small wire inputs into megabytes of map and
+/// scratch storage.
+pub const MAX_TOTAL_BYTES: usize = 256 * 1024;
+
 /// How long an entry may wait for its last piece, in microseconds.
 ///
 /// The value is [RFC 1122]'s own floor for IPv4 reassembly, "at least thirty
@@ -198,6 +205,14 @@ impl Entry {
             return false;
         }
         self.covered[offset..end].iter().any(|covered| *covered)
+    }
+
+    fn allocated_bytes(&self) -> usize {
+        let held_bytes: usize = self.held.iter().map(|held| held.data.len()).sum();
+        self.covered
+            .len()
+            .saturating_add(self.bytes.len())
+            .saturating_add(held_bytes)
     }
 
     /// Record `[offset, offset + length)` as covered, growing the map and the
@@ -370,6 +385,22 @@ impl Cache {
             return Outcome::Refused(Refusal::Overlap);
         }
 
+        let total_bytes: usize = self
+            .entries
+            .iter()
+            .map(|(_, entry)| entry.allocated_bytes())
+            .sum();
+        let growth_per_map = end.saturating_sub(self.entries[index].1.covered.len());
+        let added_bytes = piece
+            .data
+            .len()
+            .saturating_add(growth_per_map.saturating_mul(2));
+        if total_bytes.saturating_add(added_bytes) > MAX_TOTAL_BYTES {
+            self.entries.remove(index);
+            return Outcome::Refused(Refusal::CacheFull);
+        }
+
+        let entry = &mut self.entries[index].1;
         entry.held.push(Held {
             offset: piece.offset,
             data: Vec::from(piece.data),
@@ -687,5 +718,22 @@ mod tests {
             Outcome::Refused(Refusal::TooLarge)
         );
         assert!(cache.is_empty());
+    }
+
+    /// Sparse fragments near `MAX_PAYLOAD` must hit `MAX_TOTAL_BYTES` instead
+    /// of allocating `MAX_ENTRIES * 2 * MAX_PAYLOAD` bytes.
+    #[test]
+    fn global_byte_budget_bounds_sparse_amplification() {
+        let mut cache = Cache::new();
+        let mut refused = false;
+        for id in 0..MAX_ENTRIES {
+            let outcome = cache.accept(key(id as u32), piece(b"x", 65_500, true), 0);
+            if outcome == Outcome::Refused(Refusal::CacheFull) {
+                refused = true;
+                break;
+            }
+        }
+        assert!(refused, "expected global byte cap to refuse sparse flood");
+        assert!(cache.len() < MAX_ENTRIES);
     }
 }
