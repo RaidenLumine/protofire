@@ -65,7 +65,7 @@ mod run {
     use user_abi::time_words;
 
     /// The suite list: the small cases run on every bootable machine.
-    const CASES_QUICK: [&str; 15] = [
+    const CASES_QUICK: [&str; 19] = [
         "process-lifecycle",
         "wait-scope",
         "wait-order",
@@ -81,10 +81,14 @@ mod run {
         "query-wait-reason",
         "query-zombie-and-threads",
         "query-name",
+        "mailbox-exit",
+        "close-and-epoll",
+        "signal-process",
+        "cow-fork-thread",
     ];
 
     /// The full suite: the quick cases plus the heavier ones.
-    const CASES_FULL: [&str; 21] = [
+    const CASES_FULL: [&str; 25] = [
         "process-lifecycle",
         "wait-scope",
         "wait-order",
@@ -100,6 +104,10 @@ mod run {
         "query-wait-reason",
         "query-zombie-and-threads",
         "query-name",
+        "mailbox-exit",
+        "close-and-epoll",
+        "signal-process",
+        "cow-fork-thread",
         "process-table-limit",
         "many-files",
         "large-write",
@@ -2017,6 +2025,368 @@ mod run {
         timed(Ok(()), budget)
     }
 
+    /// A thread that waits for `SIGUSR1` with payload `0x52` and exits 0 on match.
+    #[cfg(target_os = "none")]
+    extern "C" fn thread_waits_signal(ready_write: usize) -> ! {
+        let _ = user_abi::sys_write(ready_write, b"r");
+        let mut record = [0u8; 24];
+        let status = user_abi::sys_wait_signal(&mut record);
+        if is_error(status) {
+            user_abi::sys_exit(2);
+        }
+        let signal = usize::from_le_bytes([
+            record[0], record[1], record[2], record[3], record[4], record[5], record[6], record[7],
+        ]);
+        let payload = usize::from_le_bytes([
+            record[16], record[17], record[18], record[19], record[20], record[21], record[22],
+            record[23],
+        ]);
+        if signal == user_abi::SIGUSR1 && payload == 0x52 {
+            user_abi::sys_exit(0)
+        }
+        user_abi::sys_exit(1)
+    }
+
+    /// A thread that blocks reading a pipe and exits 0 only on EOF.
+    #[cfg(target_os = "none")]
+    extern "C" fn thread_expects_eof(fd: usize) -> ! {
+        let mut byte = [0u8; 1];
+        let got = user_abi::sys_read(fd, &mut byte);
+        user_abi::sys_exit(if got == 0 { 0 } else { 1 })
+    }
+
+    /// `mailbox-exit`: a process exiting with unreceived handles in its
+    /// mailbox must release a pipe writer (EOF) and a local listener name.
+    fn mailbox_exit(budget: logic::Budget) -> Result<(), logic::Reason> {
+        let pipe = user_abi::sys_pipe();
+        let sync = user_abi::sys_pipe();
+        let gate = user_abi::sys_pipe();
+        let listener = user_abi::sys_bind_local(b"systest-mbox");
+        if is_error(pipe) || is_error(sync) || is_error(gate) || is_error(listener) {
+            return Err(logic::Reason::Fault);
+        }
+        let (pipe_read, pipe_write) = pipe_ends(pipe);
+        let (sync_read, sync_write) = pipe_ends(sync);
+        let (gate_read, gate_write) = pipe_ends(gate);
+
+        let child = user_abi::sys_fork();
+        if is_error(child) {
+            return Err(logic::Reason::Fault);
+        }
+        if child == 0 {
+            let _ = user_abi::sys_close(pipe_read);
+            let _ = user_abi::sys_close(pipe_write);
+            let _ = user_abi::sys_close(listener);
+            let _ = user_abi::sys_close(sync_read);
+            let _ = user_abi::sys_close(gate_write);
+            let _ = user_abi::sys_write(sync_write, b"1");
+            let mut b = [0u8; 1];
+            let _ = user_abi::sys_read(gate_read, &mut b);
+            // Exit without calling sys_receive_handle().
+            user_abi::sys_exit(0);
+        }
+        let _ = user_abi::sys_close(sync_write);
+        let _ = user_abi::sys_close(gate_read);
+
+        let mut b = [0u8; 1];
+        if user_abi::sys_read(sync_read, &mut b) != 1 {
+            let _ = user_abi::sys_close(gate_write);
+            let _ = user_abi::sys_wait_process_of(child);
+            return Err(logic::Reason::Fault);
+        }
+        let _ = user_abi::sys_close(sync_read);
+
+        if is_error(user_abi::sys_send_handle(pipe_write, child))
+            || is_error(user_abi::sys_send_handle(listener, child))
+        {
+            let _ = user_abi::sys_close(gate_write);
+            let _ = user_abi::sys_wait_process_of(child);
+            return Err(logic::Reason::Fault);
+        }
+        let _ = user_abi::sys_close(gate_write);
+        if user_abi::sys_wait_process_of(child) != 0 {
+            let _ = user_abi::sys_close(pipe_read);
+            return Err(logic::Reason::Answer);
+        }
+
+        // The dead child's mailbox released both handles: the pipe reads EOF
+        // and the local listener name can be bound again.
+        let got = user_abi::sys_read(pipe_read, &mut b);
+        let _ = user_abi::sys_close(pipe_read);
+        if got != 0 {
+            return Err(logic::Reason::Answer);
+        }
+        let rebound = user_abi::sys_bind_local(b"systest-mbox");
+        if is_error(rebound) {
+            return Err(logic::Reason::Answer);
+        }
+        let _ = user_abi::sys_close(rebound);
+        timed(Ok(()), budget)
+    }
+
+    /// `close-and-epoll`: `Dup2` over the last pipe writer wakes a blocked
+    /// reader with EOF, a live pipe writer with no readers reports `EPOLL_ERR`
+    /// while staying registered, and an epoll wait on a timer returns on expiry.
+    fn close_and_epoll(budget: logic::Budget) -> Result<(), logic::Reason> {
+        // Part A: Dup2 over the last pipe writer wakes a blocked reader.
+        let p = user_abi::sys_pipe();
+        let dummy = user_abi::sys_pipe();
+        let stack = user_abi::sys_mmap(
+            0,
+            user_abi::MMAP_BYTES,
+            PROT_READ_WRITE,
+            user_abi::MAP_ANONYMOUS_PRIVATE,
+        );
+        if is_error(p) || is_error(dummy) || is_error(stack) {
+            return Err(logic::Reason::Fault);
+        }
+        let (p_read, p_write) = pipe_ends(p);
+        let (d_read, d_write) = pipe_ends(dummy);
+        let tid =
+            user_abi::sys_thread_spawn(thread_expects_eof, p_read, stack + user_abi::MMAP_BYTES);
+        if is_error(tid) {
+            return Err(logic::Reason::Fault);
+        }
+        let _ = user_abi::sys_sleep(5_000);
+        let dup_ret = user_abi::sys_dup2(d_write, p_write);
+        let joined = user_abi::sys_wait_thread(tid);
+        let _ = user_abi::sys_close(p_write);
+        let _ = user_abi::sys_close(d_write);
+        let _ = user_abi::sys_close(d_read);
+        let _ = user_abi::sys_close(p_read);
+        let _ = user_abi::sys_munmap(stack, user_abi::MMAP_BYTES);
+        if is_error(dup_ret) || is_error(joined) || joined != 0 {
+            return Err(logic::Reason::Answer);
+        }
+
+        // Part B: live pipe writer with no readers reports EPOLL_ERR and stays
+        // in the interest list across repeated waits.
+        let p2 = user_abi::sys_pipe();
+        let ep = user_abi::sys_epoll_create(0);
+        if is_error(p2) || is_error(ep) {
+            return Err(logic::Reason::Fault);
+        }
+        let (p2_read, p2_write) = pipe_ends(p2);
+        if is_error(user_abi::sys_epoll_ctl(
+            ep,
+            user_abi::EPOLL_CTL_ADD,
+            p2_write,
+            user_abi::EPOLL_OUT,
+            0x44,
+        )) {
+            return Err(logic::Reason::Fault);
+        }
+        let _ = user_abi::sys_close(p2_read);
+        for _ in 0..2 {
+            let mut events = [0u8; user_abi::EPOLL_EVENT_BYTES];
+            let n = user_abi::sys_epoll_wait(ep, &mut events, 1, 100);
+            if is_error(n) || n != 1 {
+                let _ = user_abi::sys_close(p2_write);
+                let _ = user_abi::sys_close(ep);
+                return Err(logic::Reason::Answer);
+            }
+            let bits = u32::from_le_bytes([
+                events[user_abi::EPOLL_EVENT_EVENTS_OFFSET],
+                events[user_abi::EPOLL_EVENT_EVENTS_OFFSET + 1],
+                events[user_abi::EPOLL_EVENT_EVENTS_OFFSET + 2],
+                events[user_abi::EPOLL_EVENT_EVENTS_OFFSET + 3],
+            ]);
+            if bits & user_abi::EPOLL_ERR == 0 {
+                let _ = user_abi::sys_close(p2_write);
+                let _ = user_abi::sys_close(ep);
+                return Err(logic::Reason::Answer);
+            }
+        }
+        let _ = user_abi::sys_close(p2_write);
+        let _ = user_abi::sys_close(ep);
+
+        // Part C: epoll wait on a timer returns when the timer expires with no
+        // direct timer reader.
+        let tfd = user_abi::sys_timer_fd(20_000, 0);
+        let ep2 = user_abi::sys_epoll_create(0);
+        if is_error(tfd) || is_error(ep2) {
+            return Err(logic::Reason::Fault);
+        }
+        if is_error(user_abi::sys_epoll_ctl(
+            ep2,
+            user_abi::EPOLL_CTL_ADD,
+            tfd,
+            user_abi::EPOLL_IN,
+            0x55,
+        )) {
+            return Err(logic::Reason::Fault);
+        }
+        let mut events = [0u8; user_abi::EPOLL_EVENT_BYTES];
+        let n = user_abi::sys_epoll_wait(ep2, &mut events, 1, 500);
+        let _ = user_abi::sys_close(tfd);
+        let _ = user_abi::sys_close(ep2);
+        if is_error(n) || n != 1 {
+            return Err(logic::Reason::Answer);
+        }
+        timed(Ok(()), budget)
+    }
+
+    /// `signal-process`: process-scoped signal delivery reaches a spawned
+    /// thread, handler addresses outside the user window are refused, and a
+    /// lowered uid cannot signal root.
+    fn signal_process(budget: logic::Budget) -> Result<(), logic::Reason> {
+        // Handler outside the user window is refused.
+        let bad = user_abi::sys_set_signal_handler(user_abi::SIGUSR1, 1, usize::MAX - 4096);
+        if decode_error(bad) != Some(user_abi::Error::InvalidArgument) {
+            return Err(logic::Reason::Answer);
+        }
+
+        // Cross-uid signal is denied with PermissionDenied.
+        let parent_pid = user_abi::sys_get_pid();
+        let child = user_abi::sys_fork();
+        if is_error(child) {
+            return Err(logic::Reason::Fault);
+        }
+        if child == 0 {
+            let add = user_abi::sys_add_user("sigguest", 1001, 1001, "/tmp/systest/home");
+            if is_error(add) && decode_error(add) != Some(user_abi::Error::AlreadyExists) {
+                user_abi::sys_exit(10);
+            }
+            if user_abi::sys_set_gid(1001) != 0 || user_abi::sys_set_uid(1001) != 0 {
+                user_abi::sys_exit(11);
+            }
+            let denied = user_abi::sys_send_signal(parent_pid, user_abi::SIGUSR1, 0);
+            if decode_error(denied) != Some(user_abi::Error::PermissionDenied) {
+                user_abi::sys_exit(12);
+            }
+            user_abi::sys_exit(0);
+        }
+        let child_status = user_abi::sys_wait_process_of(child);
+        let _ = user_abi::sys_remove_user(1001);
+        if child_status != 0 {
+            return Err(logic::Reason::Answer);
+        }
+
+        // A signal addressed to the process reaches a spawned thread's wait.
+        let ready = user_abi::sys_pipe();
+        let stack = user_abi::sys_mmap(
+            0,
+            user_abi::MMAP_BYTES,
+            PROT_READ_WRITE,
+            user_abi::MAP_ANONYMOUS_PRIVATE,
+        );
+        if is_error(ready) || is_error(stack) {
+            return Err(logic::Reason::Fault);
+        }
+        let (ready_read, ready_write) = pipe_ends(ready);
+        let tid = user_abi::sys_thread_spawn(
+            thread_waits_signal,
+            ready_write,
+            stack + user_abi::MMAP_BYTES,
+        );
+        if is_error(tid) {
+            return Err(logic::Reason::Fault);
+        }
+        let mut b = [0u8; 1];
+        let _ = user_abi::sys_read(ready_read, &mut b);
+        let _ = user_abi::sys_sleep(5_000);
+        let sent = user_abi::sys_send_signal(parent_pid, user_abi::SIGUSR1, 0x52);
+        let joined = user_abi::sys_wait_thread(tid);
+        let _ = user_abi::sys_close(ready_read);
+        let _ = user_abi::sys_close(ready_write);
+        let _ = user_abi::sys_munmap(stack, user_abi::MMAP_BYTES);
+        if is_error(sent) || is_error(joined) || joined != 0 {
+            return Err(logic::Reason::Answer);
+        }
+        timed(Ok(()), budget)
+    }
+
+    /// `cow-fork-thread`: threaded fork returns `InvalidArgument`, and a
+    /// process that forks, spawns a thread and writes its COW stack via a
+    /// syscall isolates parent and child cleanly (including on riscv64).
+    fn cow_fork_thread(budget: logic::Budget) -> Result<(), logic::Reason> {
+        let gate = user_abi::sys_pipe();
+        let stack = user_abi::sys_mmap(
+            0,
+            user_abi::MMAP_BYTES,
+            PROT_READ_WRITE,
+            user_abi::MAP_ANONYMOUS_PRIVATE,
+        );
+        if is_error(gate) || is_error(stack) {
+            return Err(logic::Reason::Fault);
+        }
+        let (gate_read, gate_write) = pipe_ends(gate);
+        let tid =
+            user_abi::sys_thread_spawn(thread_reads_gate, gate_read, stack + user_abi::MMAP_BYTES);
+        if is_error(tid) {
+            return Err(logic::Reason::Fault);
+        }
+        let refused = user_abi::sys_fork();
+        let _ = user_abi::sys_write(gate_write, b"g");
+        let joined = user_abi::sys_wait_thread(tid);
+        let _ = user_abi::sys_close(gate_read);
+        let _ = user_abi::sys_close(gate_write);
+        let _ = user_abi::sys_munmap(stack, user_abi::MMAP_BYTES);
+        if decode_error(refused) != Some(user_abi::Error::InvalidArgument)
+            || is_error(joined)
+            || joined != 0
+        {
+            return Err(logic::Reason::Answer);
+        }
+
+        // Single-threaded fork, then spawn a thread in the child, then read
+        // from a pipe directly into a COW stack buffer.
+        let mut buf = *b"parent";
+        let data = user_abi::sys_pipe();
+        if is_error(data) {
+            return Err(logic::Reason::Fault);
+        }
+        let (data_read, data_write) = pipe_ends(data);
+        let child = user_abi::sys_fork();
+        if is_error(child) {
+            return Err(logic::Reason::Fault);
+        }
+        if child == 0 {
+            let _ = user_abi::sys_close(data_write);
+            let cgate = user_abi::sys_pipe();
+            let cstack = user_abi::sys_mmap(
+                0,
+                user_abi::MMAP_BYTES,
+                PROT_READ_WRITE,
+                user_abi::MAP_ANONYMOUS_PRIVATE,
+            );
+            if is_error(cgate) || is_error(cstack) {
+                user_abi::sys_exit(20);
+            }
+            let (cg_read, cg_write) = pipe_ends(cgate);
+            let ctid = user_abi::sys_thread_spawn(
+                thread_reads_gate,
+                cg_read,
+                cstack + user_abi::MMAP_BYTES,
+            );
+            if is_error(ctid) {
+                user_abi::sys_exit(21);
+            }
+            let n = user_abi::sys_read(data_read, &mut buf);
+            let _ = user_abi::sys_write(cg_write, b"x");
+            let _ = user_abi::sys_wait_thread(ctid);
+            let _ = user_abi::sys_close(cg_read);
+            let _ = user_abi::sys_close(cg_write);
+            let _ = user_abi::sys_close(data_read);
+            let _ = user_abi::sys_munmap(cstack, user_abi::MMAP_BYTES);
+            if n != 6 || &buf != b"cow-ok" {
+                user_abi::sys_exit(22);
+            }
+            user_abi::sys_exit(0);
+        }
+        let _ = user_abi::sys_close(data_read);
+        if user_abi::sys_write(data_write, b"cow-ok") != 6 {
+            let _ = user_abi::sys_close(data_write);
+            let _ = user_abi::sys_wait_process_of(child);
+            return Err(logic::Reason::Fault);
+        }
+        let _ = user_abi::sys_close(data_write);
+        if user_abi::sys_wait_process_of(child) != 0 || &buf != b"parent" {
+            return Err(logic::Reason::Answer);
+        }
+        timed(Ok(()), budget)
+    }
+
     /// Run one named case, printing its begin and exactly one terminal line.
     fn run_case(name: &str, case: fn(logic::Budget) -> Result<(), logic::Reason>) -> bool {
         let mut buffer = [0u8; 128];
@@ -2051,6 +2421,10 @@ mod run {
             "query-wait-reason" => query_wait_reason,
             "query-zombie-and-threads" => query_zombie_and_threads,
             "query-name" => query_name,
+            "mailbox-exit" => mailbox_exit,
+            "close-and-epoll" => close_and_epoll,
+            "signal-process" => signal_process,
+            "cow-fork-thread" => cow_fork_thread,
             "thread-churn" => thread_churn,
             "stack-guard" => stack_guard,
             "identity-drop" => identity_drop,

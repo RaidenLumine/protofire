@@ -584,6 +584,10 @@ impl Machine {
             "query-wait-reason",
             "query-zombie-and-threads",
             "query-name",
+            "mailbox-exit",
+            "close-and-epoll",
+            "signal-process",
+            "cow-fork-thread",
         ];
         const FULL: &[&str] = &[
             "process-lifecycle",
@@ -601,6 +605,10 @@ impl Machine {
             "query-wait-reason",
             "query-zombie-and-threads",
             "query-name",
+            "mailbox-exit",
+            "close-and-epoll",
+            "signal-process",
+            "cow-fork-thread",
             "process-table-limit",
             "many-files",
             "large-write",

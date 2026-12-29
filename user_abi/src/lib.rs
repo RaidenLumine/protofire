@@ -225,9 +225,12 @@ pub const SYS_ACCEPT_TCP: usize = SyscallNumber::AcceptTcp as usize;
 pub const SYS_GETPPID: usize = SyscallNumber::GetPpid as usize;
 pub use abi::epoll::EPOLL_CTL_ADD;
 pub use abi::epoll::EPOLL_CTL_DEL;
+pub use abi::epoll::EPOLL_ERR;
+pub use abi::epoll::EPOLL_EVENT_BYTES;
 pub use abi::epoll::EPOLL_EVENT_DATA_OFFSET;
 pub use abi::epoll::EPOLL_EVENT_EVENTS_OFFSET;
 pub use abi::epoll::EPOLL_IN;
+pub use abi::epoll::EPOLL_OUT;
 pub use abi::fs::MOUNT_DEVICE_MAX;
 pub use abi::fs::MOUNT_FS_NAME_MAX;
 pub use abi::fs::MOUNT_PATH_MAX;
@@ -275,6 +278,7 @@ pub use abi::introspect::ProcessRecord;
 pub use abi::process::PROCESS_TERMINATED_STATUS;
 pub use abi::process::SIGKILL;
 pub use abi::process::SIGUSR1;
+pub use abi::process::SIGUSR2;
 /// `SetSignalMask`, the caller's block set.
 pub const SYS_SET_SIGNAL_MASK: usize = SyscallNumber::SetSignalMask as usize;
 /// `SigSuspend`, a ring run under a mask until an unblocked signal answers.
