@@ -1601,18 +1601,90 @@ pub fn mapped_pages(space: &AddressSpace, out: &mut [MappedPage]) -> Option<usiz
 /// A page the walk cannot descend answers 1: an unreadable table is not a proof
 /// of zero, and a caller that printed "0" for it would be claiming a property
 /// nothing checked.
+/// Walk every present leaf page mapped in the user window of `space`.
+///
+/// Returns `false` if any upper-level table entry is invalid or a block entry
+/// above the leaf level.
+#[cfg(target_os = "none")]
+fn for_each_mapped_page(space: &AddressSpace, mut visit: impl FnMut(MappedPage)) -> bool {
+    let tables = TABLES.lock();
+    let _ = &*tables;
+    // SAFETY: `space.root()` is the root table's frame this space owns, and
+    // `TABLES` is held for the entire walk.
+    let root = unsafe { &*(space.root() as *const PageTable) };
+    let base_root_index = index(Level::Root, USER_BASE);
+    for root_index in base_root_index..paging::ENTRIES_PER_TABLE {
+        let word = root.entry(root_index);
+        if word == 0 {
+            continue;
+        }
+        let second = arch::paging::decode(word, Level::Root);
+        if !second.present || second.is_leaf {
+            return false;
+        }
+        // SAFETY: an entry `map_page_with` wrote, naming a table this kernel
+        // allocated and has not freed while the space lives.
+        let second_table = unsafe { &*(second.address as *const PageTable) };
+        for second_index in 0..paging::ENTRIES_PER_TABLE {
+            let word = second_table.entry(second_index);
+            if word == 0 {
+                continue;
+            }
+            let third = arch::paging::decode(word, Level::Second);
+            if !third.present || third.is_leaf {
+                return false;
+            }
+            // SAFETY: as above, one level down.
+            let third_table = unsafe { &*(third.address as *const PageTable) };
+            for third_index in 0..paging::ENTRIES_PER_TABLE {
+                let word = third_table.entry(third_index);
+                if word == 0 {
+                    continue;
+                }
+                let leaf_table_entry = arch::paging::decode(word, Level::Third);
+                if !leaf_table_entry.present || leaf_table_entry.is_leaf {
+                    return false;
+                }
+                // SAFETY: as above, at the level that holds the leaves.
+                let leaf_table = unsafe { &*(leaf_table_entry.address as *const PageTable) };
+                for leaf_index in 0..paging::ENTRIES_PER_TABLE {
+                    let word = leaf_table.entry(leaf_index);
+                    if word == 0 {
+                        continue;
+                    }
+                    let page = arch::paging::decode(word, Level::Leaf);
+                    if !page.present || !page.is_leaf {
+                        continue;
+                    }
+                    let virtual_address = (root_index << Level::Root.shift())
+                        | (second_index << Level::Second.shift())
+                        | (third_index << Level::Third.shift())
+                        | (leaf_index << Level::Leaf.shift());
+                    visit(MappedPage {
+                        virtual_address,
+                        physical: page.address,
+                        writable: page.permissions.writable,
+                        executable: page.permissions.executable,
+                    });
+                }
+            }
+        }
+    }
+    true
+}
+
 #[cfg(target_os = "none")]
 pub fn writable_executable_pages(space: &AddressSpace) -> usize {
-    let mut pages = [MappedPage {
-        virtual_address: 0,
-        physical: 0,
-        writable: false,
-        executable: false,
-    }; MAX_FORK_PAGES];
-    let Some(count) = mapped_pages(space, &mut pages) else {
+    let mut violations = 0usize;
+    let ok = for_each_mapped_page(space, |page| {
+        if page.writable && page.executable {
+            violations += 1;
+        }
+    });
+    if !ok {
         return 1;
-    };
-    count_writable_executable(&pages[..count])
+    }
+    violations
 }
 
 /// How many of `pages` are both writable and executable.
@@ -1622,7 +1694,7 @@ pub fn writable_executable_pages(space: &AddressSpace) -> usize {
 /// The property is the one whose absence a reviewer has to argue by reading
 /// three separate call sites, so it is worth an assertion that does not depend
 /// on a boot.
-#[cfg(any(target_os = "none", test))]
+#[cfg(test)]
 pub(crate) fn count_writable_executable(pages: &[MappedPage]) -> usize {
     pages
         .iter()
@@ -2032,23 +2104,77 @@ pub(crate) fn resolve_all_copy_on_write(space: &mut AddressSpace) -> bool {
     if arch::installed_root_table() != Some(root) {
         return false;
     }
-    let mut pages = [MappedPage {
-        virtual_address: 0,
-        physical: 0,
-        writable: false,
-        executable: false,
-    }; MAX_FORK_PAGES];
-    let Some(count) = mapped_pages(space, &mut pages) else {
-        return false;
-    };
     let mut cow_addresses = alloc::vec::Vec::new();
-    {
-        let guard = TABLES.lock();
-        for page in &pages[..count] {
-            if !page.writable && !page.executable && guard.frames.is_cow(page.physical) {
-                cow_addresses.push(page.virtual_address);
+    let ok = {
+        let mut guard = TABLES.lock();
+        let tables = &mut *guard;
+        // SAFETY: `root` is owned by `space`, and `TABLES` is held for the walk.
+        let root_table = unsafe { &*(root as *const PageTable) };
+        let base_root_index = index(Level::Root, USER_BASE);
+        let mut valid = true;
+        'walk: for root_index in base_root_index..paging::ENTRIES_PER_TABLE {
+            let word = root_table.entry(root_index);
+            if word == 0 {
+                continue;
+            }
+            let second = arch::paging::decode(word, Level::Root);
+            if !second.present || second.is_leaf {
+                valid = false;
+                break;
+            }
+            // SAFETY: intermediate page table owned by this kernel.
+            let second_table = unsafe { &*(second.address as *const PageTable) };
+            for second_index in 0..paging::ENTRIES_PER_TABLE {
+                let word = second_table.entry(second_index);
+                if word == 0 {
+                    continue;
+                }
+                let third = arch::paging::decode(word, Level::Second);
+                if !third.present || third.is_leaf {
+                    valid = false;
+                    break 'walk;
+                }
+                // SAFETY: intermediate page table owned by this kernel.
+                let third_table = unsafe { &*(third.address as *const PageTable) };
+                for third_index in 0..paging::ENTRIES_PER_TABLE {
+                    let word = third_table.entry(third_index);
+                    if word == 0 {
+                        continue;
+                    }
+                    let leaf_table_entry = arch::paging::decode(word, Level::Third);
+                    if !leaf_table_entry.present || leaf_table_entry.is_leaf {
+                        valid = false;
+                        break 'walk;
+                    }
+                    // SAFETY: leaf page table owned by this kernel.
+                    let leaf_table = unsafe { &*(leaf_table_entry.address as *const PageTable) };
+                    for leaf_index in 0..paging::ENTRIES_PER_TABLE {
+                        let word = leaf_table.entry(leaf_index);
+                        if word == 0 {
+                            continue;
+                        }
+                        let page = arch::paging::decode(word, Level::Leaf);
+                        if !page.present || !page.is_leaf {
+                            continue;
+                        }
+                        if !page.permissions.writable
+                            && !page.permissions.executable
+                            && tables.frames.is_cow(page.address)
+                        {
+                            let virtual_address = (root_index << Level::Root.shift())
+                                | (second_index << Level::Second.shift())
+                                | (third_index << Level::Third.shift())
+                                | (leaf_index << Level::Leaf.shift());
+                            cow_addresses.push(virtual_address);
+                        }
+                    }
+                }
             }
         }
+        valid
+    };
+    if !ok {
+        return false;
     }
     for address in cow_addresses {
         if !resolve_copy_on_write(space, address) {
