@@ -54,12 +54,17 @@ pub fn round_trip_probe() -> bool {
     // because the value under test is what a **peer's** answer does to the
     // estimate and not what the boot's traffic happens to be.
     let mut estimates = alloc::vec::Vec::new();
+    let mut now = crate::net::micros_since_boot();
     for delay in [4_000_u64, 40_000] {
         let (sequence, acknowledgement, payload) = {
             let mut table = TCP.lock();
             let Some(connection) = table.connection_mut(client) else {
                 return false;
             };
+            // Stamp the probe's own clock before sending so elapsed host time
+            // between `tcp_connect` and the first send does not skew the
+            // first sample past the second.
+            connection.advance(now);
             let (sent, outgoing) = connection.send_data(b"probe");
             if sent != 5 {
                 return false;
@@ -91,7 +96,8 @@ pub fn round_trip_probe() -> bool {
         let Some(connection) = table.connection_mut(client) else {
             return false;
         };
-        connection.advance(crate::net::micros_since_boot() + delay);
+        now += delay;
+        connection.advance(now);
         for reply in replies {
             let segment = net::tcp::Segment::new(
                 9110,
