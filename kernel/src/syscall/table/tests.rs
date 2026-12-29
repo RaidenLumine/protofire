@@ -4533,10 +4533,8 @@ fn unprivileged_callers_cannot_modify_global_network_or_open_raw_sockets() {
             .with_caller_ids(1000, 1000)
             .with_identity(security::mac::MAC_TYPE_USER)
     };
-    let cases: &[(
-        SyscallNumber,
-        fn(&mut SyscallTable, &mut Arguments<'_>) -> Result<Dispatch>,
-    )] = &[
+    type Handler = fn(&mut SyscallTable, &mut Arguments<'_>) -> Result<Dispatch>;
+    let cases: &[(SyscallNumber, Handler)] = &[
         (SyscallNumber::TrustAnchorAdd, handlers::trust_anchor_add),
         (
             SyscallNumber::TrustAnchorRemove,
