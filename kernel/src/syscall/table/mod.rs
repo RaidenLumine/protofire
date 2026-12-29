@@ -1354,7 +1354,6 @@ pub(crate) fn default_rights(descriptor: &Descriptor) -> u32 {
 /// `needed` of zero is always allowed: a call that needs no right is a call
 /// whose right is the object's, and a handle granted nothing may still name
 /// what it cannot touch.
-#[cfg(any(test, target_os = "none"))]
 pub(crate) fn allows(held: u32, needed: u32) -> bool {
     held & needed == needed
 }
