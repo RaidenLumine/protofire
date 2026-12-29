@@ -389,7 +389,7 @@ fn renew_lease(lease: &net::dhcp::Lease) -> Option<net::dhcp::Lease> {
             super::demux4::demux(&reply_frame[..length], address);
             continue;
         }
-        let data = &reply_frame[netdev::ETHERNET_HEADER_LEN + at + net::udp::HEADER_LEN..]
+        let data = &reply_frame[netdev::ETHERNET_HEADER_LEN + at + net::udp::HEADER_LEN..length]
             [..datagram.payload_len];
         if let Some(reply) = net::dhcp::parse_reply(data, transaction)
             && reply.kind == net::dhcp::MESSAGE_ACK
@@ -506,7 +506,7 @@ pub(crate) fn rebind_lease(lease: &net::dhcp::Lease) -> Option<net::dhcp::Lease>
             super::demux4::demux(&reply_frame[..length], address);
             continue;
         }
-        let data = &reply_frame[netdev::ETHERNET_HEADER_LEN + at + net::udp::HEADER_LEN..]
+        let data = &reply_frame[netdev::ETHERNET_HEADER_LEN + at + net::udp::HEADER_LEN..length]
             [..datagram.payload_len];
         if let Some(reply) = net::dhcp::parse_reply(data, transaction)
             && reply.kind == net::dhcp::MESSAGE_ACK

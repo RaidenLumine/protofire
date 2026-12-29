@@ -369,9 +369,12 @@ pub fn parse_quoted(frame: &[u8]) -> Option<Packet> {
 /// would be a host that had joined all of them.  The list is the caller's,
 /// because which groups this machine is in is a fact about its boot.
 pub fn is_for(packet: &Packet, address: [u8; 4], joined: &[[u8; 4]]) -> bool {
-    if packet.header.destination == address
-        || packet.header.destination == [255, 255, 255, 255]
-        || packet.header.destination == [address[0], address[1], address[2], 255]
+    if packet.header.destination == [255, 255, 255, 255] {
+        return true;
+    }
+    if address != [0; 4]
+        && (packet.header.destination == address
+            || packet.header.destination == [address[0], address[1], address[2], 255])
     {
         return true;
     }
@@ -700,5 +703,17 @@ mod tests {
         let quoted = super::parse_quoted(&wire).expect("quoted parser accepts it");
         assert_eq!(quoted.payload_at, 20);
         assert_eq!(quoted.payload_len, 8);
+    }
+
+    #[test]
+    fn unspecified_address_matches_only_limited_broadcast() {
+        let make = |destination: [u8; 4]| {
+            let mut wire = [0_u8; 20];
+            write_header(&mut wire, GATEWAY, destination, PROTOCOL_UDP, 0);
+            parse(&wire).expect("packet")
+        };
+        assert!(!is_for(&make([0, 0, 0, 0]), [0, 0, 0, 0], &[]));
+        assert!(!is_for(&make([0, 0, 0, 255]), [0, 0, 0, 0], &[]));
+        assert!(is_for(&make([255, 255, 255, 255]), [0, 0, 0, 0], &[]));
     }
 }

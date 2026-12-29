@@ -281,7 +281,7 @@ fn handle_icmp(packet: &net::ipv4::Packet, payload: &[u8]) {
     // unless the original was **this machine's**, a report about a packet
     // that was not ours is a stranger's claim, and a four-tuple match without
     // the address check would let one end a connection by guessing a port.
-    let Some(report) = quoted_report(packet.header.source, &error, payload) else {
+    let Some(report) = quoted_report(packet.header.destination, &error, payload) else {
         return;
     };
     match error.code {
@@ -422,9 +422,16 @@ pub(crate) struct Ports {
 /// [RFC 1122]: https://www.rfc-editor.org/rfc/rfc1122
 fn answer_port_unreachable(packet: &net::ipv4::Packet, original_header: &[u8], payload: &[u8]) {
     let destination = packet.header.destination;
-    // A group or broadcast destination is not a socket's, so a report about
-    // one would go to everyone who could answer it.
-    if destination[0] & 0xF0 == 0xE0 || destination[3] == 0xFF {
+    let source = packet.header.source;
+    // A group, broadcast or unspecified address is not a unicast endpoint, so
+    // sending an ICMP error for one would either amplify or leak.
+    if destination == [0; 4]
+        || destination[0] & 0xF0 == 0xE0
+        || destination[3] == 0xFF
+        || source == [0; 4]
+        || source[0] & 0xF0 == 0xE0
+        || source == [255; 4]
+    {
         return;
     }
     // The sender's own hardware address, which the ARP cache holds because

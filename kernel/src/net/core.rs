@@ -736,7 +736,7 @@ pub(crate) fn is_loopback_v4(destination: [u8; 4]) -> bool {
     let Some(interface) = interface.as_ref() else {
         return false;
     };
-    destination == interface.protocol || destination[0] == 127
+    (interface.protocol != [0; 4] && destination == interface.protocol) || destination[0] == 127
 }
 
 /// Whether an address of either family names this machine.
@@ -1083,12 +1083,12 @@ pub(crate) fn micros_since_boot() -> u64 {
         // The monotonic counter, not a per-CPU interrupt count: the counter
         // advances while interrupts are masked and is one clock across CPUs.
         // SAFETY: read-only system register or memory-mapped counter.
-        let Some(frequency) = (unsafe { arch::clock_frequency() }) else {
+        let Some(frequency) = (unsafe { arch::clock_frequency() }).filter(|&f| f != 0) else {
             return 0;
         };
         // SAFETY: as above.
         let now = unsafe { arch::timer_counter() };
-        now.saturating_mul(1_000_000) / frequency
+        ((u128::from(now) * 1_000_000) / u128::from(frequency)).min(u128::from(u64::MAX)) as u64
     }
     // A host test has no timer, and a connection that is never told the time
     // never retransmits, which is what a loopback wire wants.

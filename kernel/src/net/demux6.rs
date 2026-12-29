@@ -173,6 +173,9 @@ fn handle_icmpv6(packet: &net::ipv6::Packet, payload: &[u8]) {
 
     match message.icmp_type {
         net::icmpv6::NEIGHBOR_ADVERTISEMENT => {
+            if packet.header.hop_limit != 255 {
+                return;
+            }
             if let Some(advertisement) =
                 net::icmpv6::parse_neighbor_advertisement(&message, payload)
                 && let Some(mac) = net::icmpv6::link_layer_option(
@@ -189,12 +192,18 @@ fn handle_icmpv6(packet: &net::ipv6::Packet, payload: &[u8]) {
             }
         }
         net::icmpv6::NEIGHBOR_SOLICITATION => {
+            if packet.header.hop_limit != 255 {
+                return;
+            }
             answer_neighbor_solicitation(packet, &message, payload);
         }
         net::icmpv6::ECHO_REQUEST => {
             answer_echo_request(packet, &message, payload);
         }
         net::icmpv6::ROUTER_ADVERTISEMENT => {
+            if packet.header.hop_limit != 255 {
+                return;
+            }
             learn_from_router(packet, &message, payload);
         }
         // A packet-too-big or a destination-unreachable report names one of
