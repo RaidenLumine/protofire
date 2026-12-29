@@ -392,8 +392,13 @@ impl Execution for KernelExecution<'_> {
         sender_pid: u32,
         payload: usize,
     ) {
-        // SAFETY: the decoder checked the range is at least the record size
-        // and writable in the calling task's own root.
+        #[cfg(target_os = "none")]
+        if !crate::process::prepare_user_write(address, SIGNAL_RECORD_BYTES) {
+            return;
+        }
+        // SAFETY: `prepare_user_write` verified the range is inside the user
+        // window and resolved any COW page so every byte is writable in the
+        // calling task's own root.
         let destination =
             unsafe { core::slice::from_raw_parts_mut(address as *mut u8, SIGNAL_RECORD_BYTES) };
         super::write_signal_record(destination, signal, sender_pid, payload);

@@ -23,14 +23,13 @@ pub(super) fn serve_protocols(
     if number == SyscallNumber::DccpSend as usize || number == SyscallNumber::DccpRecv as usize {
         let buffer = call.arguments[1];
         let length = call.arguments[2];
-        if length == 0
-            || length > net::dccp::MAX_DATAGRAM.max(64 * 1024)
-            || !crate::address_space::user_range(
-                buffer,
-                length,
-                number == SyscallNumber::DccpRecv as usize,
-            )
-        {
+        let is_write = number == SyscallNumber::DccpRecv as usize;
+        let range_ok = if is_write {
+            crate::process::prepare_user_write(buffer, length)
+        } else {
+            crate::address_space::user_range(buffer, length, false)
+        };
+        if length == 0 || length > net::dccp::MAX_DATAGRAM.max(64 * 1024) || !range_ok {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));

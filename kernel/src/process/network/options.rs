@@ -31,14 +31,13 @@ pub(super) fn serve_options(
     {
         let value = call.arguments[3];
         let length = call.arguments[4];
-        if length == 0
-            || length > abi::network::SOCK_OPT_MAX
-            || !crate::address_space::user_range(
-                value,
-                length,
-                number == SyscallNumber::GetSockOpt as usize,
-            )
-        {
+        let is_write = number == SyscallNumber::GetSockOpt as usize;
+        let range_ok = if is_write {
+            crate::process::prepare_user_write(value, length)
+        } else {
+            crate::address_space::user_range(value, length, false)
+        };
+        if length == 0 || length > abi::network::SOCK_OPT_MAX || !range_ok {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));

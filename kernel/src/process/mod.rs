@@ -664,10 +664,13 @@ pub(crate) fn file_timestamps_from_ring3(
     record: usize,
     length: usize,
 ) -> Result<(), abi::Error> {
+    if !prepare_user_write(record, length) {
+        return Err(abi::Error::InvalidArgument);
+    }
     let number = syscall::SyscallNumber::FileTimestamps as usize;
     let mut context = crate::process::caller_context(number, [0, 0, 0, 0, 0, 0]);
-    // SAFETY: the decoder checked the range is writable and at least the
-    // record size in the calling task's own root.
+    // SAFETY: `prepare_user_write` verified the range is writable and resolved
+    // any COW page in the calling task's own root before acquiring REGISTRY.
     let destination = unsafe { core::slice::from_raw_parts_mut(record as *mut u8, length) };
     match through_registry(&mut context, Some(path), None, Some(destination)) {
         arch::CallOutcome::Return(status) => abi::syscall::decode_result(status).map(|_| ()),

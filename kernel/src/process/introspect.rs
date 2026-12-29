@@ -31,7 +31,6 @@ use abi::introspect as introspect_abi;
 use syscall::SyscallNumber;
 
 use arch::CallOutcome;
-use paging::PAGE_SIZE;
 
 /// Serve the introspection family, or answer `None` for another number.
 pub(crate) fn serve_introspect(
@@ -481,29 +480,9 @@ fn kernel_log(call: arch::CallFrame) -> CallOutcome {
     if !crate::process::prepare_user_write(buffer, length) {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
-    if let Some(root) = arch::installed_root_table() {
-        let first = buffer & !(PAGE_SIZE - 1);
-        let last = (buffer + length - 1) & !(PAGE_SIZE - 1);
-        let mut page = first;
-        while page <= last {
-            let writable = crate::address_space::permissions_of(root, page)
-                .is_some_and(|perms| perms.is_some_and(|set| set.writable));
-            if !writable {
-                let resolved =
-                    crate::scheduler::with_current_space(crate::per_cpu::current_slot(), |space| {
-                        crate::address_space::resolve_copy_on_write(space, page)
-                    })
-                    .unwrap_or(false);
-                if !resolved {
-                    return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
-                }
-            }
-            page += PAGE_SIZE;
-        }
-    }
-    // SAFETY: the range was admitted writable above, the pages were made
-    // writable by the walk, and the ring's copy never writes past what it was
-    // given.
+    // SAFETY: `prepare_user_write` verified the range is writable and resolved
+    // any COW page in the calling task's root; the ring's copy never writes
+    // past what it was given.
     let destination = unsafe { core::slice::from_raw_parts_mut(buffer as *mut u8, length) };
     // No boot line here, deliberately: this call's answer would be a line in
     // the very log it is reading, so a reader that compared two reads would

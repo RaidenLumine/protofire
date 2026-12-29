@@ -70,13 +70,15 @@ pub(super) fn serve_names(
         || number == SyscallNumber::FilterGetStats as usize
     {
         let (record, length) = (call.arguments[0], call.arguments[1]);
+        let is_write = number == SyscallNumber::FilterGetStats as usize;
+        let range_ok = if is_write {
+            crate::process::prepare_user_write(record, length)
+        } else {
+            crate::address_space::user_range(record, length, false)
+        };
         if length == 0
             || length > abi::network::FILTER_RULE_DEF_SIZE.max(abi::network::FILTER_STATS_SIZE)
-            || !crate::address_space::user_range(
-                record,
-                length,
-                number == SyscallNumber::FilterGetStats as usize,
-            )
+            || !range_ok
         {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,

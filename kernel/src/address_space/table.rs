@@ -418,6 +418,7 @@ pub(crate) fn leaf_for(root: &PageTable, address: usize) -> Option<&'static Page
 /// the one that matters, not the boot CPU's.
 #[cfg(target_os = "none")]
 pub(crate) fn permissions_of(root: usize, address: usize) -> Option<Option<Permissions>> {
+    let _guard = TABLES.lock();
     leaf_entry(root, address).map(|entry| entry.map(|entry| entry.permissions))
 }
 

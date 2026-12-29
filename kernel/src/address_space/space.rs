@@ -1816,7 +1816,7 @@ fn share_frame(root: usize, address: usize, frame: usize, demote: bool) -> bool 
     let mut guard = TABLES.lock();
     let tables = &mut *guard;
 
-    if demote {
+    let demote_target = if demote {
         // SAFETY: `root` is a root table's frame this space owns, and the
         // walk reads entries this kernel wrote.
         let root_table = unsafe { &*(root as *const PageTable) };
@@ -1833,22 +1833,28 @@ fn share_frame(root: usize, address: usize, frame: usize, demote: bool) -> bool 
             writable: false,
             ..entry.permissions
         };
-        leaf.set_entry(
+        Some((
+            leaf,
             slot,
             encode(Entry::page(entry.address, permissions), Level::Leaf),
-        );
+        ))
+    } else {
+        None
+    };
+
+    // Add the reference before mutating the parent's leaf PTE so a reference-
+    // table failure never leaves the parent page read-only and non-COW.
+    if !tables.frames.add_reference(frame) {
+        return false;
+    }
+    if let Some((leaf, slot, encoded)) = demote_target {
+        leaf.set_entry(slot, encoded);
+        tables.frames.set_cow(frame, true);
         // The demotion is invisible to this CPU's TLB until it is flushed, and
         // a stale writable entry would let the parent write the shared frame
         // with no fault at all, which is the corruption the whole scheme
         // exists to prevent.
         arch::flush_translation();
-    }
-
-    if !tables.frames.add_reference(frame) {
-        return false;
-    }
-    if demote {
-        tables.frames.set_cow(frame, true);
     }
     true
 }
@@ -1967,6 +1973,13 @@ pub(crate) fn resolve_copy_on_write(space: &mut AddressSpace, fault_address: usi
         unsafe {
             core::ptr::copy_nonoverlapping(frame as *const u8, new_frame, GRANULE);
         }
+        // Verify the space owns `frame` and swap ownership before releasing
+        // the reference or rewriting the leaf PTE, so a failure never leaves
+        // `new_frame` mapped and unowned or skips a TLB flush.
+        if !space.replace_owned(frame, new_frame as usize) {
+            tables.frames.deallocate(new_frame, 1);
+            return false;
+        }
         // The faulting owner's claim on the shared frame goes with the copy.
         // The answer is `false` by construction, this branch ran because a
         // co-owner remained, so nothing is deallocated, and the count that
@@ -1976,12 +1989,6 @@ pub(crate) fn resolve_copy_on_write(space: &mut AddressSpace, fault_address: usi
             slot,
             encode(Entry::page(new_frame as usize, permissions), Level::Leaf),
         );
-        // The protocol says this space owns the frame it faulted on, so the
-        // swap cannot fail; a `false` here is a bug report, and the machine
-        // stops with the diagnostic rather than running on half-torn state.
-        if !space.replace_owned(frame, new_frame as usize) {
-            return false;
-        }
         arch::serial::write_str("protofire: copy-on-write copy at ");
         arch::serial::write_hex(fault_address as u64);
         arch::serial::write_str(" from frame ");
