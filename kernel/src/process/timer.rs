@@ -91,8 +91,19 @@ fn set_time(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
     if flags != 0 {
         return CallOutcome::Return(encode_error(Error::InvalidArgument));
     }
-    let Some(timer) = crate::syscall::table::timer_at(descriptor, caller) else {
-        return CallOutcome::Return(encode_error(Error::InvalidArgument));
+    let timer = match crate::syscall::table::timer_at_with_rights(
+        descriptor,
+        caller,
+        rights::HANDLE_RIGHT_WRITE,
+    ) {
+        Ok(timer) => timer,
+        Err(error) => {
+            return CallOutcome::Return(encode_error(if error == Error::PermissionDenied {
+                Error::PermissionDenied
+            } else {
+                Error::InvalidArgument
+            }));
+        }
     };
     let deadline = if microseconds == 0 {
         timer.disarm();
@@ -142,8 +153,19 @@ fn get_time(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
     use abi::syscall::encode_error;
 
     let descriptor = call.arguments[0];
-    let Some(timer) = crate::syscall::table::timer_at(descriptor, caller) else {
-        return CallOutcome::Return(encode_error(Error::InvalidArgument));
+    let timer = match crate::syscall::table::timer_at_with_rights(
+        descriptor,
+        caller,
+        rights::HANDLE_RIGHT_READ,
+    ) {
+        Ok(timer) => timer,
+        Err(error) => {
+            return CallOutcome::Return(encode_error(if error == Error::PermissionDenied {
+                Error::PermissionDenied
+            } else {
+                Error::InvalidArgument
+            }));
+        }
     };
     let deadline = timer.deadline();
     let remaining = if deadline == 0 {

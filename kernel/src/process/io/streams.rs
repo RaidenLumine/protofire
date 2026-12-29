@@ -34,10 +34,22 @@ pub(super) fn serve_streams(
                 abi::Error::InvalidArgument,
             )));
         }
-        let Some(stream) = crate::syscall::tcp_stream_for(descriptor, caller) else {
-            return Some(CallOutcome::Return(abi::syscall::encode_error(
-                abi::Error::InvalidArgument,
-            )));
+        let stream = match crate::syscall::table::tcp_stream_with_rights(
+            descriptor,
+            caller,
+            rights::HANDLE_RIGHT_WRITE,
+        ) {
+            Ok(stream) => stream,
+            Err(abi::Error::PermissionDenied) => {
+                return Some(CallOutcome::Return(abi::syscall::encode_error(
+                    abi::Error::PermissionDenied,
+                )));
+            }
+            Err(_) => {
+                return Some(CallOutcome::Return(abi::syscall::encode_error(
+                    abi::Error::InvalidArgument,
+                )));
+            }
         };
         // SAFETY: the range is inside the user window and not empty, which
         // `user_range` checked, and the pages behind it are mapped in the
@@ -267,10 +279,22 @@ pub(super) fn serve_streams(
                 abi::Error::InvalidArgument,
             )));
         }
-        let Some(event) = crate::syscall::table::event_at(descriptor, caller) else {
-            return Some(CallOutcome::Return(abi::syscall::encode_error(
-                abi::Error::InvalidArgument,
-            )));
+        let event = match crate::syscall::table::event_at_with_rights(
+            descriptor,
+            caller,
+            rights::HANDLE_RIGHT_WRITE,
+        ) {
+            Ok(event) => event,
+            Err(abi::Error::PermissionDenied) => {
+                return Some(CallOutcome::Return(abi::syscall::encode_error(
+                    abi::Error::PermissionDenied,
+                )));
+            }
+            Err(_) => {
+                return Some(CallOutcome::Return(abi::syscall::encode_error(
+                    abi::Error::InvalidArgument,
+                )));
+            }
         };
         // SAFETY: eight readable bytes were admitted above.
         let amount = u64::from_le(unsafe { core::ptr::read_volatile(buffer as *const u64) });

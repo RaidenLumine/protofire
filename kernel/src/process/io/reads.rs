@@ -31,66 +31,91 @@ pub(super) fn serve_reads(
     // 245 are what found it.
     // One lookup routes and serves. The old guard looked the descriptor up
     // again to get the halves it had just thrown away.
-    if number == SyscallNumber::Read as usize
-        && let Some(halves) = crate::syscall::local_halves_for(call.arguments[0], caller)
-    {
-        let buffer = call.arguments[2];
-        let length = call.arguments[3];
-        if length == 0 {
-            return Some(CallOutcome::Return(0));
-        }
-        if !crate::process::prepare_user_write(buffer, length) {
-            return Some(CallOutcome::Return(abi::syscall::encode_error(
-                abi::Error::InvalidArgument,
-            )));
-        }
-        let pipe = halves.reader.pipe().clone();
-        let mut bytes = match bounce_buffer(length, BOUNCE_MAX) {
-            Ok(bytes) => bytes,
-            Err(error) => return Some(CallOutcome::Return(abi::syscall::encode_error(error))),
-        };
-        let progress = match halves.reader.try_read(&pipe, &mut bytes) {
-            Ok(progress) => progress,
-            Err(error) => return Some(CallOutcome::Return(abi::syscall::encode_error(error))),
-        };
-        return Some(match progress {
-            crate::pipe::Progress::Done(count) => {
-                copy_to_user(buffer, &bytes[..count]);
-                CallOutcome::Return(count)
+    if number == SyscallNumber::Read as usize {
+        match crate::syscall::table::local_halves_with_rights(
+            call.arguments[0],
+            caller,
+            rights::HANDLE_RIGHT_READ,
+        ) {
+            Err(abi::Error::PermissionDenied) => {
+                return Some(CallOutcome::Return(abi::syscall::encode_error(
+                    abi::Error::PermissionDenied,
+                )));
             }
-            crate::pipe::Progress::Block => {
-                // The re-check inside the park is the pipe's own, for the
-                // reason its branch gives: a write on another CPU between
-                // the `Block` above and the park would otherwise wake a
-                // task that had not parked yet, and that task would wait
-                // for ever.
-                match crate::scheduler::block_unless(frame, || {
-                    match halves.reader.try_read(&pipe, &mut bytes) {
-                        Ok(crate::pipe::Progress::Done(count)) => Some(Ok(count)),
-                        Ok(crate::pipe::Progress::Block) => None,
-                        Err(error) => Some(Err(error)),
+            Ok(halves) => {
+                let buffer = call.arguments[2];
+                let length = call.arguments[3];
+                if length == 0 {
+                    return Some(CallOutcome::Return(0));
+                }
+                if !crate::process::prepare_user_write(buffer, length) {
+                    return Some(CallOutcome::Return(abi::syscall::encode_error(
+                        abi::Error::InvalidArgument,
+                    )));
+                }
+                let pipe = halves.reader.pipe().clone();
+                let mut bytes = match bounce_buffer(length, BOUNCE_MAX) {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        return Some(CallOutcome::Return(abi::syscall::encode_error(error)));
                     }
-                }) {
-                    Some(Ok(count)) => {
+                };
+                let progress = match halves.reader.try_read(&pipe, &mut bytes) {
+                    Ok(progress) => progress,
+                    Err(error) => {
+                        return Some(CallOutcome::Return(abi::syscall::encode_error(error)));
+                    }
+                };
+                return Some(match progress {
+                    crate::pipe::Progress::Done(count) => {
                         copy_to_user(buffer, &bytes[..count]);
                         CallOutcome::Return(count)
                     }
-                    Some(Err(error)) => CallOutcome::Return(abi::syscall::encode_error(error)),
-                    None => {
-                        crate::process::diag::write_str(
-                            "protofire: a program blocks on a local socket\n",
-                        );
-                        if !crate::scheduler::has_selectable() {
-                            crate::scheduler::idle_until_woken();
+                    crate::pipe::Progress::Block => {
+                        match crate::scheduler::block_unless(frame, || {
+                            match halves.reader.try_read(&pipe, &mut bytes) {
+                                Ok(crate::pipe::Progress::Done(count)) => Some(Ok(count)),
+                                Ok(crate::pipe::Progress::Block) => None,
+                                Err(error) => Some(Err(error)),
+                            }
+                        }) {
+                            Some(Ok(count)) => {
+                                copy_to_user(buffer, &bytes[..count]);
+                                CallOutcome::Return(count)
+                            }
+                            Some(Err(error)) => {
+                                CallOutcome::Return(abi::syscall::encode_error(error))
+                            }
+                            None => {
+                                crate::process::diag::write_str(
+                                    "protofire: a program blocks on a local socket\n",
+                                );
+                                if !crate::scheduler::has_selectable() {
+                                    crate::scheduler::idle_until_woken();
+                                }
+                                crate::scheduler::switch_without_saving(frame)
+                            }
                         }
-                        crate::scheduler::switch_without_saving(frame)
                     }
-                }
+                });
             }
-        });
+            Err(_) => {}
+        }
     }
     if number == SyscallNumber::Read as usize
-        && let Some(end) = crate::pipe::lookup_for(call.arguments[0], caller)
+        && let Some(end) = match crate::syscall::table::pipe_end_with_rights(
+            call.arguments[0],
+            caller,
+            rights::HANDLE_RIGHT_READ,
+        ) {
+            Ok(end) => Some(end),
+            Err(abi::Error::PermissionDenied) => {
+                return Some(CallOutcome::Return(abi::syscall::encode_error(
+                    abi::Error::PermissionDenied,
+                )));
+            }
+            Err(_) => None,
+        }
     {
         // `Read(descriptor, buffer, length)`, where the descriptor names a
         // pipe.
@@ -298,10 +323,22 @@ pub(super) fn serve_reads(
                 abi::Error::InvalidArgument,
             )));
         }
-        let Some(event) = crate::syscall::table::event_at(descriptor, caller) else {
-            return Some(CallOutcome::Return(abi::syscall::encode_error(
-                abi::Error::InvalidArgument,
-            )));
+        let event = match crate::syscall::table::event_at_with_rights(
+            descriptor,
+            caller,
+            rights::HANDLE_RIGHT_READ,
+        ) {
+            Ok(event) => event,
+            Err(abi::Error::PermissionDenied) => {
+                return Some(CallOutcome::Return(abi::syscall::encode_error(
+                    abi::Error::PermissionDenied,
+                )));
+            }
+            Err(_) => {
+                return Some(CallOutcome::Return(abi::syscall::encode_error(
+                    abi::Error::InvalidArgument,
+                )));
+            }
         };
         let key = event.key();
         // The question runs inside the scheduler's lock, so a write cannot
@@ -440,10 +477,22 @@ pub(super) fn serve_reads(
                 abi::Error::InvalidArgument,
             )));
         }
-        let Some(timer) = crate::syscall::table::timer_at(descriptor, caller) else {
-            return Some(CallOutcome::Return(abi::syscall::encode_error(
-                abi::Error::InvalidArgument,
-            )));
+        let timer = match crate::syscall::table::timer_at_with_rights(
+            descriptor,
+            caller,
+            rights::HANDLE_RIGHT_READ,
+        ) {
+            Ok(timer) => timer,
+            Err(abi::Error::PermissionDenied) => {
+                return Some(CallOutcome::Return(abi::syscall::encode_error(
+                    abi::Error::PermissionDenied,
+                )));
+            }
+            Err(_) => {
+                return Some(CallOutcome::Return(abi::syscall::encode_error(
+                    abi::Error::InvalidArgument,
+                )));
+            }
         };
         let key = timer.key();
         let (deadline, count) = loop {
@@ -508,10 +557,22 @@ pub(super) fn serve_reads(
         let descriptor = call.arguments[0];
         let buffer = call.arguments[2];
         let length = call.arguments[3];
-        let Some(mask) = crate::syscall::table::signalfd_mask_at(descriptor, caller) else {
-            return Some(CallOutcome::Return(abi::syscall::encode_error(
-                abi::Error::InvalidArgument,
-            )));
+        let mask = match crate::syscall::table::signalfd_mask_with_rights(
+            descriptor,
+            caller,
+            rights::HANDLE_RIGHT_READ,
+        ) {
+            Ok(mask) => mask,
+            Err(abi::Error::PermissionDenied) => {
+                return Some(CallOutcome::Return(abi::syscall::encode_error(
+                    abi::Error::PermissionDenied,
+                )));
+            }
+            Err(_) => {
+                return Some(CallOutcome::Return(abi::syscall::encode_error(
+                    abi::Error::InvalidArgument,
+                )));
+            }
         };
         if length < super::super::SIGNAL_RECORD_BYTES {
             // A record shorter than the record is a take that loses its tail,

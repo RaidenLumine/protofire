@@ -50,10 +50,22 @@ pub(super) fn serve_stream_reads(
                 abi::Error::InvalidArgument,
             )));
         }
-        let Some(stream) = crate::syscall::tcp_stream_for(descriptor, caller) else {
-            return Some(CallOutcome::Return(abi::syscall::encode_error(
-                abi::Error::InvalidArgument,
-            )));
+        let stream = match crate::syscall::table::tcp_stream_with_rights(
+            descriptor,
+            caller,
+            rights::HANDLE_RIGHT_READ,
+        ) {
+            Ok(stream) => stream,
+            Err(abi::Error::PermissionDenied) => {
+                return Some(CallOutcome::Return(abi::syscall::encode_error(
+                    abi::Error::PermissionDenied,
+                )));
+            }
+            Err(_) => {
+                return Some(CallOutcome::Return(abi::syscall::encode_error(
+                    abi::Error::InvalidArgument,
+                )));
+            }
         };
         let mut bytes = match bounce_buffer(length, BOUNCE_MAX) {
             Ok(bytes) => bytes,

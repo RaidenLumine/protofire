@@ -22,7 +22,19 @@ pub(super) fn serve_writes(
     // again to get the halves it had just thrown away.
     if number == SyscallNumber::Write as usize
         && call.arguments[2] != 0
-        && let Some(halves) = crate::syscall::local_halves_for(call.arguments[0], caller)
+        && let Some(halves) = match crate::syscall::table::local_halves_with_rights(
+            call.arguments[0],
+            caller,
+            rights::HANDLE_RIGHT_WRITE,
+        ) {
+            Ok(halves) => Some(halves),
+            Err(abi::Error::PermissionDenied) => {
+                return Some(CallOutcome::Return(abi::syscall::encode_error(
+                    abi::Error::PermissionDenied,
+                )));
+            }
+            Err(_) => None,
+        }
     {
         let buffer = call.arguments[1];
         let length = call.arguments[2];
@@ -94,7 +106,19 @@ pub(super) fn serve_writes(
     // genuinely lacks and a real write genuinely has.
     if number == SyscallNumber::Write as usize
         && call.arguments[2] != 0
-        && let Some(end) = crate::pipe::lookup_for(call.arguments[0], caller)
+        && let Some(end) = match crate::syscall::table::pipe_end_with_rights(
+            call.arguments[0],
+            caller,
+            rights::HANDLE_RIGHT_WRITE,
+        ) {
+            Ok(end) => Some(end),
+            Err(abi::Error::PermissionDenied) => {
+                return Some(CallOutcome::Return(abi::syscall::encode_error(
+                    abi::Error::PermissionDenied,
+                )));
+            }
+            Err(_) => None,
+        }
     {
         // `Write(descriptor, buffer, length)`, where the descriptor names a
         // pipe's write end.

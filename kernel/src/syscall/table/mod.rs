@@ -1172,6 +1172,128 @@ pub fn close_on_exec(owner: u32) -> usize {
     closed
 }
 
+/// Atomically look up a descriptor by kind and verify `needed` rights under a
+/// single `REGISTRY.lock()`.
+///
+/// Returns `Ok(value)` when the descriptor matches and carries `needed`,
+/// `Err(Error::PermissionDenied)` when it matches but lacks `needed`, and
+/// `Err(Error::NotFound)` when it does not match or does not exist.
+#[cfg(target_os = "none")]
+fn lookup_with_rights<T>(
+    descriptor: usize,
+    caller: Option<u32>,
+    needed: u32,
+    extract: impl FnOnce(&Descriptor) -> Option<T>,
+) -> Result<T> {
+    let guard = REGISTRY.lock();
+    let table = guard.as_ref().ok_or(Error::NotFound)?;
+    let slot = table
+        .slot_of(descriptor, caller)
+        .map_err(|_| Error::NotFound)?;
+    let entry = table
+        .descriptors
+        .get(slot)
+        .and_then(|cell| cell.as_ref())
+        .ok_or(Error::NotFound)?;
+    let value = extract(entry).ok_or(Error::NotFound)?;
+    if !allows(table.descriptor_rights[slot], needed) {
+        return Err(Error::PermissionDenied);
+    }
+    Ok(value)
+}
+
+/// The pipe end a descriptor names, verifying `needed` rights atomically.
+#[cfg(target_os = "none")]
+pub(crate) fn pipe_end_with_rights(
+    descriptor: usize,
+    caller: Option<u32>,
+    needed: u32,
+) -> Result<pipe::End> {
+    lookup_with_rights(descriptor, caller, needed, |entry| match entry {
+        Descriptor::Pipe { end, .. } => Some(end.clone()),
+        _ => None,
+    })
+}
+
+/// The local-socket halves a descriptor names, verifying `needed` rights
+/// atomically.
+#[cfg(target_os = "none")]
+pub(crate) fn local_halves_with_rights(
+    descriptor: usize,
+    caller: Option<u32>,
+    needed: u32,
+) -> Result<crate::local::Halves> {
+    lookup_with_rights(descriptor, caller, needed, |entry| match entry {
+        Descriptor::Local { halves, .. } => Some(halves.clone()),
+        _ => None,
+    })
+}
+
+/// The eventfd a descriptor names, verifying `needed` rights atomically.
+#[cfg(target_os = "none")]
+pub(crate) fn event_at_with_rights(
+    descriptor: usize,
+    caller: Option<u32>,
+    needed: u32,
+) -> Result<Arc<crate::eventfd::EventFd>> {
+    lookup_with_rights(descriptor, caller, needed, |entry| match entry {
+        Descriptor::Event { event, .. } => Some(Arc::clone(event)),
+        _ => None,
+    })
+}
+
+/// The timer a descriptor names, verifying `needed` rights atomically.
+#[cfg(target_os = "none")]
+pub(crate) fn timer_at_with_rights(
+    descriptor: usize,
+    caller: Option<u32>,
+    needed: u32,
+) -> Result<Arc<crate::timer::Timer>> {
+    lookup_with_rights(descriptor, caller, needed, |entry| match entry {
+        Descriptor::Timer { timer, .. } => Some(Arc::clone(timer)),
+        _ => None,
+    })
+}
+
+/// The signalfd mask a descriptor names, verifying `needed` rights atomically.
+#[cfg(target_os = "none")]
+pub(crate) fn signalfd_mask_with_rights(
+    descriptor: usize,
+    caller: Option<u32>,
+    needed: u32,
+) -> Result<u32> {
+    lookup_with_rights(descriptor, caller, needed, |entry| match entry {
+        Descriptor::Signal { mask, .. } => Some(*mask),
+        _ => None,
+    })
+}
+
+/// The TCP stream a descriptor names, verifying `needed` rights atomically.
+#[cfg(target_os = "none")]
+pub(crate) fn tcp_stream_with_rights(
+    descriptor: usize,
+    caller: Option<u32>,
+    needed: u32,
+) -> Result<usize> {
+    lookup_with_rights(descriptor, caller, needed, |entry| match entry {
+        Descriptor::TcpStream { stream, .. } => Some(*stream),
+        _ => None,
+    })
+}
+
+/// The message queue a descriptor names, verifying `needed` rights atomically.
+#[cfg(target_os = "none")]
+pub(crate) fn mq_at_with_rights(
+    descriptor: usize,
+    caller: Option<u32>,
+    needed: u32,
+) -> Result<Arc<crate::mq::Queue>> {
+    lookup_with_rights(descriptor, caller, needed, |entry| match entry {
+        Descriptor::Mq { queue, .. } => Some(Arc::clone(queue)),
+        _ => None,
+    })
+}
+
 /// The pipe end a descriptor names, if it names one and the registry is up.
 pub fn pipe_end(descriptor: usize) -> Option<pipe::End> {
     REGISTRY.lock().as_ref()?.pipe_end(descriptor, None)

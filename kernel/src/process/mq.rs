@@ -171,8 +171,19 @@ fn send(call: arch::CallFrame, frame: &mut arch::Context, caller: Option<u32>) -
     if priority != 0 {
         return CallOutcome::Return(encode_error(Error::InvalidArgument));
     }
-    let Some(queue) = crate::syscall::table::mq_at(descriptor, caller) else {
-        return CallOutcome::Return(encode_error(Error::InvalidArgument));
+    let queue = match crate::syscall::table::mq_at_with_rights(
+        descriptor,
+        caller,
+        rights::HANDLE_RIGHT_WRITE,
+    ) {
+        Ok(queue) => queue,
+        Err(error) => {
+            return CallOutcome::Return(encode_error(if error == Error::PermissionDenied {
+                Error::PermissionDenied
+            } else {
+                Error::InvalidArgument
+            }));
+        }
     };
     if length == 0
         || length > queue.max_message()
@@ -252,8 +263,19 @@ fn receive(call: arch::CallFrame, frame: &mut arch::Context, caller: Option<u32>
     let descriptor = call.arguments[0];
     let buffer = call.arguments[1];
     let length = call.arguments[2];
-    let Some(queue) = crate::syscall::table::mq_at(descriptor, caller) else {
-        return CallOutcome::Return(encode_error(Error::InvalidArgument));
+    let queue = match crate::syscall::table::mq_at_with_rights(
+        descriptor,
+        caller,
+        rights::HANDLE_RIGHT_READ,
+    ) {
+        Ok(queue) => queue,
+        Err(error) => {
+            return CallOutcome::Return(encode_error(if error == Error::PermissionDenied {
+                Error::PermissionDenied
+            } else {
+                Error::InvalidArgument
+            }));
+        }
     };
     if length == 0 || !crate::process::prepare_user_write(buffer, length) {
         return CallOutcome::Return(encode_error(Error::InvalidArgument));
@@ -308,8 +330,19 @@ fn notify(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
     let descriptor = call.arguments[0];
     let signal = call.arguments[1];
     let payload = call.arguments[2];
-    let Some(queue) = crate::syscall::table::mq_at(descriptor, caller) else {
-        return CallOutcome::Return(encode_error(Error::InvalidArgument));
+    let queue = match crate::syscall::table::mq_at_with_rights(
+        descriptor,
+        caller,
+        rights::HANDLE_RIGHT_WRITE,
+    ) {
+        Ok(queue) => queue,
+        Err(error) => {
+            return CallOutcome::Return(encode_error(if error == Error::PermissionDenied {
+                Error::PermissionDenied
+            } else {
+                Error::InvalidArgument
+            }));
+        }
     };
     let pid = crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS);
     let uid = crate::scheduler::current_uid().unwrap_or(security::token::ROOT_USER_ID);
