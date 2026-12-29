@@ -70,6 +70,10 @@ impl XhciController {
                         let mut pos = i + dlen;
                         let mut eps_seen = 0usize;
                         while eps_seen < num_eps as usize && pos + 6 < config_buf.len() {
+                            let dlen = config_buf[pos] as usize;
+                            if dlen < 2 || pos + dlen > config_buf.len() {
+                                break;
+                            }
                             let dtype = config_buf[pos + 1];
                             if dtype == 5 {
                                 // ENDPOINT descriptor
@@ -91,7 +95,7 @@ impl XhciController {
                                 // Next interface/configuration descriptor.
                                 break;
                             }
-                            pos += config_buf[pos] as usize;
+                            pos += dlen;
                         }
                         if ep_in_addr != 0 && ep_out_addr != 0 {
                             found = true;

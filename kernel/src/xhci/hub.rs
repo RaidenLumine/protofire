@@ -355,7 +355,7 @@ impl XhciController {
             let endpoint = usb_hid::interface_interrupt_in(&config, USB_CLASS_HUB)?;
             // The report is a bitmap, one bit per port plus the hub's own bit,
             // so its length is what the endpoint's max packet size covers.
-            let report_len = core::cmp::max(1, endpoint.max_packet_size) as usize;
+            let report_len = (core::cmp::max(1, endpoint.max_packet_size) as usize).min(4096);
             let ep = HidEndpointInfo {
                 endpoint_address: endpoint.endpoint_address,
                 max_packet_size: endpoint.max_packet_size,

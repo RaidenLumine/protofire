@@ -454,9 +454,13 @@ pub fn classify_hid_device(config: &[u8], fallback_proto: u8) -> Option<HidDevic
             _ => HidDeviceKind::Keyboard,
         },
     };
-    let report_len = interface
+    // A malicious descriptor can put 0xFFFF in wMaxPacketSize; the report
+    // buffer is one page, so the transfer length is bounded by that page.
+    const MAX_REPORT_LEN: usize = 4096;
+    let report_len = (interface
         .max_packet_size
-        .max(HidDeviceInfo::min_report_len(kind) as u16) as usize;
+        .max(HidDeviceInfo::min_report_len(kind) as u16) as usize)
+        .min(MAX_REPORT_LEN);
     Some(HidDeviceInfo {
         kind,
         endpoint_address: interface.endpoint_address,

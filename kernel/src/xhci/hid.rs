@@ -133,6 +133,9 @@ impl XhciController {
         report_len: usize,
         data_phys: u64,
     ) -> Result<()> {
+        if report_len == 0 || report_len > 4096 {
+            return Err(abi::Error::InvalidArgument);
+        }
         // SAFETY: as above.
         unsafe {
             let idx = slot_id as usize - 1;
