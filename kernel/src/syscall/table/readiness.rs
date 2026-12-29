@@ -246,6 +246,11 @@ impl SyscallTable {
         caller: Option<u32>,
     ) -> Result<usize> {
         let slot = self.slot_of(descriptor, caller)?;
+        if self.descriptor_rights[slot] & (rights::HANDLE_RIGHT_READ | rights::HANDLE_RIGHT_WRITE)
+            == 0
+        {
+            return Err(Error::PermissionDenied);
+        }
         let Descriptor::Pipe { end, .. } = self
             .descriptors
             .get(slot)

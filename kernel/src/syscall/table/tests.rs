@@ -4639,6 +4639,46 @@ fn close_effects_cover_local_dedup_listeners_and_preserve_cloexec() {
     assert!(local_effects.keys.contains(&key_b));
 }
 
+#[test]
+fn narrowed_descriptor_rights_are_enforced_on_sync_and_controls() {
+    let mut table = writable();
+    let rw = open_as(
+        &mut table,
+        "/note.txt",
+        fs_abi::OPEN_FLAG_READ | fs_abi::OPEN_FLAG_WRITE | fs_abi::OPEN_FLAG_CREATE,
+        7,
+    )
+    .expect("open rw");
+    let slot = table.slot_of(rw, Some(7)).expect("slot");
+    // Narrow to read-only: sync must be denied even though `writable` is true.
+    table.descriptor_rights[slot] = rights::HANDLE_RIGHT_READ;
+    assert_eq!(
+        table.sync_at(rw, false, Some(7)),
+        Err(Error::PermissionDenied)
+    );
+    // Narrow to zero rights: F_SETFL must be denied.
+    table.descriptor_rights[slot] = 0;
+    assert_eq!(
+        table.set_status_flags_at(rw, fs_abi::O_NONBLOCK, Some(7)),
+        Err(Error::PermissionDenied)
+    );
+
+    let pipe = Arc::new(crate::pipe::Pipe::new(64));
+    let pfd = table
+        .insert_with_rights(
+            Descriptor::Pipe {
+                end: crate::pipe::End::reader(pipe),
+                owner: 7,
+            },
+            0,
+        )
+        .expect("insert narrowed pipe");
+    assert_eq!(
+        table.set_pipe_capacity_at(pfd, 128, Some(7)),
+        Err(Error::PermissionDenied)
+    );
+}
+
 /// Closing a number frees it in that process and in no other.
 #[test]
 fn a_number_is_free_only_in_the_process_that_closed_it() {

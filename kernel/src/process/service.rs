@@ -145,24 +145,20 @@ fn send_handle(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
     if caller.is_some_and(|holder| holder == peer) {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
-    // A donor cannot give what it does not hold.  The check runs before the
-    // take, so a refused grant leaves the table exactly as it was: this is
-    // rule, and the one line that makes a narrowed handle a grant rather than
-    // a request.
-    let Some(held) = crate::syscall::table::rights_of(descriptor, caller) else {
-        return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
-    };
-    if granted & !held != 0 {
-        arch::serial::write_str("protofire: a send refused a grant outside the donor's rights\n");
-        return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
-    }
-    // The take and the move are two steps, and a failure in either hands the
-    // handle back: the take's failure never moved anything, and the move's
-    // carries it in the error.
-    let taken = match crate::syscall::table::take_handle_from(descriptor, caller) {
-        Ok(taken) => taken,
-        Err(error) => return CallOutcome::Return(abi::syscall::encode_error(error)),
-    };
+    // Atomically verify `granted` is a subset of the donor's rights and take
+    // the handle under a single registry lock so a sibling thread cannot swap
+    // the descriptor between check and take.
+    let (taken, held) =
+        match crate::syscall::table::take_handle_for_grant(descriptor, caller, granted) {
+            Ok(pair) => pair,
+            Err(Error::PermissionDenied) => {
+                arch::serial::write_str(
+                    "protofire: a send refused a grant outside the donor's rights\n",
+                );
+                return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
+            }
+            Err(error) => return CallOutcome::Return(abi::syscall::encode_error(error)),
+        };
     let (error, taken) = match crate::scheduler::send_handle(donor, peer, taken, granted) {
         Ok(()) => {
             arch::serial::write_str("protofire: a handle moved to process ");
@@ -227,16 +223,13 @@ fn service_submit(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
     let descriptor = call.arguments[0];
     let argument = call.arguments[1] as u64;
     let length = call.arguments[2];
-    // The handle must carry the right the call needs.  A
-    // handle narrowed to nothing reaches the object and may not read it,
-    // which is the property the grant exists for.
-    if !crate::syscall::table::rights_of(descriptor, caller)
-        .is_some_and(|held| crate::syscall::table::allows(held, rights::HANDLE_RIGHT_READ))
-    {
-        return CallOutcome::Return(abi::syscall::encode_error(Error::PermissionDenied));
-    }
-    let Some((service, name)) = crate::syscall::table::service_at(descriptor, caller) else {
-        return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
+    let (service, name) = match crate::syscall::table::service_at_with_rights(
+        descriptor,
+        caller,
+        rights::HANDLE_RIGHT_READ,
+    ) {
+        Ok(pair) => pair,
+        Err(error) => return CallOutcome::Return(abi::syscall::encode_error(error)),
     };
     let mut service = service.lock();
     let token = RequestId::new(descriptor as u64);
@@ -324,16 +317,13 @@ fn service_submit_bytes(
     if !crate::address_space::user_range(buffer, length, true) {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
-    // The handle must carry the right the call needs.  A
-    // handle narrowed to nothing reaches the object and may not read it,
-    // which is the property the grant exists for.
-    if !crate::syscall::table::rights_of(descriptor, caller)
-        .is_some_and(|held| crate::syscall::table::allows(held, rights::HANDLE_RIGHT_READ))
-    {
-        return CallOutcome::Return(abi::syscall::encode_error(Error::PermissionDenied));
-    }
-    let Some((service, name)) = crate::syscall::table::service_at(descriptor, caller) else {
-        return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
+    let (service, name) = match crate::syscall::table::service_at_with_rights(
+        descriptor,
+        caller,
+        rights::HANDLE_RIGHT_READ,
+    ) {
+        Ok(pair) => pair,
+        Err(error) => return CallOutcome::Return(abi::syscall::encode_error(error)),
     };
     let Some(key) = crate::service::table::key_for(&name) else {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));

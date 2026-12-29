@@ -96,6 +96,7 @@ impl SyscallTable {
 
     /// The rights the slot's descriptor carries, if the slot is occupied.
     #[cfg(any(test, target_os = "none"))]
+    #[cfg(test)]
     pub(crate) fn rights_at(&self, descriptor: usize) -> Option<u32> {
         if self.descriptors.get(descriptor)?.is_none() {
             return None;

@@ -126,7 +126,12 @@ impl SyscallTable {
             return Err(Error::InvalidArgument);
         };
 
-        if !*writable {
+        if !*writable
+            || !super::allows(
+                self.descriptor_rights[descriptor_index],
+                rights::HANDLE_RIGHT_WRITE,
+            )
+        {
             return Err(Error::PermissionDenied);
         }
 
@@ -185,7 +190,12 @@ impl SyscallTable {
             return Err(Error::InvalidArgument);
         };
 
-        if !*writable {
+        if !*writable
+            || !super::allows(
+                self.descriptor_rights[descriptor_index],
+                rights::HANDLE_RIGHT_WRITE,
+            )
+        {
             return Err(Error::PermissionDenied);
         }
 
@@ -319,7 +329,12 @@ impl SyscallTable {
             return Err(Error::InvalidArgument);
         };
 
-        if !*writable {
+        if !*writable
+            || !super::allows(
+                self.descriptor_rights[descriptor_index],
+                rights::HANDLE_RIGHT_WRITE,
+            )
+        {
             return Err(Error::PermissionDenied);
         }
 
@@ -377,7 +392,12 @@ impl SyscallTable {
             return Err(Error::InvalidArgument);
         };
 
-        if !*writable {
+        if !*writable
+            || !super::allows(
+                self.descriptor_rights[descriptor_index],
+                rights::HANDLE_RIGHT_WRITE,
+            )
+        {
             return Err(Error::PermissionDenied);
         }
 

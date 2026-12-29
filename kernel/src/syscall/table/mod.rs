@@ -656,25 +656,55 @@ pub fn service_at(
     }
 }
 
-/// Take a descriptor out of the installed registry, owner-checked, answering
-/// it.
-///
-/// `SendHandle`'s facade, and the same shape [`event_at`] keeps: the table's
-/// lock is taken for the take and not held past it, and the descriptor that
-/// comes back is the donor's until the receiver's install re-owns it.
-/// The rights a descriptor carries, for a donor that is about to grant some.
-///
-/// The owner check is `take_handle_from`'s, applied early: a donor naming a
-/// stranger's descriptor is refused before anything is taken, which is what
-/// makes a refused grant leave the table as it was.
+/// Look up a service descriptor and verify `required_rights` atomically under
+/// `REGISTRY.lock()` so a concurrent thread cannot swap the slot between check
+/// and lookup.
 #[cfg(target_os = "none")]
-pub(crate) fn rights_of(descriptor: usize, caller: Option<u32>) -> Option<u32> {
+pub(crate) fn service_at_with_rights(
+    descriptor: usize,
+    caller: Option<u32>,
+    required_rights: u32,
+) -> Result<(crate::service::table::Shared, alloc::string::String)> {
     let table = REGISTRY.lock();
-    let table = table.as_ref()?;
-    let slot = table.slot_of(descriptor, caller).ok()?;
-    table
-        .rights_at(slot)
-        .filter(|_| caller.is_none_or(|holder| table.owner_of(slot) == Some(holder)))
+    let table = table.as_ref().ok_or(Error::InternalError)?;
+    let slot_index = table.slot_of(descriptor, caller)?;
+    let slot = table
+        .descriptors
+        .get(slot_index)
+        .and_then(|cell| cell.as_ref())
+        .ok_or(Error::InvalidArgument)?;
+    let held = table.descriptor_rights[slot_index];
+    if !allows(held, required_rights) {
+        return Err(Error::PermissionDenied);
+    }
+    match slot {
+        Descriptor::Service {
+            service,
+            name,
+            owner,
+        } => {
+            if caller.is_some_and(|holder| *owner != holder) {
+                return Err(Error::InvalidArgument);
+            }
+            Ok((Arc::clone(service), name.clone()))
+        }
+        _ => Err(Error::InvalidArgument),
+    }
+}
+
+/// Atomically verify `granted` is a subset of the donor's rights and remove
+/// the descriptor from the registry under one `REGISTRY.lock()`.
+#[cfg(target_os = "none")]
+pub(crate) fn take_handle_for_grant(
+    descriptor: usize,
+    caller: Option<u32>,
+    granted: u32,
+) -> Result<(Descriptor, u32)> {
+    REGISTRY
+        .lock()
+        .as_mut()
+        .ok_or(Error::InternalError)?
+        .take_owned_for_grant(descriptor, caller, granted)
 }
 
 /// Install a descriptor with `owner` as its holder and `rights` as its mask.
@@ -702,15 +732,6 @@ pub(crate) fn insert_unowned_with_rights(
         fallback_effects.notify(false);
     }
     inserted
-}
-
-#[cfg(target_os = "none")]
-pub(crate) fn take_handle_from(descriptor: usize, caller: Option<u32>) -> Result<Descriptor> {
-    REGISTRY
-        .lock()
-        .as_mut()
-        .ok_or(Error::InternalError)?
-        .take_owned(descriptor, caller)
 }
 
 /// Register a handle to a boot-installed service, answering its descriptor.

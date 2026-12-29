@@ -107,6 +107,12 @@ impl SyscallTable {
         caller: Option<u32>,
     ) -> Result<()> {
         syscall::validate_known_flags(flags, fs_abi::O_NONBLOCK)?;
+        let slot = self.slot_of(descriptor, caller)?;
+        if self.descriptor_rights[slot] & (rights::HANDLE_RIGHT_READ | rights::HANDLE_RIGHT_WRITE)
+            == 0
+        {
+            return Err(Error::PermissionDenied);
+        }
         let node = self.file_node(descriptor, caller)?;
         node.set_nonblocking(flags & fs_abi::O_NONBLOCK != 0)
     }

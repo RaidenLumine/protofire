@@ -224,9 +224,17 @@ impl SyscallTable {
     /// this caller at all, and saying so names nothing about which numbers
     /// are in use.
     #[cfg(target_os = "none")]
-    #[cfg(target_os = "none")]
-    pub(crate) fn take_owned(&mut self, number: usize, caller: Option<u32>) -> Result<Descriptor> {
+    pub(crate) fn take_owned_for_grant(
+        &mut self,
+        number: usize,
+        caller: Option<u32>,
+        granted: u32,
+    ) -> Result<(Descriptor, u32)> {
         let slot = self.slot_of(number, caller)?;
+        let held = self.descriptor_rights[slot];
+        if granted & !held != 0 {
+            return Err(Error::PermissionDenied);
+        }
         let taken = self
             .descriptors
             .get_mut(slot)
@@ -238,7 +246,7 @@ impl SyscallTable {
         // the move takes the descriptor and leaves nothing of its mask behind.
         self.descriptor_flags[slot] = 0;
         self.descriptor_rights[slot] = 0;
-        Ok(taken)
+        Ok((taken, held))
     }
 
     /// Release everything `owner` still holds, answering how many were closed.
