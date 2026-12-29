@@ -630,6 +630,7 @@ impl Scheduler {
             },
             state: match task.state {
                 State::Runnable => abi::introspect::PROCESS_STATE_RUNNABLE,
+                State::Starting => abi::introspect::PROCESS_STATE_BLOCKED,
                 State::Sleeping { .. } => abi::introspect::PROCESS_STATE_SLEEPING,
                 State::Blocked => abi::introspect::PROCESS_STATE_BLOCKED,
                 State::Waiting { .. } => abi::introspect::PROCESS_STATE_WAITING,

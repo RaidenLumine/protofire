@@ -308,7 +308,13 @@ pub(crate) fn map_device_blocks(
     let mut address = start & !(BLOCK - 1);
 
     while address < end {
-        // Which 512 GiB span of the root this address is in.
+        // Which 512 GiB span of the root this address is in.  This boot has
+        // one second-level table, installed under root entry zero, so an
+        // address past the first 512 GiB has no table this function can use;
+        // folding it into the first span would rewrite unrelated mappings.
+        if index(Level::Root, address) != index(Level::Root, 0) {
+            break;
+        }
         let span_index = index(Level::Second, address);
         let Some(slot) = device_table_for(tables, span_index) else {
             // No table left for this span.  Stopping leaves the rest of the

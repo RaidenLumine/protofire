@@ -1752,6 +1752,15 @@ pub fn fork_current(frame: &arch::Context) -> Option<u32> {
         arch::serial::write_u32(copied as u32);
         arch::serial::write_str(" descriptor(s)\n");
     }
+    // The child was held while its descriptors were copied; publish it only
+    // after that copy is complete, so no CPU can run it against an empty table.
+    with_scheduler(|scheduler| {
+        scheduler
+            .as_mut()
+            .is_some_and(|scheduler| scheduler.publish_forked(pid as u32))
+    });
+    // SAFETY: the boot's own IPI path, installed before any program ran.
+    unsafe { arch::send_ipi_to_others() };
     Some(pid as u32)
 }
 
@@ -1799,7 +1808,8 @@ pub fn exec_current(
     if !with_scheduler(|scheduler| scheduler.as_ref().is_some_and(|s| s.may_exec(cpu))) {
         return Err(abi::Error::InvalidArgument);
     }
-    let built = Scheduler::build_image_space(path, arguments)?;
+    let (_, uid, gid) = current_identity().ok_or(abi::Error::NotImplemented)?;
+    let built = Scheduler::build_image_space(path, arguments, uid, gid)?;
     let closed = match current_pid() {
         Some(pid) => crate::syscall::close_on_exec(pid),
         None => 0,
@@ -1851,7 +1861,7 @@ pub fn has_room() -> bool {
 /// reason `exec_current`'s doc states.
 #[cfg(target_os = "none")]
 pub fn spawn_process(path: &str, arguments: &str) -> Result<u32, abi::Error> {
-    let Some(caller) = current_pid() else {
+    let Some((caller, uid, gid)) = current_identity() else {
         return Err(abi::Error::NotImplemented);
     };
     // A table with no room refuses before the image is read and mapped; the
@@ -1861,7 +1871,7 @@ pub fn spawn_process(path: &str, arguments: &str) -> Result<u32, abi::Error> {
         return Err(abi::Error::OutOfMemory);
     }
     // Built before the lock, for the reason `exec_current`'s comment gives.
-    let built = Scheduler::build_image_space(path, arguments)?;
+    let built = Scheduler::build_image_space(path, arguments, uid, gid)?;
     with_scheduler(|scheduler| {
         let Some(scheduler) = scheduler.as_mut() else {
             // SAFETY: built for this call; nothing has installed it.

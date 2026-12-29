@@ -649,18 +649,6 @@ pub fn service_at(
     }
 }
 
-/// Install a descriptor with `owner` as its holder, answering the number.
-///
-/// `ReceiveHandle`'s half: the moved descriptor arrives still owned by its
-/// donor, and the receiver's table re-owns it through the same per-variant
-/// clone `for_owner` makes.  `None` when no registry is installed or the
-/// table is full, which is the same answer every attach gives.
-#[cfg(target_os = "none")]
-pub(crate) fn insert_unowned(mut descriptor: Descriptor, owner: u32) -> Option<usize> {
-    descriptor = descriptor.for_owner(owner);
-    REGISTRY.lock().as_mut()?.insert(descriptor).ok()
-}
-
 /// Take a descriptor out of the installed registry, owner-checked, answering
 /// it.
 ///
@@ -1129,16 +1117,33 @@ pub fn has_registry() -> bool {
 ///
 /// `max_bytes` is the bound: a file a caller cannot load is one the caller
 /// refuses before it allocates, and the error is the caller's to name.
-pub fn read_file(path: &str, identity: u32, max_bytes: usize) -> Result<Vec<u8>> {
+pub fn read_file(path: &str, uid: u32, gid: u32, max_bytes: usize) -> Result<Vec<u8>> {
     let mut guard = REGISTRY.lock();
     let table = guard.as_mut().ok_or(Error::NotFound)?;
     let namespace = table.namespace().ok_or(Error::NotFound)?;
 
     // The same order the open handler uses: who is asking, before what they
-    // asked for is resolved.
-    mac::check_file(identity, path, mac::MAC_CLASS_FILE, mac::MAC_PERM_READ, 0)?;
+    // asked for is resolved.  Normalize first so a path such as
+    // `/data/../system/x` is judged as the file it names, then ask both the
+    // MAC label and the file's mode bits under the caller's real identity.
+    let resolved = fs::path::normalize_path(path, "/")?;
+    let token = security::token::SecurityToken::for_caller(uid, gid);
+    mac::check_file(
+        token.mac_type(),
+        &resolved,
+        mac::MAC_CLASS_FILE,
+        mac::MAC_PERM_READ,
+        0,
+    )?;
 
-    let node = namespace.lookup(path)?;
+    let node = namespace.lookup(&resolved)?;
+    let metadata = node.metadata()?;
+    if !metadata
+        .security
+        .grants_access(abi::fs::ACCESS_READ_BIT, token)
+    {
+        return Err(Error::PermissionDenied);
+    }
     let mut bytes: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 512];
     let mut offset = 0u64;

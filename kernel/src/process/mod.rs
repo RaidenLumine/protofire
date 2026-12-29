@@ -247,6 +247,8 @@ mod gpu;
 #[cfg(target_os = "none")]
 mod identity;
 #[cfg(target_os = "none")]
+pub(crate) use identity::privileged;
+#[cfg(target_os = "none")]
 mod introspect;
 #[cfg(target_os = "none")]
 mod io;
@@ -510,7 +512,7 @@ fn receive_datagram_answer(
                     }
                     sender[..16].copy_from_slice(&bytes);
                     sender[16..16 + core::mem::size_of::<usize>()]
-                        .copy_from_slice(&source_port.to_le_bytes());
+                        .copy_from_slice(&(source_port as usize).to_le_bytes());
                     abi::network::UDP_SENDER6_RECORD_SIZE
                 }
             };

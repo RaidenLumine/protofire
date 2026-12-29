@@ -44,6 +44,13 @@ pub struct AddressSpace;
 pub(crate) enum State {
     /// It can be selected.
     Runnable,
+    /// It exists but is not yet published.
+    ///
+    /// A fork builds the child in this state, copies its descriptors outside
+    /// the scheduler's lock, and only then lets it run: a child that became
+    /// `Runnable` first could execute before its inherited table existed.
+    #[cfg_attr(not(target_os = "none"), allow(dead_code))]
+    Starting,
     /// It asked to sleep until the counter reads `until`.
     Sleeping { until: u64 },
     /// It is waiting for another task to wake it, and no deadline applies.

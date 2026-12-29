@@ -176,7 +176,7 @@ pub(crate) fn attach(
     let region = lookup(identifier).ok_or(abi::Error::NotFound)?;
     let (frames, bytes) = {
         let mut region = region.lock();
-        if !region.begin_attach() {
+        if !region.begin_attach_with(writable, executable) {
             // A region marked by `IPC_RMID` accepts no new attach.  Existing
             // mappings and a fork's inherited mapping are the two exceptions,
             // and neither comes through this entry point.

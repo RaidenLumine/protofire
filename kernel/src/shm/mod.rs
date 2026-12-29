@@ -80,6 +80,16 @@ pub struct Region {
     marked: bool,
     /// The region's length in bytes, which every attach maps whole.
     bytes: usize,
+    /// Whether any attach has mapped the region writable.
+    ///
+    /// Sticky for the life of the region: a writable mapping and an
+    /// executable mapping of the same frames would give every process sharing
+    /// the region a writable-and-executable page pair, which the page-level
+    /// W^X rule forbids.  Keeping both bits on the region makes that combination
+    /// impossible across attaches and across processes.
+    writable_mode: bool,
+    /// Whether any attach has mapped the region executable.
+    executable_mode: bool,
     /// The frames behind it, one per page of `bytes`.
     ///
     /// Empty in a host test, which has no pool.  The length is the truth for
@@ -125,6 +135,8 @@ impl Region {
             pending: 0,
             marked: false,
             bytes,
+            writable_mode: false,
+            executable_mode: false,
             frames: Vec::new(),
         }
     }
@@ -137,15 +149,28 @@ impl Region {
             pending: 0,
             marked: false,
             bytes,
+            writable_mode: false,
+            executable_mode: false,
             frames,
         }
     }
 
     /// Begin an attach that has not reached the region's count yet.
     pub fn begin_attach(&mut self) -> bool {
+        self.begin_attach_with(false, false)
+    }
+
+    /// Begin an attach with the mapping's protection, refusing a combination
+    /// that would make the region both writable and executable.
+    pub fn begin_attach_with(&mut self, writable: bool, executable: bool) -> bool {
         if self.marked {
             return false;
         }
+        if (executable && (self.writable_mode || writable)) || (writable && self.executable_mode) {
+            return false;
+        }
+        self.writable_mode |= writable;
+        self.executable_mode |= executable;
         self.pending += 1;
         true
     }

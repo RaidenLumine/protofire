@@ -110,6 +110,11 @@ fn service_open(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
     let Some(name) = super::app::read_string(address, length, SERVICE_NAME_MAX) else {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     };
+    // The block service reads raw sectors, below every filesystem and MAC
+    // decision: only a privileged caller may hold it.
+    if name == crate::service::BLOCK_NAME && !crate::process::privileged() {
+        return CallOutcome::Return(abi::syscall::encode_error(Error::PermissionDenied));
+    }
     let Some(service) = crate::service::table::lookup(&name) else {
         return CallOutcome::Return(abi::syscall::encode_error(Error::NotFound));
     };
@@ -172,7 +177,7 @@ fn send_handle(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
         }
         Err((error, taken)) => (error, taken),
     };
-    let returned = crate::syscall::table::insert_unowned(taken, donor);
+    let returned = crate::syscall::table::insert_unowned_with_rights(taken, donor, held);
     arch::serial::write_str("protofire: a send refused, the handle is descriptor ");
     match returned {
         Some(number) => arch::serial::write_u32(number as u32),

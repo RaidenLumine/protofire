@@ -66,6 +66,19 @@ impl Scheduler {
         // fork reads it to decide what to share.  A copy would be a second
         // ownership of the same frames, which the pool's co-owner count would
         // then believe was two spaces when there was one.
+        // A fork of a threaded process demotes a space other CPUs are still
+        // translating through, and a local TLB flush cannot retract the
+        // writable entries they hold.  Refuse until the demotion can be
+        // broadcast without taking the scheduler's lock; the single-threaded
+        // fork is the shape this implementation keeps.
+        if self.tasks.iter().any(|task| {
+            task.pid == parent_pid
+                && task.tid != parent_pid
+                && task.state != State::Finished
+                && !task.exiting
+        }) {
+            return None;
+        }
         let holder = self.space_holder(parent_pid)?;
         let parent_space = self.tasks.get(holder)?.space.as_ref()?;
 
@@ -138,6 +151,9 @@ impl Scheduler {
         child.inherit_affinity(parent_identity.2);
         // The context, not a fresh one: the child resumes at the instruction
         // after its parent's `fork`, on the stack page the two now share.
+        // Held until the wrapper has copied the parent's descriptors outside
+        // this lock; `publish_forked` is what makes it selectable.
+        child.state = State::Starting;
         *child.context_mut() = parent_context;
         // And the child's answer is zero, written into its own copy of the
         // frame.  The parent's register is untouched, so the same instruction
@@ -168,6 +184,24 @@ impl Scheduler {
         // two locks in opposite orders on two CPUs.  The pid travels back with
         // the parent so the caller has both numbers it needs.
         Some((pid as usize, parent_pid))
+    }
+
+    /// Make a forked child selectable once its inherited table is in place.
+    #[cfg(target_os = "none")]
+    pub(crate) fn publish_forked(&mut self, pid: u32) -> bool {
+        let Some(task) = self
+            .tasks
+            .iter_mut()
+            .find(|task| task.pid == pid && task.tid == pid)
+        else {
+            return false;
+        };
+        if task.state != State::Starting {
+            return false;
+        }
+        task.state = State::Runnable;
+        task.wait_reason = crate::scheduler::task::WaitReason::None;
+        true
     }
 
     /// Replace the running task's image with the file at `path`, and start it
@@ -244,17 +278,15 @@ impl Scheduler {
     pub(crate) fn build_image_space(
         path: &str,
         arguments: &str,
+        uid: u32,
+        gid: u32,
     ) -> Result<crate::scheduler::BuiltImage, abi::Error> {
         // The file, whole, from the filesystem the registry serves.  The read
         // is bounded by the loader's own ceiling, a program bigger than this
         // is one the caller refuses before it maps.  Its error is the caller's:
         // `NotFound` for a path nothing answers, `PermissionDenied` for an
         // identity the policy refuses, `OutOfMemory` for a file past the bound.
-        let bytes = crate::syscall::read_file(
-            path,
-            security::mac::MAC_TYPE_SYSTEM,
-            crate::loader::MAX_IMAGE_BYTES,
-        )?;
+        let bytes = crate::syscall::read_file(path, uid, gid, crate::loader::MAX_IMAGE_BYTES)?;
 
         // The image, parsed **before** any frame is taken.  The order is the
         // leak: `AddressSpace::new` allocates the root table, so a caller that
@@ -281,6 +313,23 @@ impl Scheduler {
                 return Err(abi::Error::InvalidArgument);
             }
         };
+        // Every segment has to land in the window this program is recorded
+        // under: the loader checks the whole user range, while the break and
+        // the reservation use this one window, and a segment outside it would
+        // make those two disagree.
+        let window_base = crate::process::program_base(1);
+        let window_end = window_base + crate::address_space::USER_WINDOW;
+        for segment in image.segments() {
+            let Some(end) = segment.virtual_address.checked_add(segment.memory_size) else {
+                return Err(abi::Error::InvalidArgument);
+            };
+            if segment.virtual_address < window_base || end > window_end {
+                arch::serial::write_str("protofire: refused ");
+                arch::serial::write_str(path);
+                arch::serial::write_str(", segment outside its program window\n");
+                return Err(abi::Error::InvalidArgument);
+            }
+        }
         // SAFETY: a fresh root, owned by the space this builder is making and
         // by no other.
         let Some(mut space) = (unsafe { crate::address_space::AddressSpace::new() }) else {
@@ -494,8 +543,6 @@ impl Scheduler {
         // cannot grow into its own stack.  The reservations a `Mmap` makes come
         // down from the window's top, so the two ends meet in the middle and
         // the gap between them is what a program can actually use.
-        let window_base = crate::process::program_base(1);
-        let window_end = window_base + crate::address_space::USER_WINDOW;
         let break_base = layout.break_base;
         space.set_window(window_base, window_end);
         space.set_brk(break_base);
@@ -556,7 +603,14 @@ impl Scheduler {
             environment_at
                 .add(crate::process::DEFAULT_ENVIRONMENT.len())
                 .write(0);
-            block.add(3).write(environment_at as u64);
+            block.add(3).write(
+                (block_top
+                    + crate::process::EXEC_PATH_OFFSET
+                    + path.len()
+                    + 1
+                    + arguments.len()
+                    + 1) as u64,
+            );
         }
 
         Ok((space, image.entry, block_top))

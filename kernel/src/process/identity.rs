@@ -77,7 +77,7 @@ pub(crate) fn serve_identity(
 /// The answer is its user id, and nothing else today.  A process table lookup
 /// that fails is `false` rather than an error: a call from no process is not a
 /// call from the kernel.
-fn privileged() -> bool {
+pub(crate) fn privileged() -> bool {
     crate::scheduler::current_uid().is_some_and(|uid| uid == PRIVILEGED_UID)
 }
 

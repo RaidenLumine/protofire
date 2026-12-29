@@ -298,7 +298,10 @@ impl AddressSpace {
         physical: usize,
         permissions: Permissions,
     ) -> bool {
-        if virtual_address < USER_BASE || !virtual_address.is_multiple_of(GRANULE) {
+        if virtual_address < USER_BASE
+            || virtual_address >= USER_LIMIT
+            || !virtual_address.is_multiple_of(GRANULE)
+        {
             return false;
         }
         if !permissions.user {
