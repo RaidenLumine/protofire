@@ -621,7 +621,27 @@ fn through_registry(
         path,
         second_path,
         buffer,
+        read_buffer: None,
         second_buffer: None,
+    };
+    finish_registry_call(&mut arguments)
+}
+
+/// [`through_registry`] for calls whose primary user buffer is read-only.
+#[cfg(target_os = "none")]
+fn through_registry_read(
+    context: &mut syscall::SyscallContext,
+    path: Option<&str>,
+    read_buffer: Option<&[u8]>,
+    second_buffer: Option<&[u8]>,
+) -> arch::CallOutcome {
+    let mut arguments = crate::syscall::Arguments {
+        context,
+        path,
+        second_path: None,
+        buffer: None,
+        read_buffer,
+        second_buffer,
     };
     finish_registry_call(&mut arguments)
 }
@@ -648,6 +668,7 @@ fn through_registry_with(
         path,
         second_path,
         buffer,
+        read_buffer: None,
         second_buffer,
     };
     finish_registry_call(&mut arguments)

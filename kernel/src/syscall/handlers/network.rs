@@ -66,7 +66,7 @@ pub fn send_to_udp(table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> R
         }
         net::address::Address::V4(network_abi::unpack_address(destination))
     };
-    let buffer = arguments.buffer.as_deref().ok_or(Error::InvalidArgument)?;
+    let buffer = arguments.read_slice().ok_or(Error::InvalidArgument)?;
     if buffer.len() > crate::net::MAX_DATAGRAM_BYTES {
         return Err(Error::InvalidArgument);
     }
@@ -471,7 +471,7 @@ pub fn send_raw_packet(
     let destination_len = arguments.context.arg(2);
     let flags = arguments.context.arg(5);
     validate_known_flags(flags, network_abi::SEND_TO_UDP_KNOWN_FLAGS)?;
-    let payload = arguments.buffer.as_deref().ok_or(Error::InvalidArgument)?;
+    let payload = arguments.read_slice().ok_or(Error::InvalidArgument)?;
     if payload.is_empty() || payload.len() > crate::net::MAX_DATAGRAM_BYTES {
         return Err(Error::InvalidArgument);
     }
@@ -527,7 +527,7 @@ pub fn set_sock_opt(table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> 
     let descriptor = arguments.context.arg(0);
     let level = arguments.context.arg(1) as u32;
     let name = arguments.context.arg(2) as u32;
-    let value = arguments.buffer.as_deref().ok_or(Error::InvalidArgument)?;
+    let value = arguments.read_slice().ok_or(Error::InvalidArgument)?;
     if value.is_empty() || value.len() > network_abi::SOCK_OPT_MAX {
         return Err(Error::InvalidArgument);
     }

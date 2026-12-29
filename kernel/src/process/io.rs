@@ -16,6 +16,7 @@ use super::copy_to_user;
 use super::copy_user_path;
 use super::stat_kind_name;
 use super::through_registry;
+use super::through_registry_read;
 use super::through_registry_with;
 
 /// Show the bytes the boot's pipe reader read back, on the console and in the

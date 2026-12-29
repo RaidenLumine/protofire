@@ -41,12 +41,12 @@ pub(super) fn serve_sockets(
             // which `user_range` checked, and the pages behind it are mapped in
             // the calling task's own root.  The handler
             // reads the bytes.
-            Some(unsafe { core::slice::from_raw_parts_mut(buffer as *mut u8, length) })
+            Some(unsafe { core::slice::from_raw_parts(buffer as *const u8, length) })
         } else {
             None
         };
         let mut context = crate::process::caller_context(number, call.arguments);
-        let outcome = through_registry(&mut context, None, None, send_buffer);
+        let outcome = through_registry_read(&mut context, None, send_buffer, None);
         if let CallOutcome::Return(answer) = outcome
             && !abi::syscall::is_error_status(answer)
         {
@@ -88,12 +88,12 @@ pub(super) fn serve_sockets(
             // the calling task's own root.  The
             // handler reads the bytes; a copy-on-write page demoted by an
             // earlier write faults into the resolver like any other access.
-            Some(unsafe { core::slice::from_raw_parts_mut(buffer as *mut u8, length) })
+            Some(unsafe { core::slice::from_raw_parts(buffer as *const u8, length) })
         } else {
             None
         };
         let mut context = crate::process::caller_context(number, call.arguments);
-        let outcome = through_registry(&mut context, None, None, send_buffer);
+        let outcome = through_registry_read(&mut context, None, send_buffer, None);
         // The evidence, printed by the kernel because a program has no way to
         // print one: the port bound and the descriptor it became, or the
         // datagram's own size beside the address and port it named.

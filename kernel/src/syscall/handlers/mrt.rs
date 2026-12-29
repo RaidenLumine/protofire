@@ -47,7 +47,7 @@ pub fn mrt_done(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Res
 pub fn mrt_add_vif(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Result<Dispatch> {
     require_privileged(arguments.context)?;
     validate_zeroed_args(arguments.context, 3)?;
-    let buffer = arguments.buffer.as_deref().ok_or(Error::InvalidArgument)?;
+    let buffer = arguments.read_slice().ok_or(Error::InvalidArgument)?;
     if buffer.len() != network_abi::MRT_VIF_DEF_SIZE {
         return Err(Error::InvalidArgument);
     }
@@ -81,7 +81,7 @@ pub fn mrt_del_vif(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> 
 pub fn mrt_add_mfc(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Result<Dispatch> {
     require_privileged(arguments.context)?;
     validate_zeroed_args(arguments.context, 3)?;
-    let buffer = arguments.buffer.as_deref().ok_or(Error::InvalidArgument)?;
+    let buffer = arguments.read_slice().ok_or(Error::InvalidArgument)?;
     if buffer.len() != network_abi::MRT_MFC_DEF_SIZE {
         return Err(Error::InvalidArgument);
     }

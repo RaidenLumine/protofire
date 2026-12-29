@@ -21,7 +21,7 @@ use super::*;
 /// stored by others.
 pub fn set_xattr(table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Result<Dispatch> {
     let path = arguments.path.ok_or(Error::InvalidArgument)?;
-    let name = arguments.buffer.as_deref().ok_or(Error::InvalidArgument)?;
+    let name = arguments.read_slice().ok_or(Error::InvalidArgument)?;
     let value = arguments.second_buffer.ok_or(Error::InvalidArgument)?;
     // Five arguments are used: the path, the name, its length, the value and
     // its length.  The reserved tail starts after the fifth.
@@ -163,7 +163,7 @@ pub fn list_xattr(table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Re
 /// answer it needs to tell from "it is gone now".
 pub fn remove_xattr(table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Result<Dispatch> {
     let path = arguments.path.ok_or(Error::InvalidArgument)?;
-    let name = arguments.buffer.as_deref().ok_or(Error::InvalidArgument)?;
+    let name = arguments.read_slice().ok_or(Error::InvalidArgument)?;
     // Three arguments: the path, the name and its length.
     validate_zeroed_args(arguments.context, 3)?;
     if name.is_empty() || name.len() > fs_abi::XATTR_NAME_MAX {

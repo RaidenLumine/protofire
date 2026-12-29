@@ -15,6 +15,7 @@ use super::copy_to_user;
 use super::copy_user_name;
 use super::receive_datagram_answer;
 use super::through_registry;
+use super::through_registry_read;
 use super::write_ipv4_word;
 
 mod info;

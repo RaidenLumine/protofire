@@ -43,13 +43,17 @@ pub(super) fn serve_options(
             )));
         }
         let mut context = crate::process::caller_context(number, call.arguments);
-        // SAFETY: the range is inside the user window and not empty, which
-        // `user_range` checked, and the pages behind it are mapped in the
-        // calling task's own root.  The setter reads the
-        // buffer and the getter writes it, each inside the length checked
-        // above.
-        let buffer = unsafe { core::slice::from_raw_parts_mut(value as *mut u8, length) };
-        let outcome = through_registry(&mut context, None, None, Some(buffer));
+        let outcome = if is_write {
+            // SAFETY: the range passed `prepare_user_write` above, so every
+            // page is writable in the calling task's own root.
+            let buffer = unsafe { core::slice::from_raw_parts_mut(value as *mut u8, length) };
+            through_registry(&mut context, None, None, Some(buffer))
+        } else {
+            // SAFETY: the range passed `user_range(..., false)` above, and the
+            // setter only reads from it.
+            let buffer = unsafe { core::slice::from_raw_parts(value as *const u8, length) };
+            through_registry_read(&mut context, None, Some(buffer), None)
+        };
         if let CallOutcome::Return(answer) = outcome {
             let refused = abi::syscall::is_error_status(answer);
             arch::serial::write_str("protofire: process ");
@@ -89,8 +93,8 @@ pub(super) fn serve_options(
         // `user_range` checked, and the pages behind it are mapped in the
         // calling task's own root.  The handler copies the
         // document and reads nothing past the length checked above.
-        let buffer = unsafe { core::slice::from_raw_parts_mut(record as *mut u8, length) };
-        let outcome = through_registry(&mut context, None, None, Some(buffer));
+        let buffer = unsafe { core::slice::from_raw_parts(record as *const u8, length) };
+        let outcome = through_registry_read(&mut context, None, Some(buffer), None);
         if let CallOutcome::Return(answer) = outcome {
             let refused = abi::syscall::is_error_status(answer);
             arch::serial::write_str("protofire: process ");

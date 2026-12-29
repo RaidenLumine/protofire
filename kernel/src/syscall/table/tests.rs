@@ -103,6 +103,7 @@ fn open_path(table: &mut SyscallTable, path: &str, flags: usize) -> Result<usize
         path: Some(path),
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     let dispatch = table.dispatch(&mut arguments)?;
@@ -125,6 +126,7 @@ fn read_into(
         path: None,
         second_path: None,
         buffer: Some(buffer),
+        read_buffer: None,
         second_buffer: None,
     };
     let dispatch = table.dispatch(&mut arguments)?;
@@ -232,6 +234,7 @@ fn write_as(
         path: None,
         second_path: None,
         buffer: Some(&mut copy),
+        read_buffer: None,
         second_buffer: None,
     };
     let dispatch = table.dispatch(&mut arguments)?;
@@ -261,6 +264,7 @@ fn set_length_as(
         path: None,
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     table.dispatch(&mut arguments)?;
@@ -536,6 +540,7 @@ fn flush_as(table: &mut SyscallTable, descriptor: usize, data_only: bool) -> Res
         path: None,
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     table.dispatch(&mut arguments)?;
@@ -553,6 +558,7 @@ fn seek_as(table: &mut SyscallTable, descriptor: usize, offset: i64, whence: usi
         path: None,
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     Ok(table.dispatch(&mut arguments)?.value as u64)
@@ -759,6 +765,7 @@ fn punch_as(
         path: None,
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     table.dispatch(&mut arguments)?;
@@ -776,6 +783,7 @@ fn flags_as(table: &mut SyscallTable, descriptor: usize) -> Result<u32> {
         path: None,
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     Ok(table.dispatch(&mut arguments)?.value as u32)
@@ -792,6 +800,7 @@ fn set_flags_as(table: &mut SyscallTable, descriptor: usize, set: u32, clear: u3
         path: None,
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     table.dispatch(&mut arguments)?;
@@ -839,6 +848,7 @@ fn write_debug_answers_the_length_it_was_given() {
         path: None,
         second_path: None,
         buffer: Some(&mut copy),
+        read_buffer: None,
         second_buffer: None,
     };
     assert_eq!(
@@ -862,6 +872,7 @@ fn write_debug_with_reserved_arguments_set_is_refused() {
         path: None,
         second_path: None,
         buffer: Some(&mut copy),
+        read_buffer: None,
         second_buffer: None,
     };
     assert_eq!(table.dispatch(&mut arguments), Err(Error::InvalidArgument));
@@ -892,6 +903,7 @@ fn read_console_is_not_a_registered_handler() {
         path: None,
         second_path: None,
         buffer: Some(&mut buffer),
+        read_buffer: None,
         second_buffer: None,
     };
     assert_eq!(
@@ -926,6 +938,7 @@ fn list_block_devices_fills_the_record_at_the_abis_offsets() {
         path: None,
         second_path: None,
         buffer: Some(&mut record),
+        read_buffer: None,
         second_buffer: None,
     };
     assert_eq!(
@@ -973,6 +986,7 @@ fn list_block_devices_past_the_end_is_not_found() {
         path: None,
         second_path: None,
         buffer: Some(&mut record),
+        read_buffer: None,
         second_buffer: None,
     };
     assert_eq!(
@@ -1002,6 +1016,7 @@ fn list_block_devices_refuses_a_short_record() {
         path: None,
         second_path: None,
         buffer: Some(&mut record),
+        read_buffer: None,
         second_buffer: None,
     };
     assert_eq!(table.dispatch(&mut arguments), Err(Error::InvalidArgument));
@@ -1025,6 +1040,7 @@ fn sync_answers_zero_over_the_namespace() {
         path: None,
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     assert_eq!(
@@ -1041,6 +1057,7 @@ fn sync_answers_zero_over_the_namespace() {
         path: None,
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     assert_eq!(table.dispatch(&mut arguments), Err(Error::InvalidArgument));
@@ -1378,6 +1395,7 @@ fn open_refuses_an_unknown_flag_and_a_reserved_argument() {
         path: Some("/greeting.txt"),
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     assert_eq!(table.dispatch(&mut arguments), Err(Error::InvalidArgument));
@@ -1388,6 +1406,7 @@ fn open_refuses_an_unknown_flag_and_a_reserved_argument() {
         path: Some("/greeting.txt"),
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     assert_eq!(table.dispatch(&mut arguments), Err(Error::InvalidArgument));
@@ -1484,6 +1503,7 @@ fn open_as(table: &mut SyscallTable, path: &str, flags: usize, pid: u32) -> Resu
         path: Some(path),
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     Ok(table.dispatch(&mut arguments)?.value)
@@ -1641,6 +1661,7 @@ fn stat_path(table: &mut SyscallTable, path: &str) -> Result<(usize, usize)> {
         path: Some(path),
         second_path: None,
         buffer: Some(&mut record),
+        read_buffer: None,
         second_buffer: None,
     };
     table.dispatch(&mut arguments)?;
@@ -1659,6 +1680,7 @@ fn stat_descriptor(table: &mut SyscallTable, descriptor: usize) -> Result<(usize
         path: None,
         second_path: None,
         buffer: Some(&mut record),
+        read_buffer: None,
         second_buffer: None,
     };
     table.dispatch(&mut arguments)?;
@@ -1684,6 +1706,7 @@ fn list_entry_by_descriptor(
         path: None,
         second_path: None,
         buffer: Some(buffer),
+        read_buffer: None,
         second_buffer: None,
     };
     let written = table.dispatch(&mut arguments)?.value;
@@ -1742,6 +1765,7 @@ fn a_record_shorter_than_the_stat_is_refused() {
         path: Some("/greeting.txt"),
         second_path: None,
         buffer: Some(&mut short),
+        read_buffer: None,
         second_buffer: None,
     };
     assert_eq!(table.dispatch(&mut arguments), Err(Error::InvalidArgument));
@@ -1890,6 +1914,7 @@ fn a_stat_with_reserved_arguments_set_is_refused() {
         path: Some("/greeting.txt"),
         second_path: None,
         buffer: Some(&mut record),
+        read_buffer: None,
         second_buffer: None,
     };
     assert_eq!(table.dispatch(&mut arguments), Err(Error::InvalidArgument));
@@ -1903,6 +1928,7 @@ fn make_dir(table: &mut SyscallTable, path: &str) -> Result<usize> {
         path: Some(path),
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     Ok(table.dispatch(&mut arguments)?.value)
@@ -1916,6 +1942,7 @@ fn remove(table: &mut SyscallTable, path: &str) -> Result<usize> {
         path: Some(path),
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     Ok(table.dispatch(&mut arguments)?.value)
@@ -1929,6 +1956,7 @@ fn rename_to(table: &mut SyscallTable, old_path: &str, new_path: &str) -> Result
         path: Some(old_path),
         second_path: Some(new_path),
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     Ok(table.dispatch(&mut arguments)?.value)
@@ -2054,6 +2082,7 @@ fn a_rename_without_a_second_path_is_refused() {
         path: Some("/draft.txt"),
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     assert_eq!(table.dispatch(&mut arguments), Err(Error::InvalidArgument));
@@ -2073,6 +2102,7 @@ fn list_entry(
         path: Some(path),
         second_path: None,
         buffer: Some(buffer),
+        read_buffer: None,
         second_buffer: None,
     };
     let written = table.dispatch(&mut arguments)?.value;
@@ -2186,6 +2216,7 @@ fn a_buffer_without_room_for_the_record_is_refused() {
         path: Some("/"),
         second_path: None,
         buffer: Some(&mut short),
+        read_buffer: None,
         second_buffer: None,
     };
     assert_eq!(
@@ -2204,6 +2235,7 @@ fn call_open_at(table: &mut SyscallTable, dirfd: usize, path: &str, flags: usize
         path: Some(path),
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     Ok(table.dispatch(&mut arguments)?.value)
@@ -2218,6 +2250,7 @@ fn call_stat_at(table: &mut SyscallTable, dirfd: usize, path: &str) -> Result<(u
         path: Some(path),
         second_path: None,
         buffer: Some(&mut record),
+        read_buffer: None,
         second_buffer: None,
     };
     table.dispatch(&mut arguments)?;
@@ -2235,6 +2268,7 @@ fn call_make_dir_at(table: &mut SyscallTable, dirfd: usize, path: &str) -> Resul
         path: Some(path),
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     Ok(table.dispatch(&mut arguments)?.value)
@@ -2249,6 +2283,7 @@ fn call_remove_at(table: &mut SyscallTable, dirfd: usize, path: &str) -> Result<
         path: Some(path),
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     Ok(table.dispatch(&mut arguments)?.value)
@@ -2271,6 +2306,7 @@ fn call_rename_at(
         path: Some(old_path),
         second_path: Some(new_path),
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     Ok(table.dispatch(&mut arguments)?.value)
@@ -2443,6 +2479,7 @@ fn an_at_open_with_reserved_arguments_set_is_refused() {
         path: Some("/anything"),
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     assert_eq!(table.dispatch(&mut arguments), Err(Error::InvalidArgument));
@@ -2466,6 +2503,7 @@ fn call_with_two_buffers(
         path: Some(path),
         second_path: None,
         buffer: Some(name),
+        read_buffer: None,
         second_buffer: Some(value),
     };
     let dispatch = table.dispatch(&mut arguments)?;
@@ -2489,6 +2527,7 @@ fn call_with_name(
         path: Some(path),
         second_path: None,
         buffer: Some(destination),
+        read_buffer: None,
         second_buffer: Some(name),
     };
     let dispatch = table.dispatch(&mut arguments)?;
@@ -2512,6 +2551,7 @@ fn call_with_anchor(
         path: Some(path),
         second_path: None,
         buffer: Some(buffer),
+        read_buffer: None,
         second_buffer: None,
     };
     let dispatch = table.dispatch(&mut arguments)?;
@@ -2534,6 +2574,7 @@ fn call_with_descriptor_record(
         path: None,
         second_path: None,
         buffer: Some(buffer),
+        read_buffer: None,
         second_buffer: None,
     };
     let dispatch = table.dispatch(&mut arguments)?;
@@ -2557,6 +2598,7 @@ fn call_with_path_buffer_and_required(
         path: Some(path),
         second_path: None,
         buffer: Some(buffer),
+        read_buffer: None,
         second_buffer: None,
     };
     let dispatch = table.dispatch(&mut arguments)?;
@@ -2571,6 +2613,7 @@ fn call_with_poll(table: &mut SyscallTable, records: &mut [u8], count: usize) ->
         path: None,
         second_path: None,
         buffer: Some(records),
+        read_buffer: None,
         second_buffer: None,
     };
     let dispatch = table.dispatch(&mut arguments)?;
@@ -2590,6 +2633,7 @@ fn call_with_path_buffer(
         path: Some(path),
         second_path: None,
         buffer: Some(buffer),
+        read_buffer: None,
         second_buffer: None,
     };
     let dispatch = table.dispatch(&mut arguments)?;
@@ -2732,6 +2776,7 @@ fn call_with_buffer(
         path: None,
         second_path: None,
         buffer: Some(buffer),
+        read_buffer: None,
         second_buffer: None,
     };
     let dispatch = table.dispatch(&mut arguments)?;
@@ -4761,6 +4806,7 @@ fn dccp_close_names_only_the_callers_number() {
         path: None,
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     assert_eq!(table.dispatch(&mut arguments).expect("close").value, 0);
@@ -4808,6 +4854,7 @@ fn ancestor_execute_and_directory_modes_are_enforced() {
         path: Some("/private/secret.txt"),
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     assert_eq!(table.dispatch(&mut args), Err(Error::PermissionDenied));
@@ -4822,6 +4869,7 @@ fn ancestor_execute_and_directory_modes_are_enforced() {
         path: Some("/private"),
         second_path: None,
         buffer: Some(&mut buf),
+        read_buffer: None,
         second_buffer: None,
     };
     assert_eq!(table.dispatch(&mut args), Err(Error::PermissionDenied));
@@ -4837,6 +4885,7 @@ fn ancestor_execute_and_directory_modes_are_enforced() {
         path: Some("/private/secret.txt"),
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     assert!(table.dispatch(&mut args).is_ok());

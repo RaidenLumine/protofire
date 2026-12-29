@@ -92,7 +92,7 @@ pub fn trust_anchor_add(
 ) -> Result<Dispatch> {
     require_privileged(arguments.context)?;
     validate_zeroed_args(arguments.context, 2)?;
-    let buffer = arguments.buffer.as_deref().ok_or(Error::InvalidArgument)?;
+    let buffer = arguments.read_slice().ok_or(Error::InvalidArgument)?;
     if buffer.is_empty() || buffer.len() > net::x509::CERTIFICATE_MAX {
         return Err(Error::InvalidArgument);
     }

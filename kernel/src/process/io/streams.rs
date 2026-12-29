@@ -347,8 +347,8 @@ pub(super) fn serve_streams(
         // calling task's own root.  The handler reads the
         // bytes; a copy-on-write page demoted by an earlier write faults into
         // the resolver like any other access.
-        let source = unsafe { core::slice::from_raw_parts_mut(buffer as *mut u8, length) };
-        let outcome = through_registry(&mut context, None, None, Some(source));
+        let source = unsafe { core::slice::from_raw_parts(buffer as *const u8, length) };
+        let outcome = through_registry_read(&mut context, None, Some(source), None);
         if let CallOutcome::Return(count) = outcome
             && !abi::syscall::is_error_status(count)
         {

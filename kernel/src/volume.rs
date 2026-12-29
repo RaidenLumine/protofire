@@ -1022,6 +1022,7 @@ pub fn read_greeting_through_syscall() -> bool {
         path: Some(BOOT_VOLUME_PATH),
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
     // Through the installed registry, not a table this function was handed.
@@ -1044,6 +1045,7 @@ pub fn read_greeting_through_syscall() -> bool {
         path: None,
         second_path: None,
         buffer: Some(&mut buffer),
+        read_buffer: None,
         second_buffer: None,
     };
     let read_ok = match crate::syscall::serve(&mut arguments) {

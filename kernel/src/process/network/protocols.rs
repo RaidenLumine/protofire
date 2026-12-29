@@ -35,13 +35,17 @@ pub(super) fn serve_protocols(
             )));
         }
         let mut context = crate::process::caller_context(number, call.arguments);
-        // SAFETY: the range is inside the user window and not empty, which
-        // `user_range` checked, and the pages behind it are mapped in the
-        // calling task's own root.  The send reads the
-        // buffer and the receive writes it, each inside the length checked
-        // above.
-        let buffer = unsafe { core::slice::from_raw_parts_mut(buffer as *mut u8, length) };
-        let outcome = through_registry(&mut context, None, None, Some(buffer));
+        let outcome = if is_write {
+            // SAFETY: the range passed `prepare_user_write` above, so every
+            // page is writable in the calling task's own root.
+            let buffer = unsafe { core::slice::from_raw_parts_mut(buffer as *mut u8, length) };
+            through_registry(&mut context, None, None, Some(buffer))
+        } else {
+            // SAFETY: the range passed `user_range(..., false)` above, and the
+            // send handler only reads from it.
+            let buffer = unsafe { core::slice::from_raw_parts(buffer as *const u8, length) };
+            through_registry_read(&mut context, None, Some(buffer), None)
+        };
         if let CallOutcome::Return(answer) = outcome {
             let refused = abi::syscall::is_error_status(answer);
             arch::serial::write_str("protofire: process ");

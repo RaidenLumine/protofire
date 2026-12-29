@@ -256,17 +256,12 @@ pub(super) fn serve_registry(
         }
         // SAFETY: both ranges are inside the user window, which
         // `user_range` checked, and the pages behind them are mapped in the
-        // calling task's own root.  The handler reads both
-        // and writes neither.
-        // SAFETY: both ranges passed `user_range` above, which walks the
-        // calling task's own root; the handler reads the name and writes the
-        // value, each inside the length it was given.
-        let name = unsafe { core::slice::from_raw_parts_mut(name as *mut u8, name_length) };
+        // calling task's own root.  The handler reads both and writes neither.
+        let name = unsafe { core::slice::from_raw_parts(name as *const u8, name_length) };
         // SAFETY: as above; the value range was validated with the read flag.
         let value = unsafe { core::slice::from_raw_parts(value as *const u8, value_length) };
         let mut context = crate::process::caller_context(number, call.arguments);
-        let outcome =
-            through_registry_with(&mut context, Some(path), None, Some(name), Some(value));
+        let outcome = through_registry_read(&mut context, Some(path), Some(name), Some(value));
         if matches!(outcome, CallOutcome::Return(0)) {
             crate::process::diag::write_str("protofire: process ");
             crate::process::diag::write_u32(crate::scheduler::current_pid().unwrap_or(0));
@@ -378,9 +373,9 @@ pub(super) fn serve_registry(
         }
         // SAFETY: the range is inside the user window and the handler only
         // reads it.
-        let name = unsafe { core::slice::from_raw_parts_mut(name as *mut u8, name_length) };
+        let name = unsafe { core::slice::from_raw_parts(name as *const u8, name_length) };
         let mut context = crate::process::caller_context(number, call.arguments);
-        let outcome = through_registry(&mut context, Some(path), None, Some(name));
+        let outcome = through_registry_read(&mut context, Some(path), Some(name), None);
         return Some(outcome);
     }
     if number == SyscallNumber::PermissionMetadata as usize

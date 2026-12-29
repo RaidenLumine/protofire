@@ -74,6 +74,11 @@ pub struct Arguments<'a> {
     pub second_path: Option<&'a str>,
     /// The buffer `read` was given, when this is a `read`.
     pub buffer: Option<&'a mut [u8]>,
+    /// A read-only primary buffer for calls that only read user memory.
+    ///
+    /// Keeps callers that validated pages read-only from constructing `&mut [u8]`
+    /// over memory they may not mutate.
+    pub read_buffer: Option<&'a [u8]>,
     /// A second buffer, for the one call that names two of them.
     ///
     /// `SetXattr` takes a name and a value, and both are in the caller's
@@ -93,8 +98,14 @@ impl<'a> Arguments<'a> {
             path: None,
             second_path: None,
             buffer: None,
+            read_buffer: None,
             second_buffer: None,
         }
+    }
+
+    /// The primary buffer for handlers that only read from it.
+    pub fn read_slice(&self) -> Option<&[u8]> {
+        self.read_buffer.or(self.buffer.as_deref())
     }
 }
 

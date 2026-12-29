@@ -199,6 +199,7 @@ fn open_as(identity: u32) -> bool {
         path: Some(BOOT_GREETING_PATH),
         second_path: None,
         buffer: None,
+        read_buffer: None,
         second_buffer: None,
     };
 

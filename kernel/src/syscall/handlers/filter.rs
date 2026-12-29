@@ -24,7 +24,7 @@ pub fn filter_add_rule(
 ) -> Result<Dispatch> {
     require_privileged(arguments.context)?;
     validate_zeroed_args(arguments.context, 4)?;
-    let buffer = arguments.buffer.as_deref().ok_or(Error::InvalidArgument)?;
+    let buffer = arguments.read_slice().ok_or(Error::InvalidArgument)?;
     if buffer.len() != network_abi::FILTER_RULE_DEF_SIZE {
         return Err(Error::InvalidArgument);
     }

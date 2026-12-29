@@ -140,7 +140,7 @@ pub fn dccp_send(table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Res
     let id = table
         .dccp_connection(descriptor, arguments.context.caller_pid)
         .ok_or(Error::InvalidArgument)?;
-    let buffer = arguments.buffer.as_deref().ok_or(Error::InvalidArgument)?;
+    let buffer = arguments.read_slice().ok_or(Error::InvalidArgument)?;
     if buffer.len() > net::dccp::MAX_DATAGRAM {
         return Err(Error::InvalidArgument);
     }

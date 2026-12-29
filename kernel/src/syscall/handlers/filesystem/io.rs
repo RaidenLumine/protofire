@@ -207,7 +207,7 @@ pub fn write(table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Result<
     let descriptor_index = arguments.context.arg(0);
     validate_zeroed_args(arguments.context, 3)?;
 
-    let buffer = arguments.buffer.as_deref().ok_or(Error::InvalidArgument)?;
+    let buffer = arguments.read_slice().ok_or(Error::InvalidArgument)?;
     let count = table.write_at(descriptor_index, buffer, arguments.context.caller_pid)?;
     Ok(Dispatch::complete(count))
 }
