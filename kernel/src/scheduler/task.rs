@@ -635,14 +635,17 @@ impl Task {
         let donor = self.handle_senders[index];
         let rights = self.handle_rights[index];
         let last = self.handle_mailbox_len - 1;
-        // The donors and the rights shift down with the handles, so the three
-        // stay paired: a mask read beside the wrong handle would grant one
-        // handle's rights to another.
+        // The handles, the donors and the rights shift down together, so the
+        // three stay paired: a mask read beside the wrong handle would grant
+        // one handle's rights to another, and a mailbox that left its handles
+        // in place would drop the second one when the last slot is cleared.
+        // A descriptor is not `Copy`, so the handles move one slot at a time.
+        for slot in index..last {
+            self.handle_mailbox[slot] = self.handle_mailbox[slot + 1].take();
+        }
         self.handle_senders.copy_within(index + 1..last + 1, index);
         self.handle_rights.copy_within(index + 1..last + 1, index);
-        for slot in self.handle_mailbox[last..].iter_mut() {
-            *slot = None;
-        }
+        self.handle_mailbox[last] = None;
         self.handle_senders[last] = 0;
         self.handle_rights[last] = 0;
         self.handle_mailbox_len -= 1;
