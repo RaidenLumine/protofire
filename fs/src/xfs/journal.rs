@@ -107,6 +107,14 @@ pub(super) fn replay_xfs_journal(device: &Arc<dyn BlockDevice>, sb: &Superblock)
         return Err(Error::InvalidArgument);
     }
 
+    const MAX_LOG_BLOCKS: u32 = 4096;
+    const MAX_LOG_OPS: usize = 4096;
+    const MAX_BLF_MAP_SIZE: usize = 256;
+
+    let device_bytes = device
+        .block_count()
+        .checked_mul(device.block_size() as u64)
+        .ok_or(Error::InvalidArgument)?;
     let log_byte_start = sb.log_start;
     let mut applied = 0usize;
 
@@ -114,8 +122,12 @@ pub(super) fn replay_xfs_journal(device: &Arc<dyn BlockDevice>, sb: &Superblock)
     // says whether the block is a real record.
     let record_sectors = XLOG_REC_HDR_SIZE / sector_size.max(1);
     let mut offset = log_byte_start;
-    for _ in 0..sb.log_blocks {
-        if record_sectors == 0 {
+    for _ in 0..sb.log_blocks.min(MAX_LOG_BLOCKS) {
+        if record_sectors == 0
+            || offset
+                .checked_add(XLOG_REC_HDR_SIZE as u64)
+                .is_none_or(|end| end > device_bytes)
+        {
             break;
         }
         let mut header = vec![0u8; XLOG_REC_HDR_SIZE];
@@ -126,12 +138,20 @@ pub(super) fn replay_xfs_journal(device: &Arc<dyn BlockDevice>, sb: &Superblock)
             break;
         }
         let _cycle = xlog_cycle(&header, 0);
-        let num_ops = xlog_num_ops(&header, 0) as usize;
+        let num_ops = (xlog_num_ops(&header, 0) as usize).min(MAX_LOG_OPS);
 
         // The operations follow the record header, sixteen bytes each,
         // with their data after.
-        let mut op_off = offset + XLOG_REC_HDR_SIZE as u64;
+        let Some(mut op_off) = offset.checked_add(XLOG_REC_HDR_SIZE as u64) else {
+            break;
+        };
         for _ in 0..num_ops {
+            if op_off
+                .checked_add(XLOG_OP_HDR_SIZE as u64)
+                .is_none_or(|end| end > device_bytes)
+            {
+                return Err(Error::InvalidArgument);
+            }
             let mut op_header = vec![0u8; XLOG_OP_HDR_SIZE];
             read_device_bytes(device, op_off, &mut op_header)?;
 
@@ -142,44 +162,82 @@ pub(super) fn replay_xfs_journal(device: &Arc<dyn BlockDevice>, sb: &Superblock)
             if item_type == XLOG_TYPE_BUFFER && format == XFS_LI_BUF {
                 // The buffer item's format header names the target block
                 // and the bitmap of which pieces it carries.
+                let blf_off = op_off
+                    .checked_add(XLOG_OP_HDR_SIZE as u64)
+                    .ok_or(Error::InvalidArgument)?;
+                if blf_off
+                    .checked_add(XFS_BLF_HDR_SIZE as u64)
+                    .is_none_or(|end| end > device_bytes)
+                {
+                    return Err(Error::InvalidArgument);
+                }
                 let mut blf = vec![0u8; XFS_BLF_HDR_SIZE];
-                read_device_bytes(device, op_off + XLOG_OP_HDR_SIZE as u64, &mut blf)?;
+                read_device_bytes(device, blf_off, &mut blf)?;
 
                 let blkno = blf_blkno(&blf, 0);
                 let map_size = blf_map_size(&blf, 0) as usize;
                 let flags = blf_flags(&blf, 0);
+                if map_size > MAX_BLF_MAP_SIZE {
+                    return Err(Error::InvalidArgument);
+                }
 
                 // The logged data follows the format header, in
                 // `map_size` pieces of one sector each.
-                let data_off = op_off + XLOG_OP_HDR_SIZE as u64 + XFS_BLF_HDR_SIZE as u64;
-                for (i, word) in (0..map_size).enumerate() {
-                    if flags & XFS_BLF_TAIL != 0 && i >= map_size {
-                        break;
+                let data_off = blf_off
+                    .checked_add(XFS_BLF_HDR_SIZE as u64)
+                    .ok_or(Error::InvalidArgument)?;
+                for i in 0..map_size {
+                    let piece_off = (i as u64)
+                        .checked_mul(sector_size as u64)
+                        .and_then(|delta| data_off.checked_add(delta))
+                        .ok_or(Error::InvalidArgument)?;
+                    if piece_off
+                        .checked_add(sector_size as u64)
+                        .is_none_or(|end| end > device_bytes)
+                    {
+                        return Err(Error::InvalidArgument);
                     }
-                    let _ = word;
                     let mut piece = vec![0u8; sector_size];
-                    read_device_bytes(
-                        device,
-                        data_off + (i as u64 * sector_size as u64),
-                        &mut piece,
-                    )?;
+                    read_device_bytes(device, piece_off, &mut piece)?;
                     // The piece lands at `blkno + i`, the block the log
                     // says this piece belongs to.
-                    let target = blkno as u64 * sb.sector_size as u64 + (i * sector_size) as u64;
+                    let target = (blkno as u64)
+                        .checked_mul(sb.sector_size as u64)
+                        .and_then(|base| {
+                            (i as u64)
+                                .checked_mul(sector_size as u64)
+                                .and_then(|delta| base.checked_add(delta))
+                        })
+                        .ok_or(Error::InvalidArgument)?;
+                    if target
+                        .checked_add(sector_size as u64)
+                        .is_none_or(|end| end > device_bytes)
+                    {
+                        return Err(Error::InvalidArgument);
+                    }
                     write_device_bytes(device, target, &piece)?;
                     applied += 1;
-                    if XFS_BLF_INODE_BUF != 0 {
-                        // Inode buffers are replayed the same way; the
-                        // flag is recorded and the write already happened.
+                    if flags & XFS_BLF_INODE_BUF != 0 {
+                        // Inode buffers are replayed as a single piece.
                         break;
                     }
                 }
             }
 
-            op_off += XLOG_OP_HDR_SIZE as u64 + length.max(1) as u64;
+            let step = (XLOG_OP_HDR_SIZE as u64)
+                .checked_add(length.max(1) as u64)
+                .ok_or(Error::InvalidArgument)?;
+            op_off = op_off.checked_add(step).ok_or(Error::InvalidArgument)?;
         }
 
-        offset += (record_sectors as u64 * sector_size as u64).max(XLOG_REC_HDR_SIZE as u64);
+        let record_step = (record_sectors as u64)
+            .checked_mul(sector_size as u64)
+            .map(|n| n.max(XLOG_REC_HDR_SIZE as u64))
+            .ok_or(Error::InvalidArgument)?;
+        offset = match offset.checked_add(record_step) {
+            Some(next) => next,
+            None => break,
+        };
     }
 
     Ok(applied > 0)

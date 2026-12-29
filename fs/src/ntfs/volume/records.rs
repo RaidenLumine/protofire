@@ -168,6 +168,10 @@ impl NtfsFs {
         if list.data_runs_offset.is_none() {
             return Ok(fs::parse_attribute_list(&list.content));
         }
+        const MAX_ATTR_LIST_BYTES: u32 = 4 * 1024 * 1024;
+        if list.data_size > MAX_ATTR_LIST_BYTES {
+            return Err(Error::InvalidArgument);
+        }
         let info = self.info.lock();
         let mut value = alloc::vec![0u8; list.data_size as usize];
         fs::read_from_runs(

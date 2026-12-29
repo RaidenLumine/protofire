@@ -599,17 +599,24 @@ impl Iso9660Volume {
             if area.has_extension_reference {
                 true
             } else if let Some(continuation) = area.continuation {
-                let mut bytes = vec![0u8; continuation.length as usize];
-                allocate::read_extent_bytes(
-                    &*self.device,
-                    self.block_size,
-                    continuation.block,
-                    continuation.offset + continuation.length,
-                    continuation.offset as u64,
-                    &mut bytes,
-                )
-                .is_ok()
-                    && SystemUse::parse(&bytes).has_extension_reference
+                const MAX_SUSP_CONTINUATION: u32 = 1024 * 1024;
+                if continuation.length > MAX_SUSP_CONTINUATION {
+                    false
+                } else if let Some(end) = continuation.offset.checked_add(continuation.length) {
+                    let mut bytes = vec![0u8; continuation.length as usize];
+                    allocate::read_extent_bytes(
+                        &*self.device,
+                        self.block_size,
+                        continuation.block,
+                        end,
+                        continuation.offset as u64,
+                        &mut bytes,
+                    )
+                    .is_ok()
+                        && SystemUse::parse(&bytes).has_extension_reference
+                } else {
+                    false
+                }
             } else {
                 false
             }

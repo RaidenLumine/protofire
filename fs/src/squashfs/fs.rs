@@ -152,7 +152,10 @@ pub fn read_file(
     }
 
     let block_size = sb.block_size.max(1) as u64;
-    let want_end = (offset + buffer.len() as u64).min(file.file_size);
+    let want_end = offset
+        .checked_add(buffer.len() as u64)
+        .ok_or(Error::InvalidArgument)?
+        .min(file.file_size);
     let want = (want_end - offset) as usize;
     let mut written = 0usize;
 
@@ -162,15 +165,24 @@ pub fn read_file(
     for (index, &size_word) in file.block_list.iter().enumerate() {
         // Where this block's bytes sit in the file, and what the read
         // wants from them.
-        let file_start = index as u64 * block_size;
-        let file_end = file_start + block_size;
+        let file_start = (index as u64)
+            .checked_mul(block_size)
+            .ok_or(Error::InvalidArgument)?;
+        let file_end = file_start
+            .checked_add(block_size)
+            .ok_or(Error::InvalidArgument)?;
+        let block_bytes = (size_word & BLOCK_SIZE_MASK) as u64;
         if want_end <= file_start || offset >= file_end {
-            disk_at += (size_word & BLOCK_SIZE_MASK) as u64;
+            disk_at = disk_at
+                .checked_add(block_bytes)
+                .ok_or(Error::InvalidArgument)?;
             continue;
         }
         let mut out = vec![0u8; sb.block_size.max(1) as usize];
         let got = read_one_block(device, sb, disk_at, size_word, &mut out)?;
-        disk_at += (size_word & BLOCK_SIZE_MASK) as u64;
+        disk_at = disk_at
+            .checked_add(block_bytes)
+            .ok_or(Error::InvalidArgument)?;
 
         // The block's own extent: a stored or compressed block never
         // decompresses past the block size, and the file's last full block
@@ -200,14 +212,17 @@ pub fn read_file(
             let got = read_one_block(device, sb, fragment.start_block, fragment.size, &mut block)?;
             let usable = got.min(METADATA_SIZE as usize);
             let from = (fragment_offset as usize).min(usable);
-            let to = (from + tail_len).min(usable);
+            let to = from
+                .checked_add(tail_len)
+                .ok_or(Error::InvalidArgument)?
+                .min(usable);
             if to <= from {
                 return Err(Error::InvalidArgument);
             }
             let slice_from = (offset.max(tail_start) - tail_start) as usize;
             let slice_to = (want_end.max(tail_start) - tail_start) as usize;
-            let lo = from + slice_from;
-            let hi = from + slice_to;
+            let lo = from.checked_add(slice_from).ok_or(Error::InvalidArgument)?;
+            let hi = from.checked_add(slice_to).ok_or(Error::InvalidArgument)?;
             if lo > hi || hi > to {
                 return Err(Error::InvalidArgument);
             }

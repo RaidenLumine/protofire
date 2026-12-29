@@ -179,9 +179,10 @@ impl ExfatBootRegion {
         if cluster_count < 2 {
             return Err(Error::InvalidArgument);
         }
-        if root_dir_cluster < FIRST_DATA_CLUSTER
-            || root_dir_cluster >= FIRST_DATA_CLUSTER + cluster_count
-        {
+        let end_cluster = FIRST_DATA_CLUSTER
+            .checked_add(cluster_count)
+            .ok_or(Error::InvalidArgument)?;
+        if root_dir_cluster < FIRST_DATA_CLUSTER || root_dir_cluster >= end_cluster {
             return Err(Error::InvalidArgument);
         }
 

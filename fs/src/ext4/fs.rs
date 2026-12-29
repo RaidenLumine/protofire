@@ -348,7 +348,7 @@ impl Ext4Fs {
         let bg_size_per_entry = sb.desc_size;
         let entries_per_block = block_size / bg_size_per_entry;
         let bg_table_blocks = num_groups.div_ceil(entries_per_block);
-        let mut entries = Vec::with_capacity(num_groups);
+        let mut entries = Vec::with_capacity(num_groups.min(4096));
 
         for block_idx in 0..bg_table_blocks {
             let ext4_block = first_bg_block + block_idx as u64;

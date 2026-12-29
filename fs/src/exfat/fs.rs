@@ -181,7 +181,10 @@ impl ExfatFs {
             if cluster >= 0xFFFF_FFF8 {
                 break;
             }
-            if cluster >= FIRST_DATA_CLUSTER + self.boot.cluster_count {
+            let Some(end_cluster) = FIRST_DATA_CLUSTER.checked_add(self.boot.cluster_count) else {
+                break;
+            };
+            if cluster >= end_cluster {
                 break;
             }
             chain.push(cluster);
@@ -189,7 +192,7 @@ impl ExfatFs {
             if next == FAT32_EOC || next == cluster {
                 break;
             }
-            if next < FIRST_DATA_CLUSTER || next >= FIRST_DATA_CLUSTER + self.boot.cluster_count {
+            if next < FIRST_DATA_CLUSTER || next >= end_cluster {
                 break;
             }
             cluster = next;
@@ -201,7 +204,14 @@ impl ExfatFs {
     pub(super) fn read_cluster_chain_data(&mut self, start_cluster: u32) -> Result<Vec<u8>> {
         let chain = self.walk_cluster_chain(start_cluster)?;
         let cluster_size = self.boot.cluster_size_bytes as usize;
-        let mut data = vec![0u8; chain.len() * cluster_size];
+        let total = chain
+            .len()
+            .checked_mul(cluster_size)
+            .ok_or(Error::InvalidArgument)?;
+        if total > 64 * 1024 * 1024 {
+            return Err(Error::InvalidArgument);
+        }
+        let mut data = vec![0u8; total];
 
         for (i, &cluster) in chain.iter().enumerate() {
             let lba = self.boot.cluster_to_lba(cluster);
@@ -225,6 +235,9 @@ impl ExfatFs {
         start_cluster: u32,
         byte_count: u64,
     ) -> Result<Vec<u8>> {
+        if byte_count > 64 * 1024 * 1024 {
+            return Err(Error::InvalidArgument);
+        }
         let lba = self.boot.cluster_to_lba(start_cluster);
         let sectors = byte_count.div_ceil(BLOCK_SIZE as u64);
         let mut data = vec![0u8; byte_count as usize];

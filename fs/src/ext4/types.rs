@@ -139,9 +139,12 @@ pub(super) struct Ext4Superblock {
 }
 
 impl Ext4Superblock {
-    /// The block size in bytes: `1024 << log_block_size`.
+    /// The block size in bytes: `1024 << log_block_size` (0 if out of range).
     pub(super) fn block_size(&self) -> usize {
-        (1024usize) << self.log_block_size
+        if self.log_block_size > 16 {
+            return 0;
+        }
+        1024usize << self.log_block_size
     }
 
     /// How many block groups the volume has.

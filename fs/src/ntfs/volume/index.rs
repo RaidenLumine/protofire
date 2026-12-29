@@ -122,13 +122,19 @@ impl NtfsFs {
         // blocks that are not there.  That case was originally left open;
         // the answer is the stream's own, refuse it, rather than misread it.
         refuse_a_stream_this_driver_cannot_read(allocation)?;
+        if info.index_block_size < 8 || info.index_block_size > 1024 * 1024 {
+            return Err(Error::InvalidArgument);
+        }
+        let offset = vcn
+            .checked_mul(info.cluster_size as u64)
+            .ok_or(Error::InvalidArgument)?;
         let mut block = alloc::vec![0u8; info.index_block_size as usize];
         fs::read_from_runs(
             &self.device,
             &info,
             &allocation.data_runs,
             allocation.data_size as u64,
-            vcn * info.cluster_size as u64,
+            offset,
             &mut block,
         )?;
 

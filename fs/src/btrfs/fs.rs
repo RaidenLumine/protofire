@@ -1130,6 +1130,10 @@ pub fn read_file(
         } else if ext.compression == 3 {
             // ZSTD compressed: read entire compressed extent, decompress into
             // scratch.
+            const MAX_ZSTD_EXTENT_BYTES: u64 = 16 * 1024 * 1024;
+            if ext.disk_num_bytes > MAX_ZSTD_EXTENT_BYTES || ext.ram_bytes > MAX_ZSTD_EXTENT_BYTES {
+                return Err(Error::InvalidArgument);
+            }
             let disk_size = ext.disk_num_bytes as usize;
             scratch.resize(disk_size, 0u8);
             // The compressed blob starts at the logical address
@@ -1149,9 +1153,12 @@ pub fn read_file(
 
             // Copy the requested segment from the decompressed data.
             let seg_in_ext = (seg_start - ext_start) as usize;
-            if seg_in_ext + seg_len <= written {
+            let seg_end = seg_in_ext
+                .checked_add(seg_len)
+                .ok_or(Error::InvalidArgument)?;
+            if seg_end <= written {
                 buffer[dest_off..dest_off + seg_len]
-                    .copy_from_slice(&decompressed[seg_in_ext..seg_in_ext + seg_len]);
+                    .copy_from_slice(&decompressed[seg_in_ext..seg_end]);
             } else {
                 return Err(Error::InvalidArgument);
             }

@@ -187,8 +187,9 @@ impl FatFs {
                 let fat_offset = cluster as u64 * 2;
                 let fat_lba = self.geom.fat_start_lba + fat_offset / BLOCK_SIZE as u64;
                 let offset_in_block = (fat_offset % BLOCK_SIZE as u64) as usize;
-
-                for &lba in &[fat_lba, fat_lba + self.geom.sectors_per_fat as u64] {
+                let fats = if self.geom.num_fats > 1 { 2 } else { 1 };
+                for fat in 0..fats {
+                    let lba = fat_lba + fat * self.geom.sectors_per_fat as u64;
                     self.read_block(lba)?;
                     self.block_buf[offset_in_block] = value as u8;
                     self.block_buf[offset_in_block + 1] = (value >> 8) as u8;
@@ -199,8 +200,9 @@ impl FatFs {
                 let fat_offset = cluster as u64 * 4;
                 let fat_lba = self.geom.fat_start_lba + fat_offset / BLOCK_SIZE as u64;
                 let offset_in_block = (fat_offset % BLOCK_SIZE as u64) as usize;
-
-                for &lba in &[fat_lba, fat_lba + self.geom.sectors_per_fat as u64] {
+                let fats = if self.geom.num_fats > 1 { 2 } else { 1 };
+                for fat in 0..fats {
+                    let lba = fat_lba + fat * self.geom.sectors_per_fat as u64;
                     self.read_block(lba)?;
                     self.block_buf[offset_in_block] = value as u8;
                     self.block_buf[offset_in_block + 1] = (value >> 8) as u8;
@@ -248,7 +250,10 @@ impl FatFs {
             return Ok(());
         }
         let mut count: u32 = 0;
-        for cluster in FIRST_DATA_CLUSTER..FIRST_DATA_CLUSTER + self.geom.data_cluster_count {
+        let end_cluster = FIRST_DATA_CLUSTER
+            .checked_add(self.geom.data_cluster_count)
+            .ok_or(Error::InvalidArgument)?;
+        for cluster in FIRST_DATA_CLUSTER..end_cluster {
             if self.read_fat_entry(cluster)? == 0x0000_0000 {
                 count += 1;
             }
@@ -389,7 +394,14 @@ impl FatFs {
     pub(super) fn read_cluster_chain_data(&mut self, start_cluster: u32) -> Result<Vec<u8>> {
         let chain = self.walk_cluster_chain(start_cluster)?;
         let cluster_size = self.geom.cluster_size_bytes as usize;
-        let mut data = vec![0u8; chain.len() * cluster_size];
+        let total = chain
+            .len()
+            .checked_mul(cluster_size)
+            .ok_or(Error::InvalidArgument)?;
+        if total > 64 * 1024 * 1024 {
+            return Err(Error::InvalidArgument);
+        }
+        let mut data = vec![0u8; total];
 
         for (i, &cluster) in chain.iter().enumerate() {
             let lba = self.geom.cluster_to_lba(cluster);
