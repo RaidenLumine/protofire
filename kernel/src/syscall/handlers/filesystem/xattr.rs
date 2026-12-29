@@ -33,8 +33,15 @@ pub fn set_xattr(table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Res
     if value.len() > fs_abi::XATTR_VALUE_MAX {
         return Err(Error::InvalidArgument);
     }
-    let namespace = table.namespace().ok_or(Error::NotFound)?;
     let resolved = table.resolve_at(fs_abi::AT_FDCWD, path, arguments.context.caller_pid)?;
+    authorize_xattr(
+        table,
+        arguments.context,
+        &resolved,
+        fs_abi::ACCESS_WRITE_BIT,
+        true,
+    )?;
+    let namespace = table.namespace().ok_or(Error::NotFound)?;
     let (filesystem, relative) = namespace.resolve(&resolved)?;
     filesystem.set_xattr(&relative, name, value)?;
     Ok(Dispatch::complete(0))
@@ -65,8 +72,15 @@ pub fn get_xattr(table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Res
         .as_deref_mut()
         .ok_or(Error::InvalidArgument)?;
 
-    let namespace = table.namespace().ok_or(Error::NotFound)?;
     let resolved = table.resolve_at(fs_abi::AT_FDCWD, path, arguments.context.caller_pid)?;
+    authorize_xattr(
+        table,
+        arguments.context,
+        &resolved,
+        fs_abi::ACCESS_READ_BIT,
+        false,
+    )?;
+    let namespace = table.namespace().ok_or(Error::NotFound)?;
     let (filesystem, relative) = namespace.resolve(&resolved)?;
     let value = filesystem
         .get_xattr(&relative, name)?
@@ -101,8 +115,15 @@ pub fn list_xattr(table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Re
         .as_deref_mut()
         .ok_or(Error::InvalidArgument)?;
 
-    let namespace = table.namespace().ok_or(Error::NotFound)?;
     let resolved = table.resolve_at(fs_abi::AT_FDCWD, path, arguments.context.caller_pid)?;
+    authorize_xattr(
+        table,
+        arguments.context,
+        &resolved,
+        fs_abi::ACCESS_READ_BIT,
+        false,
+    )?;
+    let namespace = table.namespace().ok_or(Error::NotFound)?;
     let (filesystem, relative) = namespace.resolve(&resolved)?;
     let entries = filesystem.list_xattrs(&relative)?;
 
@@ -148,9 +169,50 @@ pub fn remove_xattr(table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> 
     if name.is_empty() || name.len() > fs_abi::XATTR_NAME_MAX {
         return Err(Error::InvalidArgument);
     }
-    let namespace = table.namespace().ok_or(Error::NotFound)?;
     let resolved = table.resolve_at(fs_abi::AT_FDCWD, path, arguments.context.caller_pid)?;
+    authorize_xattr(
+        table,
+        arguments.context,
+        &resolved,
+        fs_abi::ACCESS_WRITE_BIT,
+        true,
+    )?;
+    let namespace = table.namespace().ok_or(Error::NotFound)?;
     let (filesystem, relative) = namespace.resolve(&resolved)?;
     filesystem.remove_xattr(&relative, name)?;
     Ok(Dispatch::complete(0))
+}
+
+/// Authorize an extended-attribute call against the target path.
+///
+/// Reading attributes is a read of the file and writing them is a write of
+/// it, so both the MAC check and the file's own mode bits apply before the
+/// filesystem is asked.  The write half also goes through the mount and zone
+/// check, which refuses a read-only volume even for an otherwise allowed
+/// caller.
+fn authorize_xattr(
+    table: &SyscallTable,
+    context: &SyscallContext,
+    resolved: &str,
+    required: u16,
+    write: bool,
+) -> Result<()> {
+    let token = crate::process::caller_token(context);
+    if write {
+        mac_write_checked(table, context, resolved)?;
+    } else {
+        mac::check_file(
+            token.mac_type(),
+            resolved,
+            mac::MAC_CLASS_FILE,
+            mac::MAC_PERM_READ,
+            0,
+        )?;
+    }
+    let namespace = table.namespace().ok_or(Error::NotFound)?;
+    let metadata = namespace.lookup(resolved)?.metadata()?;
+    if !metadata.security.grants_access(required, token) {
+        return Err(Error::PermissionDenied);
+    }
+    Ok(())
 }

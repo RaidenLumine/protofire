@@ -152,3 +152,42 @@ pub(super) fn write_allowed_by_mount(table: &SyscallTable, path: &str) -> Result
         _ => Ok(()),
     }
 }
+
+/// Refuse a path change whose parent directory the caller may not write.
+///
+/// The MAC check and the mount's read-only flag say what the policy allows;
+/// the directory's own mode bits say whether this caller may add, remove or
+/// rename entries in it.  Both are asked: a file created inside a directory
+/// is a write to that directory even when the file itself did not exist yet.
+pub(super) fn parent_directory_write_checked(
+    table: &SyscallTable,
+    context: &SyscallContext,
+    resolved: &str,
+) -> Result<()> {
+    let parent = match resolved.rfind('/') {
+        Some(0) | None => "/",
+        Some(index) => &resolved[..index],
+    };
+    let namespace = table.namespace().ok_or(Error::NotFound)?;
+    let node = match namespace.lookup(parent) {
+        Ok(node) => node,
+        // A mount point's own root is not a directory entry in the filesystem
+        // below it, so a lookup of the mount path answers `NotFound` while
+        // the operation itself may still succeed.  A truly absent parent is
+        // refused by the filesystem's own call, which is the answer the caller
+        // would have received anyway.
+        Err(Error::NotFound) => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let metadata = node.metadata()?;
+    if metadata.kind != fs::types::NodeKind::Directory {
+        return Err(Error::InvalidArgument);
+    }
+    if !metadata.security.grants_access(
+        fs_abi::ACCESS_WRITE_BIT | fs_abi::ACCESS_EXECUTE_BIT,
+        crate::process::caller_token(context),
+    ) {
+        return Err(Error::PermissionDenied);
+    }
+    Ok(())
+}

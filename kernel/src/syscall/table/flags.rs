@@ -158,6 +158,17 @@ impl SyscallTable {
         caller: Option<u32>,
     ) -> Result<()> {
         let descriptor_index = self.slot_of(descriptor_index, caller)?;
+        if self
+            .descriptors
+            .get(descriptor_index)
+            .and_then(|slot| slot.as_ref())
+            .is_none()
+        {
+            return Err(Error::InvalidArgument);
+        }
+        if self.descriptor_rights[descriptor_index] & rights::HANDLE_RIGHT_WRITE == 0 {
+            return Err(Error::PermissionDenied);
+        }
         let descriptor = self
             .descriptors
             .get(descriptor_index)

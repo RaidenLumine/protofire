@@ -1109,6 +1109,60 @@ mod tests {
             decode(SyscallNumber::SendSignal, [3, 9, 0, 1, 0, 0], &memory),
             Err(Error::InvalidArgument)
         );
+        let Entry::Typed { decode, .. } = entry(SyscallNumber::SetSignalHandler) else {
+            panic!("not typed");
+        };
+        assert_eq!(
+            decode(
+                SyscallNumber::SetSignalHandler,
+                [10, 1, 0x10, 0, 0, 0],
+                &memory
+            ),
+            Err(Error::InvalidArgument),
+            "a handler outside the user window is refused"
+        );
+        assert_eq!(
+            decode(
+                SyscallNumber::SetSignalHandler,
+                [10, 1, 0x2000, 0, 0, 0],
+                &memory
+            ),
+            Ok(Request::SetSignalHandler {
+                signal: 10,
+                action: 1,
+                handler: 0x2000,
+            })
+        );
+        let Entry::Typed { decode, .. } = entry(SyscallNumber::InstallExceptionHandler) else {
+            panic!("not typed");
+        };
+        assert_eq!(
+            decode(
+                SyscallNumber::InstallExceptionHandler,
+                [0x10, 0, 0, 0, 0, 0],
+                &memory
+            ),
+            Err(Error::InvalidArgument)
+        );
+        assert_eq!(
+            decode(
+                SyscallNumber::InstallExceptionHandler,
+                [0x2000, 0, 0, 0, 0, 0],
+                &memory
+            ),
+            Ok(Request::InstallExceptionHandler { address: 0x2000 })
+        );
+        let Entry::Typed { decode, .. } = entry(SyscallNumber::ReturnFromException) else {
+            panic!("not typed");
+        };
+        assert_eq!(
+            decode(
+                SyscallNumber::ReturnFromException,
+                [0x10, 0, 0, 0, 0, 0],
+                &memory
+            ),
+            Err(Error::InvalidArgument)
+        );
     }
 
     /// The typed executor writes its records through the execution context

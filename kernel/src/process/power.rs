@@ -146,6 +146,9 @@ fn cpufreq_range() -> CallOutcome {
 /// would be a promise the emit path never keeps.
 #[cfg(target_os = "none")]
 fn audit_set_enable(call: arch::CallFrame) -> CallOutcome {
+    if !crate::process::privileged() {
+        return CallOutcome::Return(abi::syscall::encode_error(Error::PermissionDenied));
+    }
     let mask = call.arguments[0] as u64;
     if mask & !audit::types::AUDIT_ENABLE_ALL != 0 {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
@@ -181,6 +184,9 @@ pub(crate) fn audit_snapshot(out: &mut [audit::AuditRecord]) -> usize {
 /// again, which is a log a caller cannot make progress through.
 #[cfg(target_os = "none")]
 fn audit_read_log(call: arch::CallFrame) -> CallOutcome {
+    if !crate::process::privileged() {
+        return CallOutcome::Return(abi::syscall::encode_error(Error::PermissionDenied));
+    }
     let buffer = call.arguments[0];
     let length = call.arguments[1];
     let record_size = core::mem::size_of::<audit::AuditRecord>();
@@ -246,6 +252,9 @@ pub(crate) fn record_bytes(record: &audit::AuditRecord) -> [u8; 256] {
 /// than a refusal here where the caller can see it.
 #[cfg(target_os = "none")]
 fn set_path_type(call: arch::CallFrame) -> CallOutcome {
+    if !crate::process::privileged() {
+        return CallOutcome::Return(abi::syscall::encode_error(Error::PermissionDenied));
+    }
     let address = call.arguments[0];
     let length = call.arguments[1];
     let label = call.arguments[2] as security::mac::MacType;

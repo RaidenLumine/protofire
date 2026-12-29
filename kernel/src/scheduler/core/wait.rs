@@ -362,26 +362,43 @@ impl Scheduler {
         signal: usize,
         payload: usize,
     ) -> Result<(), abi::Error> {
+        // The sender is identified by its task, when one carries the number.
+        // A kernel-internal caller with no task is allowed, which is the same
+        // reading the mode checks give a context with no process.  A sender
+        // with a task may signal only its own user, unless it is root.
+        let sender_uid = self
+            .tasks
+            .iter()
+            .find(|task| task.pid == sender_pid && task.tid == task.pid)
+            .or_else(|| self.tasks.iter().find(|task| task.pid == sender_pid))
+            .map(|task| task.user_id);
+        let may_signal = |target_uid: u32| {
+            sender_uid.is_none_or(|uid| uid == security::token::ROOT_USER_ID || uid == target_uid)
+        };
         // `SIGKILL` is the one signal whose action is termination: it ends
         // the whole process and every thread of it, does not queue a record,
         // and is not subject to the ring's room or the target's mask.  A
         // process with no unfinished task is already gone, so a send to it is
         // `NotFound` rather than a record nobody will read.
         if signal == abi::process::SIGKILL {
-            let mut found = false;
+            let target_uid = self
+                .tasks
+                .iter()
+                .find(|task| task.pid == pid && task.state != State::Finished && !task.exiting)
+                .map(|task| task.user_id)
+                .ok_or(abi::Error::NotFound)?;
+            if !may_signal(target_uid) {
+                return Err(abi::Error::PermissionDenied);
+            }
             for task in &mut self.tasks {
                 if task.pid != pid || task.state == State::Finished || task.exiting {
                     continue;
                 }
-                found = true;
                 task.termination = Some(abi::process::PROCESS_TERMINATED_STATUS);
-                if task.state != State::Runnable {
+                if task.state != State::Runnable && !matches!(task.state, State::Starting) {
                     task.state = State::Runnable;
                 }
                 task.wait_reason = WaitReason::None;
-            }
-            if !found {
-                return Err(abi::Error::NotFound);
             }
             self.wake_blocked();
             self.wake_other_cpus_after_send();
@@ -397,6 +414,9 @@ impl Scheduler {
             .iter_mut()
             .find(|task| task.pid == pid && task.tid == task.pid)
             .ok_or(abi::Error::NotFound)?;
+        if !may_signal(target.user_id) {
+            return Err(abi::Error::PermissionDenied);
+        }
         // A signal with an installed handler, and unblocked, is **delivered**
         // rather than queued: the target's context is redirected at its next
         // install, which is the POSIX reading of "a handled signal does not

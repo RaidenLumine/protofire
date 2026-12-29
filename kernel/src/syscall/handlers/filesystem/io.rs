@@ -109,6 +109,9 @@ fn open_resolved(
         // the table could not resolve, is the lookup's own, and creating on
         // top of it would report a success the filesystem never granted.
         Err(Error::NotFound) if flags & fs_abi::OPEN_FLAG_CREATE != 0 => {
+            // Creating the entry is a write to its parent directory, whose
+            // mode bits are checked before the filesystem is asked.
+            parent_directory_write_checked(table, context, resolved)?;
             let (filesystem, relative) = namespace.resolve(resolved)?;
             filesystem.create_file(&relative)?;
             (namespace.lookup(resolved)?, true)

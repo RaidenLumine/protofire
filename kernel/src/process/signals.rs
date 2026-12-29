@@ -27,11 +27,23 @@ pub(crate) fn decode_signals(
 ) -> Result<Request, Error> {
     use SyscallNumber::*;
     match number {
-        InstallExceptionHandler => Ok(Request::InstallExceptionHandler { address: args[0] }),
-        ReturnFromException => Ok(Request::ReturnFromException {
-            resume: args[0],
-            value: args[1],
-        }),
+        InstallExceptionHandler => {
+            let address = args[0];
+            if address != 0 && !memory.in_window(address, 1) {
+                return Err(Error::InvalidArgument);
+            }
+            Ok(Request::InstallExceptionHandler { address })
+        }
+        ReturnFromException => {
+            let resume = args[0];
+            if !memory.in_window(resume, 1) {
+                return Err(Error::InvalidArgument);
+            }
+            Ok(Request::ReturnFromException {
+                resume,
+                value: args[1],
+            })
+        }
         SendSignal => {
             let signal = args[1];
             if !abi::process::is_valid_process_signal(signal)
@@ -94,7 +106,7 @@ pub(crate) fn decode_signals(
                     .is_err()
                 || !abi::process::is_valid_process_signal(signal)
                 || signal == abi::process::SIGKILL
-                || (action == 1 && handler == 0)
+                || (action == 1 && (handler == 0 || !memory.in_window(handler, 1)))
             {
                 return Err(Error::InvalidArgument);
             }
@@ -104,7 +116,13 @@ pub(crate) fn decode_signals(
                 handler,
             })
         }
-        SigReturn => Ok(Request::SigReturn { resume: args[0] }),
+        SigReturn => {
+            let resume = args[0];
+            if !memory.in_window(resume, 1) {
+                return Err(Error::InvalidArgument);
+            }
+            Ok(Request::SigReturn { resume })
+        }
         _ => Err(Error::NotImplemented),
     }
 }

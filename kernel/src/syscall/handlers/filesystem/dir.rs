@@ -36,8 +36,9 @@ fn create_dir_resolved(
     resolved: &str,
 ) -> Result<Dispatch> {
     // A creation is a write: the same permission the open-with-create asks
-    // for, asked of the same policy.
+    // for, asked of the same policy, plus the parent directory's mode bits.
     mac_write_checked(table, context, resolved)?;
+    parent_directory_write_checked(table, context, resolved)?;
 
     let namespace = table.namespace().ok_or(Error::NotFound)?;
     let (filesystem, relative) = namespace.resolve(resolved)?;
@@ -76,6 +77,7 @@ fn remove_path_resolved(
     resolved: &str,
 ) -> Result<Dispatch> {
     mac_write_checked(table, context, resolved)?;
+    parent_directory_write_checked(table, context, resolved)?;
 
     let namespace = table.namespace().ok_or(Error::NotFound)?;
     let (filesystem, relative) = namespace.resolve(resolved)?;
@@ -126,6 +128,8 @@ fn rename_resolved(
 ) -> Result<Dispatch> {
     mac_write_checked(table, context, old_resolved)?;
     mac_write_checked(table, context, new_resolved)?;
+    parent_directory_write_checked(table, context, old_resolved)?;
+    parent_directory_write_checked(table, context, new_resolved)?;
 
     let namespace = table.namespace().ok_or(Error::NotFound)?;
     let (old_filesystem, old_relative) = namespace.resolve(old_resolved)?;

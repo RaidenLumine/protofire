@@ -230,6 +230,10 @@ impl SyscallTable {
             .take()
             .ok_or(Error::InvalidArgument)?;
         self.clear_number(caller, number);
+        // Flags and rights belong to the slot's occupant, not to the slot:
+        // the move takes the descriptor and leaves nothing of its mask behind.
+        self.descriptor_flags[slot] = 0;
+        self.descriptor_rights[slot] = 0;
         Ok(taken)
     }
 

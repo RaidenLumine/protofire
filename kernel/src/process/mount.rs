@@ -105,24 +105,31 @@ fn list(call: arch::CallFrame) -> CallOutcome {
     // SAFETY: the range was admitted writable above, and `count` records fit
     // inside `length` by the division that produced it.
     let destination = unsafe { core::slice::from_raw_parts_mut(buffer as *mut u8, length) };
+    // The ABI struct has alignment padding between its last byte string and
+    // its `u64` fields.  Build the record's bytes through the ABI's own field
+    // offsets and copy the whole struct image, padding included, rather than
+    // concatenating the slices and losing the three bytes the compiler put
+    // before `flags`.
+    let path_at = core::mem::offset_of!(fs_abi::MountInfoRecord, path);
+    let fs_name_at = core::mem::offset_of!(fs_abi::MountInfoRecord, fs_name);
+    let device_at = core::mem::offset_of!(fs_abi::MountInfoRecord, device);
+    let flags_at = core::mem::offset_of!(fs_abi::MountInfoRecord, flags);
+    let reserved_at = core::mem::offset_of!(fs_abi::MountInfoRecord, reserved);
     for (index, mount) in mounts.iter().take(count).enumerate() {
         let mut record = fs_abi::MountInfoRecord::default();
         fill_field(&mut record.path, &mount.path);
         fill_field(&mut record.fs_name, &mount.fs_name);
         fill_field(&mut record.device, &mount.device);
+        let mut bytes = [0u8; core::mem::size_of::<fs_abi::MountInfoRecord>()];
+        bytes[path_at..path_at + record.path.len()].copy_from_slice(&record.path);
+        bytes[fs_name_at..fs_name_at + record.fs_name.len()].copy_from_slice(&record.fs_name);
+        bytes[device_at..device_at + record.device.len()].copy_from_slice(&record.device);
+        bytes[flags_at..flags_at + core::mem::size_of::<u64>()]
+            .copy_from_slice(&record.flags.to_le_bytes());
+        bytes[reserved_at..reserved_at + core::mem::size_of::<u64>()]
+            .copy_from_slice(&record.reserved.to_le_bytes());
         let at = index * record_size;
-        let words = [
-            record.path.as_slice(),
-            record.fs_name.as_slice(),
-            record.device.as_slice(),
-            &record.flags.to_le_bytes(),
-            &record.reserved.to_le_bytes(),
-        ];
-        let mut offset = at;
-        for bytes in words {
-            destination[offset..offset + bytes.len()].copy_from_slice(bytes);
-            offset += bytes.len();
-        }
+        destination[at..at + record_size].copy_from_slice(&bytes);
     }
     crate::process::diag::write_str("protofire: listed ");
     crate::process::diag::write_u32(count as u32);
@@ -158,6 +165,9 @@ fn mount(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
     let _ = caller;
     use abi::syscall::encode_error;
 
+    if !crate::process::privileged() {
+        return CallOutcome::Return(encode_error(Error::PermissionDenied));
+    }
     let flags = call.arguments[4];
     if flags != 0 {
         return CallOutcome::Return(encode_error(Error::InvalidArgument));
@@ -195,6 +205,9 @@ fn umount(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
     let _ = caller;
     use abi::syscall::encode_error;
 
+    if !crate::process::privileged() {
+        return CallOutcome::Return(encode_error(Error::PermissionDenied));
+    }
     let Some(target) = read_string(call.arguments[0], call.arguments[1], fs_abi::MOUNT_PATH_MAX)
     else {
         return CallOutcome::Return(encode_error(Error::InvalidArgument));
