@@ -225,10 +225,49 @@ pub fn die_from_fault(
 pub fn end_current(frame: &mut arch::Context, status: usize) -> arch::CallOutcome {
     let cpu = this_cpu();
     let ended = with_scheduler(|scheduler| scheduler.as_mut()?.begin_exit(cpu));
-    if let Some((pid, true)) = ended {
-        release_descriptors_for(pid);
+    match ended {
+        Some((pid, true)) => release_descriptors_for(pid),
+        Some((_, false)) => abandon_current_submit(cpu),
+        None => {}
     }
     advance_with_status(frame, true, status)
+}
+
+/// Abandon any in-flight block submit held by the task currently running on `cpu`.
+fn abandon_current_submit(cpu: usize) {
+    #[cfg(not(target_os = "none"))]
+    let _ = cpu;
+    #[cfg(target_os = "none")]
+    {
+        let record = with_scheduler(|scheduler| {
+            let scheduler = scheduler.as_mut()?;
+            let index = scheduler.running.get(cpu).copied().flatten()?;
+            scheduler.tasks.get_mut(index)?.service_submit.take()
+        });
+        if let Some(record) = record {
+            crate::service::block::abandon(record.token, record.bounce);
+        }
+    }
+}
+
+/// Abandon any in-flight block submit held by task slot `index`.
+fn abandon_task_submit_at(index: usize) {
+    #[cfg(not(target_os = "none"))]
+    let _ = index;
+    #[cfg(target_os = "none")]
+    {
+        let record = with_scheduler(|scheduler| {
+            scheduler
+                .as_mut()?
+                .tasks
+                .get_mut(index)?
+                .service_submit
+                .take()
+        });
+        if let Some(record) = record {
+            crate::service::block::abandon(record.token, record.bounce);
+        }
+    }
 }
 
 /// Release every descriptor `pid` owns, drain its handle mailbox, abandon any
@@ -282,6 +321,8 @@ fn claim_terminated_current(cpu: usize) -> Option<usize> {
     let claim = claim?;
     if claim.last_thread {
         release_descriptors_for(claim.pid);
+    } else {
+        abandon_task_submit_at(claim.index);
     }
     Some(abi::process::PROCESS_TERMINATED_STATUS)
 }
@@ -298,6 +339,8 @@ fn finish_one_terminated() -> bool {
     };
     if claim.last_thread {
         release_descriptors_for(claim.pid);
+    } else {
+        abandon_task_submit_at(claim.index);
     }
     with_scheduler(|scheduler| {
         scheduler.as_mut().is_some_and(|scheduler| {
@@ -1061,6 +1104,8 @@ pub fn preempt(frame: &mut arch::Context) {
         Preemption::Finish { pid, last_thread } => {
             if last_thread {
                 release_descriptors_for(pid);
+            } else {
+                abandon_current_submit(cpu);
             }
             let outcome = with_scheduler(|scheduler| match scheduler {
                 Some(scheduler) => scheduler.schedule_with_status(

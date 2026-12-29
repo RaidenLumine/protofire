@@ -314,6 +314,7 @@ fn service_submit_bytes(
         return CallOutcome::Return(abi::syscall::encode_error(Error::PermissionDenied));
     }
     if direction != 0
+        || sector > u16::MAX as u64
         || length == 0
         || !length.is_multiple_of(SERVICE_SECTOR)
         || length > SERVICE_BYTES_MAX
@@ -352,11 +353,12 @@ fn service_submit_bytes(
                 let record = record.take().expect("the record in hand");
                 return answer_byte_submit(record, completion);
             }
-            // Not the token this record submitted under.  The service holds
-            // one transfer at a time, so this is a broken invariant rather
-            // than a race; answering the error clears the record a stuck
-            // park would keep.
+            // Not the token this record submitted under.  Abandon the bounce
+            // so any in-flight DMA targeting it cannot write freed memory.
             Some(_) => {
+                if let Some(record) = record.take() {
+                    crate::service::block::abandon(record.token, record.bounce);
+                }
                 arch::serial::write_str("protofire: a block submit woke to a stranger's token\n");
                 return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
             }
@@ -426,6 +428,7 @@ fn service_submit_bytes(
     // the scheduler's lock, and the wake -- the tick's, after a poll that
     // produced the completion -- re-enters this call at the top.
     let record = record.take().expect("the first entry built one");
+    let expected_token = record.token;
     crate::scheduler::store_submit_record(record);
     let answered = crate::scheduler::block_on_object(key, None, frame, || {
         let mut service = service.lock();
@@ -443,6 +446,11 @@ fn service_submit_bytes(
         arch::serial::write_str("protofire: a block submit answered with no record\n");
         return CallOutcome::Return(abi::syscall::encode_error(Error::InternalError));
     };
+    if completion.id != expected_token {
+        crate::service::block::abandon(record.token, record.bounce);
+        arch::serial::write_str("protofire: a block submit recheck saw a stranger's token\n");
+        return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
+    }
     answer_byte_submit(record, completion)
 }
 
@@ -457,6 +465,12 @@ fn answer_byte_submit(
     record: crate::scheduler::task::ServiceSubmit,
     completion: Completion,
 ) -> CallOutcome {
+    let value = match completion.status {
+        CompletionStatus::Ok(value) => value,
+        CompletionStatus::Err(error) => {
+            return CallOutcome::Return(abi::syscall::encode_error(error));
+        }
+    };
     if !crate::process::prepare_user_write(record.user_buffer, record.length) {
         arch::serial::write_str("protofire: a block read refused its buffer\n");
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
@@ -472,8 +486,5 @@ fn answer_byte_submit(
             record.length,
         );
     }
-    match completion.status {
-        CompletionStatus::Ok(value) => CallOutcome::Return(value),
-        CompletionStatus::Err(error) => CallOutcome::Return(abi::syscall::encode_error(error)),
-    }
+    CallOutcome::Return(value)
 }

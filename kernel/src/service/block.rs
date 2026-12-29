@@ -101,8 +101,7 @@ fn take_abandoned(token: RequestId) -> bool {
 }
 
 /// Whether `token` belongs to an abandoned submit.
-#[cfg(test)]
-fn is_abandoned(token: RequestId) -> bool {
+pub(crate) fn is_abandoned(token: RequestId) -> bool {
     ABANDONED.lock().iter().any(|(id, _)| *id == token)
 }
 
@@ -209,7 +208,7 @@ impl Service for BlockService {
             return Some(Completion::err(request.id, abi::Error::InvalidArgument));
         }
         self.discard_abandoned_completions();
-        if self.pending.is_some() || !self.completions.is_empty() {
+        if self.pending.is_some() || !self.completions.is_empty() || is_abandoned(request.id) {
             return Some(Completion::err(request.id, abi::Error::Busy));
         }
         // SAFETY: the address is the submitter's bounce, kernel memory the
@@ -604,5 +603,28 @@ mod tests {
             service.submit(next).is_none(),
             "the service accepts a new transfer after the abandoned one finishes"
         );
+    }
+
+    /// Submitting a request whose token collides with a live abandoned bounce
+    /// is refused with `Busy` instead of reusing the token.
+    #[test]
+    fn submitting_a_token_currently_abandoned_is_refused() {
+        let device = HoldingDevice::new(4);
+        let mut service = BlockService::new(device);
+        let token = async_io::BlockOp::Read {
+            sector: 0,
+            count: 1,
+        }
+        .token(99_002);
+        let bounce = alloc::vec![0_u8; BLOCK_SIZE];
+        super::abandon(token, bounce);
+
+        let colliding = alloc::vec![0_u8; BLOCK_SIZE];
+        let request = Request::with_arguments(token, colliding.as_ptr() as u64, BLOCK_SIZE);
+        let outcome = service
+            .submit(request)
+            .expect("colliding token must be answered immediately");
+        assert_eq!(outcome, async_io::Completion::err(token, abi::Error::Busy));
+        assert!(super::take_abandoned(token));
     }
 }
