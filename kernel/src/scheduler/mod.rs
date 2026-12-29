@@ -231,11 +231,27 @@ pub fn end_current(frame: &mut arch::Context, status: usize) -> arch::CallOutcom
     advance_with_status(frame, true, status)
 }
 
-/// Release every descriptor `pid` owns and report how many went back.
+/// Release every descriptor `pid` owns, abandon any in-flight block submit,
+/// and report how many descriptors went back.
 ///
-/// Called outside the scheduler's lock: the registry has its own lock and the
-/// order is scheduler-then-registry (see `with_scheduler`'s lock-order note).
+/// Called outside the scheduler's lock: the registry and block service have
+/// their own locks and the order is scheduler-then-registry (see
+/// `with_scheduler`'s lock-order note).
 fn release_descriptors_for(pid: u32) {
+    #[cfg(target_os = "none")]
+    let submits = with_scheduler(|scheduler| {
+        let mut submits = alloc::vec::Vec::new();
+        if let Some(scheduler) = scheduler.as_mut() {
+            for task in &mut scheduler.tasks {
+                if task.pid == pid
+                    && let Some(record) = task.service_submit.take()
+                {
+                    submits.push(record);
+                }
+            }
+        }
+        submits
+    });
     if let Some(released) = crate::syscall::release_owned(pid)
         && released > 0
     {
@@ -244,6 +260,10 @@ fn release_descriptors_for(pid: u32) {
         arch::serial::write_str(" released ");
         arch::serial::write_u32(released as u32);
         arch::serial::write_str(" descriptor(s)\n");
+    }
+    #[cfg(target_os = "none")]
+    for record in submits {
+        crate::service::block::abandon(record.token, record.bounce);
     }
 }
 

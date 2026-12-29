@@ -39,6 +39,7 @@
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 
 use async_io::BlockOp;
 use async_io::Completion;
@@ -70,6 +71,39 @@ pub(crate) fn record_boot_device(device: Arc<dyn QueuedBlockDevice>) {
 /// The device the boot recorded, if it recorded one.
 pub(crate) fn boot_device() -> Option<Arc<dyn QueuedBlockDevice>> {
     BOOT_DEVICE.lock().clone()
+}
+
+/// Bounce buffers belonging to submitters that died before their device
+/// transfer completed.  The bounce stays allocated here until the matching
+/// ticket completes, so DMA never writes into freed memory.
+static ABANDONED: Mutex<Vec<(RequestId, Vec<u8>)>> = Mutex::new(Vec::new());
+
+/// Record an in-flight block submit as abandoned when its submitter exits.
+///
+/// The bounce vector is retained until the matching completion arrives in
+/// `BlockService::poll`, at which point the completion is discarded and the
+/// bounce is freed.
+#[cfg_attr(not(target_os = "none"), allow(dead_code))]
+pub(crate) fn abandon(token: RequestId, bounce: Vec<u8>) {
+    ABANDONED.lock().push((token, bounce));
+}
+
+/// Remove and free the abandoned bounce for `token`, returning whether one was
+/// recorded.
+fn take_abandoned(token: RequestId) -> bool {
+    let mut guard = ABANDONED.lock();
+    if let Some(index) = guard.iter().position(|(id, _)| *id == token) {
+        let (_id, _bounce) = guard.swap_remove(index);
+        true
+    } else {
+        false
+    }
+}
+
+/// Whether `token` belongs to an abandoned submit.
+#[cfg(test)]
+fn is_abandoned(token: RequestId) -> bool {
+    ABANDONED.lock().iter().any(|(id, _)| *id == token)
 }
 
 /// One transfer the service has accepted and the device has not finished.
@@ -120,6 +154,20 @@ impl BlockService {
         ))
     }
 
+    /// Discard any queued completions that belong to abandoned submitters,
+    /// freeing their retained bounce buffers.
+    fn discard_abandoned_completions(&mut self) {
+        let mut kept = Vec::new();
+        while let Some(completion) = self.completions.pop() {
+            if !take_abandoned(completion.id) {
+                kept.push(completion);
+            }
+        }
+        for completion in kept {
+            let _ = self.completions.push(completion);
+        }
+    }
+
     /// Whether a transfer of `count` blocks at `sector` is inside the device.
     ///
     /// The device's own size is the truth the check reads: a service over a
@@ -160,6 +208,7 @@ impl Service for BlockService {
         if request.length != count * block::BLOCK_SIZE || !self.range_is_valid(sector, count) {
             return Some(Completion::err(request.id, abi::Error::InvalidArgument));
         }
+        self.discard_abandoned_completions();
         if self.pending.is_some() || !self.completions.is_empty() {
             return Some(Completion::err(request.id, abi::Error::Busy));
         }
@@ -202,6 +251,11 @@ impl Service for BlockService {
         };
         match self.device.poll(pending.ticket) {
             RequestState::Done(Ok(())) => {
+                // An abandoned submitter's completion is discarded and its
+                // bounce buffer is dropped here, after the device is done.
+                if take_abandoned(pending.id) {
+                    return false;
+                }
                 let pushed = self
                     .completions
                     .push(Completion::ok(pending.id, pending.length));
@@ -212,6 +266,9 @@ impl Service for BlockService {
                 true
             }
             RequestState::Done(Err(error)) => {
+                if take_abandoned(pending.id) {
+                    return false;
+                }
                 let pushed = self.completions.push(Completion::err(pending.id, error));
                 debug_assert!(
                     pushed.is_ok(),
@@ -235,7 +292,13 @@ impl Service for BlockService {
 
     /// Take one completion, if the service owes one.
     fn take_completion(&mut self) -> Option<Completion> {
-        self.completions.pop()
+        while let Some(completion) = self.completions.pop() {
+            if take_abandoned(completion.id) {
+                continue;
+            }
+            return Some(completion);
+        }
+        None
     }
 }
 
@@ -507,6 +570,39 @@ mod tests {
         assert!(
             completion.is_ok(),
             "the outcome is the transfer's, not the cancel's"
+        );
+    }
+
+    /// An abandoned transfer retains its bounce until the device completes,
+    /// discards its stale completion, and lets the next submit proceed.
+    #[test]
+    fn an_abandoned_transfer_releases_its_bounce_on_completion_and_unblocks_the_service() {
+        let device = HoldingDevice::new(4);
+        let mut service = BlockService::new(device.clone());
+        let mut bounce = alloc::vec![0_u8; BLOCK_SIZE];
+        let token = async_io::BlockOp::Read {
+            sector: 0,
+            count: 1,
+        }
+        .token(99_001);
+        let request = Request::with_arguments(token, bounce.as_mut_ptr() as u64, BLOCK_SIZE);
+        assert!(service.submit(request).is_none());
+        super::abandon(token, bounce);
+        assert!(super::is_abandoned(token));
+
+        device.finish_one();
+        assert!(!service.poll(), "abandoned completion is discarded");
+        assert!(
+            !super::is_abandoned(token),
+            "bounce is freed after the device finishes"
+        );
+        assert!(service.take_completion().is_none());
+
+        let next_bounce = alloc::vec![0_u8; BLOCK_SIZE];
+        let next = Request::with_arguments(read_token(1), next_bounce.as_ptr() as u64, BLOCK_SIZE);
+        assert!(
+            service.submit(next).is_none(),
+            "the service accepts a new transfer after the abandoned one finishes"
         );
     }
 }
