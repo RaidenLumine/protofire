@@ -70,15 +70,21 @@ fn open(call: arch::CallFrame) -> CallOutcome {
     if key != abi::memory::IPC_PRIVATE && key < 0 {
         return CallOutcome::Return(encode_error(Error::InvalidArgument));
     }
-    if capacity == 0 || max_message == 0 {
+    if crate::mq::validate_bounds(capacity, max_message).is_err() {
         return CallOutcome::Return(encode_error(Error::InvalidArgument));
     }
     let owner = crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS);
+    let uid = crate::scheduler::current_uid().unwrap_or(security::token::ROOT_USER_ID);
     let queue = match crate::mq::find(key) {
         // The bounds are the maker's: a second open of one queue answers
         // the queue, and its bounds stay what the first open set, which is
         // what "one queue" means.
-        Some(queue) => queue,
+        Some(queue) => {
+            if !queue.allows_uid(uid) {
+                return CallOutcome::Return(encode_error(Error::PermissionDenied));
+            }
+            queue
+        }
         None => {
             if !create && key != abi::memory::IPC_PRIVATE {
                 return CallOutcome::Return(encode_error(Error::NotFound));
@@ -89,10 +95,11 @@ fn open(call: arch::CallFrame) -> CallOutcome {
                 // named queues', and an entry holding an `Arc` that only a
                 // descriptor holds would be a queue whose death its own
                 // close could not bring about.
-                let queue = alloc::sync::Arc::new(crate::mq::Queue::new(
+                let queue = alloc::sync::Arc::new(crate::mq::Queue::new_with_owner(
                     crate::mq::next_private(),
                     capacity,
                     max_message,
+                    uid,
                 ));
                 return match crate::syscall::table::attach_mq(queue, owner) {
                     Some(descriptor) => {
@@ -104,7 +111,12 @@ fn open(call: arch::CallFrame) -> CallOutcome {
                     None => CallOutcome::Return(encode_error(Error::OutOfMemory)),
                 };
             }
-            let queue = alloc::sync::Arc::new(crate::mq::Queue::new(key, capacity, max_message));
+            let queue = alloc::sync::Arc::new(crate::mq::Queue::new_with_owner(
+                key,
+                capacity,
+                max_message,
+                uid,
+            ));
             crate::mq::insert(queue.clone());
             queue
         }
@@ -159,25 +171,37 @@ fn send(call: arch::CallFrame, frame: &mut arch::Context, caller: Option<u32>) -
     let Some(queue) = crate::syscall::table::mq_at(descriptor, caller) else {
         return CallOutcome::Return(encode_error(Error::InvalidArgument));
     };
-    if length == 0 || !crate::address_space::user_range(buffer, length, false) {
+    if length == 0
+        || length > queue.max_message()
+        || !crate::address_space::user_range(buffer, length, false)
+    {
         return CallOutcome::Return(encode_error(Error::InvalidArgument));
     }
-    // SAFETY: the range is inside the user window and not empty, which
-    // `user_range` checked, and the pages behind it are mapped in the
-    // calling task's own root.
-    let message = unsafe { core::slice::from_raw_parts(buffer as *const u8, length) };
+    // Bounce the user message into a kernel `Vec<u8>` before acquiring
+    // `SCHEDULER.lock()` so `block_on_object` neither dereferences user memory
+    // nor allocates on the heap while holding the scheduler spinlock.
+    let mut staged = match super::bounce_buffer(length, queue.max_message()) {
+        Ok(mut bytes) => {
+            // SAFETY: `user_range(buffer, length, false)` admitted the range
+            // inside the calling task's user window, and `bytes.len() == length`.
+            unsafe {
+                core::ptr::copy_nonoverlapping(buffer as *const u8, bytes.as_mut_ptr(), length);
+            }
+            Some(bytes)
+        }
+        Err(error) => return CallOutcome::Return(encode_error(error)),
+    };
     let key = queue.key();
-    let was_empty = queue.empty();
     // Only a full queue parks; a message the queue can never take (longer
     // than its bound) is answered with its error instead of being mistaken
     // for "not ready yet", which would park the sender forever.
-    let Some(outcome) =
-        crate::scheduler::block_on_object(key, None, frame, || match queue.try_send(message) {
-            Ok(()) => Some(Ok(())),
+    let Some(outcome) = crate::scheduler::block_on_object(key, None, frame, || {
+        match queue.try_send_owned(&mut staged) {
+            Ok(was_empty) => Some(Ok(was_empty)),
             Err(Error::Busy) => None,
             Err(error) => Some(Err(error)),
-        })
-    else {
+        }
+    }) else {
         // Parked, full, and the pipe's shape from here: the wake retries
         // the send, and the retried one is the send that lands.
         arch::serial::write_str("protofire: mq parked one sender on its key\n");
@@ -186,9 +210,10 @@ fn send(call: arch::CallFrame, frame: &mut arch::Context, caller: Option<u32>) -
         }
         return crate::scheduler::switch_without_saving(frame);
     };
-    if let Err(error) = outcome {
-        return CallOutcome::Return(encode_error(error));
-    }
+    let was_empty = match outcome {
+        Ok(was_empty) => was_empty,
+        Err(error) => return CallOutcome::Return(encode_error(error)),
+    };
     let woken = crate::epoll::notify(key);
     if woken > 0 {
         // SAFETY: the boot's own IPI path, installed before any program ran.
@@ -284,12 +309,16 @@ fn notify(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
         return CallOutcome::Return(encode_error(Error::InvalidArgument));
     };
     let pid = crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS);
+    let uid = crate::scheduler::current_uid().unwrap_or(security::token::ROOT_USER_ID);
+    if !queue.allows_uid(uid) {
+        return CallOutcome::Return(encode_error(Error::PermissionDenied));
+    }
     if signal == 0 {
         queue.withdraw_notify();
         arch::serial::write_str("protofire: mq notify withdrawn\n");
         return CallOutcome::Return(0);
     }
-    if !abi::process::is_valid_process_signal(signal) {
+    if !abi::process::is_valid_process_signal(signal) || signal == abi::process::SIGKILL {
         return CallOutcome::Return(encode_error(Error::InvalidArgument));
     }
     queue.register_notify(pid, signal, payload);
@@ -316,6 +345,10 @@ fn unlink(call: arch::CallFrame) -> CallOutcome {
     let Some(queue) = crate::mq::find(key) else {
         return CallOutcome::Return(encode_error(Error::NotFound));
     };
+    let uid = crate::scheduler::current_uid().unwrap_or(security::token::ROOT_USER_ID);
+    if !queue.allows_uid(uid) {
+        return CallOutcome::Return(encode_error(Error::PermissionDenied));
+    }
     queue.mark();
     crate::mq::remove(key);
     arch::serial::write_str("protofire: mq unlinked, key ");

@@ -45,10 +45,36 @@ use sync::Mutex;
 
 use crate::scheduler::task::WaitKey;
 
+/// Maximum number of queued messages in one message queue.
+pub const MAX_CAPACITY: usize = 256;
+/// Maximum byte length of one message.
+pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
+/// Maximum total buffered bytes (`capacity * max_message`) per queue.
+pub const MAX_QUEUE_BYTES: usize = 512 * 1024;
+
+/// Validate queue capacity and per-message size bounds.
+pub fn validate_bounds(capacity: usize, max_message: usize) -> Result<(), abi::Error> {
+    if capacity == 0 || max_message == 0 {
+        return Err(abi::Error::InvalidArgument);
+    }
+    if capacity > MAX_CAPACITY || max_message > MAX_MESSAGE_BYTES {
+        return Err(abi::Error::InvalidArgument);
+    }
+    let total = capacity
+        .checked_mul(max_message)
+        .ok_or(abi::Error::InvalidArgument)?;
+    if total > MAX_QUEUE_BYTES {
+        return Err(abi::Error::InvalidArgument);
+    }
+    Ok(())
+}
+
 /// How many messages one queue holds at most, and how big each may be.
 pub struct Queue {
     /// The named key the queue answers to, or a private identifier.
     pub(crate) named_key: i32,
+    /// User id that created this queue (root and the owner may open/unlink it).
+    owner_uid: u32,
     /// The most messages the queue holds before a send parks.
     capacity: usize,
     /// The most bytes one message may carry.
@@ -72,10 +98,26 @@ struct Notify {
 }
 
 impl Queue {
-    /// A queue that holds nothing, with the bounds its maker named.
+    /// A queue that holds nothing, owned by root, with the bounds its maker named.
     pub fn new(named_key: i32, capacity: usize, max_message: usize) -> Queue {
+        Self::new_with_owner(
+            named_key,
+            capacity,
+            max_message,
+            security::token::ROOT_USER_ID,
+        )
+    }
+
+    /// A queue that holds nothing, owned by `owner_uid`.
+    pub fn new_with_owner(
+        named_key: i32,
+        capacity: usize,
+        max_message: usize,
+        owner_uid: u32,
+    ) -> Queue {
         Queue {
             named_key,
+            owner_uid,
             capacity,
             max_message,
             messages: Mutex::new(Vec::new()),
@@ -83,6 +125,11 @@ impl Queue {
             notify: Mutex::new(None),
             marked: Mutex::new(false),
         }
+    }
+
+    /// Whether `uid` is allowed to open, notify or unlink this queue.
+    pub fn allows_uid(&self, uid: u32) -> bool {
+        uid == security::token::ROOT_USER_ID || uid == self.owner_uid
     }
 
     /// What a wait on this queue is filed under.
@@ -123,21 +170,36 @@ impl Queue {
         self.max_message
     }
 
-    /// Try to put one message at the back, or answer `Busy` when full.
-    ///
-    /// A message longer than the queue's bound is the caller's mistake and
-    /// is refused before the fullness matters: a queue that truncated would
-    /// deliver a message its receiver could not trust.
-    pub fn try_send(&self, message: &[u8]) -> Result<(), abi::Error> {
-        if message.len() > self.max_message {
+    /// Try to move a pre-allocated message into the queue without allocating
+    /// under the lock.  Answers `Ok(was_empty)` on success or `Err(Busy)` when
+    /// full (leaving `staged` intact for a retry).
+    pub fn try_send_owned(&self, staged: &mut Option<Vec<u8>>) -> Result<bool, abi::Error> {
+        let len = staged.as_ref().map_or(0, Vec::len);
+        if len > self.max_message {
             return Err(abi::Error::InvalidArgument);
         }
         let mut messages = self.messages.lock();
         if messages.len() >= self.capacity {
             return Err(abi::Error::Busy);
         }
-        messages.push(Vec::from(message));
-        Ok(())
+        let was_empty = messages.is_empty();
+        let message = staged.take().ok_or(abi::Error::InvalidArgument)?;
+        messages.push(message);
+        Ok(was_empty)
+    }
+
+    /// Try to put one message at the back, answering `Ok(was_empty)` or `Busy`
+    /// when full.
+    ///
+    /// A message longer than the queue's bound is the caller's mistake and
+    /// is refused before the fullness matters: a queue that truncated would
+    /// deliver a message its receiver could not trust.
+    pub fn try_send(&self, message: &[u8]) -> Result<bool, abi::Error> {
+        if message.len() > self.max_message {
+            return Err(abi::Error::InvalidArgument);
+        }
+        let mut staged = Some(Vec::from(message));
+        self.try_send_owned(&mut staged)
     }
 
     /// Try to take the oldest message, or answer `None` when empty.
@@ -364,5 +426,40 @@ mod tests {
         assert!(queue.mark());
         assert!(!queue.mark(), "a second mark is not a first");
         assert!(queue.marked());
+    }
+
+    #[test]
+    fn bounds_owner_and_atomic_was_empty_are_enforced() {
+        assert_eq!(validate_bounds(0, 16), Err(abi::Error::InvalidArgument));
+        assert_eq!(
+            validate_bounds(MAX_CAPACITY + 1, 16),
+            Err(abi::Error::InvalidArgument)
+        );
+        assert_eq!(
+            validate_bounds(1, MAX_MESSAGE_BYTES + 1),
+            Err(abi::Error::InvalidArgument)
+        );
+        assert_eq!(
+            validate_bounds(MAX_CAPACITY, MAX_MESSAGE_BYTES),
+            Err(abi::Error::InvalidArgument)
+        );
+        assert_eq!(validate_bounds(4, 64), Ok(()));
+
+        let queue = Queue::new_with_owner(9, 2, 16, 1000);
+        assert!(queue.allows_uid(0));
+        assert!(queue.allows_uid(1000));
+        assert!(!queue.allows_uid(1001));
+
+        let mut first = Some(alloc::vec![1, 2, 3]);
+        assert_eq!(queue.try_send_owned(&mut first), Ok(true));
+        assert!(first.is_none());
+
+        let mut second = Some(alloc::vec![4, 5]);
+        assert_eq!(queue.try_send_owned(&mut second), Ok(false));
+        assert!(second.is_none());
+
+        let mut third = Some(alloc::vec![6]);
+        assert_eq!(queue.try_send_owned(&mut third), Err(abi::Error::Busy));
+        assert!(third.is_some());
     }
 }
