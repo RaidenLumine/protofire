@@ -42,26 +42,29 @@ impl SyscallTable {
 
     /// How ready a descriptor is, if it still names the object an epoll
     /// interest was added for.
+    ///
+    /// Answers `None` when the descriptor is closed or now names a different
+    /// object, and `Some(events)` when the original object is still alive
+    /// (including `Some(POLL_ERR)` for a live object reporting an error, such
+    /// as a pipe writer whose readers closed).
     pub(crate) fn readiness_of_interest(
         &self,
         descriptor: usize,
         object: Option<crate::scheduler::task::WaitKey>,
         caller: Option<u32>,
-    ) -> u16 {
+    ) -> Option<u16> {
         // The interest holds a number, not a slot, and the caller that
         // added it.  A fork shares an epoll instance but not the adder's
         // number table, so the waiter's pid cannot translate it.
-        let Ok(slot) = self.slot_of(descriptor, caller) else {
-            return fs_abi::POLL_ERR;
-        };
+        let slot = self.slot_of(descriptor, caller).ok()?;
         let held = self
             .descriptors
             .get(slot)
             .and_then(|cell| cell.as_ref())
             .map(Descriptor::interest_key);
         match held {
-            Some(Ok(key)) if key == object => self.readiness_of(slot, caller),
-            _ => fs_abi::POLL_ERR,
+            Some(Ok(key)) if key == object => Some(self.readiness_of(slot, caller)),
+            _ => None,
         }
     }
 

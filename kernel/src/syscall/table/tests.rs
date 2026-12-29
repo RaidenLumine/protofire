@@ -4427,7 +4427,10 @@ fn an_interest_does_not_follow_a_descriptor_to_another_object() {
         .expect("room");
     let slot = table.slot_of(number, Some(7)).expect("the slot");
     assert_ne!(
-        table.readiness_of_interest(number, key, Some(7)) & fs_abi::POLL_IN,
+        table
+            .readiness_of_interest(number, key, Some(7))
+            .unwrap_or(0)
+            & fs_abi::POLL_IN,
         0,
         "the object it was added for is ready"
     );
@@ -4435,7 +4438,7 @@ fn an_interest_does_not_follow_a_descriptor_to_another_object() {
     table.close_for(number, Some(7)).expect("close");
     assert_eq!(
         table.readiness_of_interest(number, key, Some(7)),
-        fs_abi::POLL_ERR,
+        None,
         "an empty number"
     );
 
@@ -4454,7 +4457,7 @@ fn an_interest_does_not_follow_a_descriptor_to_another_object() {
     assert_eq!(table.slot_of(reused, Some(7)), Ok(slot));
     assert_eq!(
         table.readiness_of_interest(number, key, Some(7)),
-        fs_abi::POLL_ERR,
+        None,
         "a ready stranger in the slot is not the interest's object"
     );
 
@@ -4465,8 +4468,26 @@ fn an_interest_does_not_follow_a_descriptor_to_another_object() {
     assert_eq!(reused, number);
     assert_eq!(
         table.readiness_of_interest(number, key, Some(7)),
-        fs_abi::POLL_ERR,
+        None,
         "and a descriptor no interest may name is never asked"
+    );
+}
+
+/// A live pipe write end whose readers closed reports `Some(POLL_ERR)` instead
+/// of `None`, so epoll reports `EPOLL_ERR` and keeps the interest.
+#[test]
+fn a_live_pipe_writer_without_readers_reports_some_poll_err() {
+    let mut table = SyscallTable::new();
+    let pipe = Arc::new(crate::pipe::Pipe::new(64));
+    let key = Some(pipe.key());
+    let reader = crate::pipe::End::reader(pipe.clone());
+    let writer = table
+        .insert_pipe(crate::pipe::End::writer(pipe), 7)
+        .expect("insert writer");
+    drop(reader);
+    assert_eq!(
+        table.readiness_of_interest(writer, key, Some(7)),
+        Some(fs_abi::POLL_ERR)
     );
 }
 

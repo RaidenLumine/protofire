@@ -443,15 +443,31 @@ pub(super) fn serve_reads(
             )));
         };
         let key = timer.key();
-        let deadline = timer.deadline();
-        // A disarmed timer parks with no deadline and waits for the arming; an
-        // armed one parks with its deadline and waits for the clock.
-        let wait_until = if deadline == 0 { None } else { Some(deadline) };
-        // The question runs inside the scheduler's lock, so a re-arm cannot
-        // land between the answer and the park.
-        let Some(count) = crate::scheduler::block_on_object(key, wait_until, frame, || {
-            crate::scheduler::clock_now().and_then(|now| timer.take_expired(now))
-        }) else {
+        let (deadline, count) = loop {
+            let deadline = timer.deadline();
+            // A disarmed timer parks with no deadline and waits for the arming;
+            // an armed one parks with its deadline and waits for the clock.
+            let wait_until = if deadline == 0 { None } else { Some(deadline) };
+            enum TimerCheck {
+                Expired(u64),
+                Rearmed,
+            }
+            // The question runs inside the scheduler's lock, so a re-arm cannot
+            // land between the deadline snapshot and the park.
+            match crate::scheduler::block_on_object(key, wait_until, frame, || {
+                if let Some(count) =
+                    crate::scheduler::clock_now().and_then(|now| timer.take_expired(now))
+                {
+                    return Some(TimerCheck::Expired(count));
+                }
+                (timer.deadline() != deadline).then_some(TimerCheck::Rearmed)
+            }) {
+                Some(TimerCheck::Expired(count)) => break (deadline, Some(count)),
+                Some(TimerCheck::Rearmed) => continue,
+                None => break (deadline, None),
+            }
+        };
+        let Some(count) = count else {
             crate::process::diag::write_str("protofire: timer parked one reader until counter ");
             crate::process::diag::write_u32(deadline as u32);
             crate::process::diag::write_str("\n");

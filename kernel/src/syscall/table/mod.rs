@@ -965,10 +965,11 @@ pub fn readiness_of_interest(
     descriptor: usize,
     object: Option<crate::scheduler::task::WaitKey>,
     caller: Option<u32>,
-) -> u16 {
-    REGISTRY.lock().as_ref().map_or(fs_abi::POLL_ERR, |table| {
-        table.readiness_of_interest(descriptor, object, caller)
-    })
+) -> Option<u16> {
+    REGISTRY
+        .lock()
+        .as_ref()
+        .and_then(|table| table.readiness_of_interest(descriptor, object, caller))
 }
 
 /// Close a descriptor for the process that holds it.

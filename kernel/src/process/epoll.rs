@@ -281,8 +281,16 @@ fn wait(call: arch::CallFrame, frame: &mut arch::Context, caller: Option<u32>) -
         if found > 0 || timeout == 0 {
             break Some(found);
         }
-        let moved = crate::scheduler::block_on_object(key, deadline, frame, || {
-            (epoll.wakes() != seen).then_some(())
+        let timer_deadline = earliest_timer_deadline(&epoll);
+        let park_deadline = match (deadline, timer_deadline) {
+            (Some(user), Some(timer)) => Some(user.min(timer)),
+            (Some(user), None) => Some(user),
+            (None, Some(timer)) => Some(timer),
+            (None, None) => None,
+        };
+        let moved = crate::scheduler::block_on_object(key, park_deadline, frame, || {
+            (epoll.wakes() != seen || earliest_timer_deadline(&epoll) != timer_deadline)
+                .then_some(())
         });
         if moved.is_none() {
             break None;
@@ -328,25 +336,44 @@ fn wait(call: arch::CallFrame, frame: &mut arch::Context, caller: Option<u32>) -
     CallOutcome::Return(count)
 }
 
+/// Earliest armed timer deadline among the instance's interests, if any.
+fn earliest_timer_deadline(epoll: &crate::epoll::Epoll) -> Option<u64> {
+    let mut earliest: Option<u64> = None;
+    for interest in epoll.interest() {
+        let Some(timer) = crate::syscall::table::timer_at(interest.descriptor, interest.caller)
+        else {
+            continue;
+        };
+        let deadline = timer.deadline();
+        if deadline == 0 {
+            continue;
+        }
+        earliest = Some(match earliest {
+            Some(current) => current.min(deadline),
+            None => deadline,
+        });
+    }
+    earliest
+}
+
 /// Fill `ready` with what the instance's interests answer now, and answer how
 /// many entries that was.
 ///
 /// An entry whose descriptor names nothing any more, or names another object,
 /// is dropped and its registration taken back: a descriptor number a later
-/// open reuses is a stranger.  The key the entry kept is what makes the taking
-/// back possible, and the adder's pid is the table the number is read in.
+/// open reuses is a stranger.  A live descriptor that reports `POLL_ERR` stays
+/// registered and reports `EPOLL_ERR`.
 fn scan(epoll: &crate::epoll::Epoll, ready: &mut [Ready]) -> usize {
     let mut found = 0usize;
     for interest in epoll.interest() {
         if found >= ready.len() {
             break;
         }
-        let readiness = crate::syscall::table::readiness_of_interest(
+        let Some(readiness) = crate::syscall::table::readiness_of_interest(
             interest.descriptor,
             interest.object,
             interest.caller,
-        );
-        if readiness == abi::fs::POLL_ERR {
+        ) else {
             let removed = epoll.remove(interest.descriptor);
             if let (Some(_), Some(object)) = (removed, interest.object) {
                 crate::epoll::unregister(object, epoll.key());
@@ -355,13 +382,16 @@ fn scan(epoll: &crate::epoll::Epoll, ready: &mut [Ready]) -> usize {
             arch::serial::write_u32(interest.descriptor as u32);
             arch::serial::write_str("\n");
             continue;
-        }
+        };
         let mut reported = 0u32;
         if readiness & abi::fs::POLL_IN != 0 && interest.events & epoll_abi::EPOLL_IN != 0 {
             reported |= epoll_abi::EPOLL_IN;
         }
         if readiness & abi::fs::POLL_OUT != 0 && interest.events & epoll_abi::EPOLL_OUT != 0 {
             reported |= epoll_abi::EPOLL_OUT;
+        }
+        if readiness & abi::fs::POLL_ERR != 0 {
+            reported |= epoll_abi::EPOLL_ERR;
         }
         if reported == 0 {
             continue;
