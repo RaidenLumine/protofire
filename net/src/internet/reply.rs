@@ -132,6 +132,7 @@ pub fn neighbor_advertisement(
         ipv6::NEXT_ICMPV6,
         ADVERTISEMENT_LEN,
     );
+    frame[ETHERNET_HEADER_LEN + 7] = ipv6::NDP_HOP_LIMIT;
     icmpv6::write_neighbor_advertisement(
         &mut frame[PAYLOAD_AT..],
         local,
@@ -238,6 +239,7 @@ pub fn neighbor_solicitation(
         ipv6::NEXT_ICMPV6,
         message_len,
     );
+    frame[ETHERNET_HEADER_LEN + 7] = ipv6::NDP_HOP_LIMIT;
     icmpv6::write_neighbor_solicitation(&mut frame[PAYLOAD_AT..], local, target, source_link_layer);
     Some(total)
 }
@@ -374,6 +376,7 @@ mod tests {
             packet.header.destination, PEER,
             "to the asker, not to a group"
         );
+        assert_eq!(packet.header.hop_limit, ipv6::NDP_HOP_LIMIT);
 
         let message = &frame[PAYLOAD_AT..total];
         assert!(

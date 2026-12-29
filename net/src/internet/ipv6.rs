@@ -84,6 +84,9 @@ pub const MIN_MTU: usize = 1280;
 /// limit reaches zero is dropped with an ICMPv6 time-exceeded.
 pub const HOP_LIMIT: u8 = 64;
 
+/// Hop limit required by RFC 4861 for NDP messages (NS, NA, RS, RA).
+pub const NDP_HOP_LIMIT: u8 = 255;
+
 /// The `next_header` value for a fragment header.
 pub const NEXT_FRAGMENT: u8 = 44;
 /// The `next_header` value for ICMPv6.

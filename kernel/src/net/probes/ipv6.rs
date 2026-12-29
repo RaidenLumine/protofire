@@ -223,6 +223,7 @@ pub fn slaac_probe() -> bool {
         net::ipv6::NEXT_ICMPV6,
         message_len,
     );
+    frame[netdev::ETHERNET_HEADER_LEN + 7] = net::ipv6::NDP_HOP_LIMIT;
     net::icmpv6::write_router_advertisement(
         &mut frame[netdev::ETHERNET_HEADER_LEN + net::ipv6::HEADER_LEN..],
         router,
