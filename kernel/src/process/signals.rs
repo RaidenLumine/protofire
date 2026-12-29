@@ -52,8 +52,9 @@ pub(crate) fn decode_signals(
             {
                 return Err(Error::InvalidArgument);
             }
+            let pid = u32::try_from(args[0]).map_err(|_| Error::InvalidArgument)?;
             Ok(Request::SendSignal {
-                pid: args[0] as u32,
+                pid,
                 signal,
                 payload: args[2],
             })

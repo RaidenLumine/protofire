@@ -137,8 +137,12 @@ fn service_open(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
 /// destination are one slot is a `Dup` spelled strangely.
 fn send_handle(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
     let descriptor = call.arguments[0];
-    let peer = call.arguments[1] as u32;
-    let granted = call.arguments[2] as u32;
+    let Ok(peer) = u32::try_from(call.arguments[1]) else {
+        return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
+    };
+    let Ok(granted) = u32::try_from(call.arguments[2]) else {
+        return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
+    };
     let donor = caller.unwrap_or(crate::programs::BOOT_PROCESS);
     // A move whose source and destination are one process is a `Dup` spelled
     // strangely, and the refusal names it before anything is taken.

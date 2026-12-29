@@ -532,12 +532,14 @@ pub(crate) fn decode_identity(
     _memory: &dyn UserMemory,
 ) -> Result<Request, Error> {
     match number {
-        SyscallNumber::SetUid => Ok(Request::SetUid {
-            uid: args[0] as u32,
-        }),
-        SyscallNumber::SetGid => Ok(Request::SetGid {
-            gid: args[0] as u32,
-        }),
+        SyscallNumber::SetUid => {
+            let uid = u32::try_from(args[0]).map_err(|_| Error::InvalidArgument)?;
+            Ok(Request::SetUid { uid })
+        }
+        SyscallNumber::SetGid => {
+            let gid = u32::try_from(args[0]).map_err(|_| Error::InvalidArgument)?;
+            Ok(Request::SetGid { gid })
+        }
         _ => Err(Error::NotImplemented),
     }
 }

@@ -59,7 +59,10 @@ pub(crate) fn serve_mq(
 fn open(call: arch::CallFrame) -> CallOutcome {
     use abi::syscall::encode_error;
 
-    let key = call.arguments[0] as i32;
+    let Ok(raw_key) = u32::try_from(call.arguments[0]) else {
+        return CallOutcome::Return(encode_error(Error::InvalidArgument));
+    };
+    let key = raw_key as i32;
     let capacity = call.arguments[1];
     let max_message = call.arguments[2];
     let flags = call.arguments[3];
@@ -337,7 +340,10 @@ fn notify(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
 fn unlink(call: arch::CallFrame) -> CallOutcome {
     use abi::syscall::encode_error;
 
-    let key = call.arguments[0] as i32;
+    let Ok(raw_key) = u32::try_from(call.arguments[0]) else {
+        return CallOutcome::Return(encode_error(Error::InvalidArgument));
+    };
+    let key = raw_key as i32;
     let flags = call.arguments[1];
     if flags != abi::memory::IPC_RMID {
         return CallOutcome::Return(encode_error(Error::InvalidArgument));

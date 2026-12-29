@@ -133,8 +133,12 @@ fn add_user(call: arch::CallFrame) -> CallOutcome {
     ) else {
         return CallOutcome::Return(encode_error(Error::InvalidArgument));
     };
-    let uid = call.arguments[2] as u32;
-    let gid = call.arguments[3] as u32;
+    let Ok(uid) = u32::try_from(call.arguments[2]) else {
+        return CallOutcome::Return(encode_error(Error::InvalidArgument));
+    };
+    let Ok(gid) = u32::try_from(call.arguments[3]) else {
+        return CallOutcome::Return(encode_error(Error::InvalidArgument));
+    };
     let Some(home) = read_string(
         call.arguments[4],
         call.arguments[5],
@@ -160,7 +164,9 @@ fn remove_user(call: arch::CallFrame) -> CallOutcome {
     if !privileged() {
         return CallOutcome::Return(encode_error(Error::PermissionDenied));
     }
-    let uid = call.arguments[0] as u32;
+    let Ok(uid) = u32::try_from(call.arguments[0]) else {
+        return CallOutcome::Return(encode_error(Error::InvalidArgument));
+    };
     match security::users::remove(uid) {
         Ok(()) => {
             arch::serial::write_str("protofire: user removed, uid ");
@@ -252,10 +258,16 @@ fn set_security_descriptor(call: arch::CallFrame, caller: Option<u32>) -> CallOu
         updated.mode = mode;
     }
     if flags & abi::fs::SECURITY_DESCRIPTOR_UPDATE_OWNER_UID != 0 {
-        updated.owner_uid = call.arguments[4] as u32;
+        let Ok(uid) = u32::try_from(call.arguments[4]) else {
+            return CallOutcome::Return(encode_error(Error::InvalidArgument));
+        };
+        updated.owner_uid = uid;
     }
     if flags & abi::fs::SECURITY_DESCRIPTOR_UPDATE_OWNER_GID != 0 {
-        updated.owner_gid = call.arguments[5] as u32;
+        let Ok(gid) = u32::try_from(call.arguments[5]) else {
+            return CallOutcome::Return(encode_error(Error::InvalidArgument));
+        };
+        updated.owner_gid = gid;
     }
     match filesystem.update_security_descriptor(&relative, updated) {
         Ok(()) => {
