@@ -1603,14 +1603,18 @@ pub fn mapped_pages(space: &AddressSpace, out: &mut [MappedPage]) -> Option<usiz
 /// nothing checked.
 /// Walk every present leaf page mapped in the user window of `space`.
 ///
+/// The caller must guarantee exclusive access to `space`'s own page tables
+/// (for instance `fork_from` holding `SCHEDULER.lock()` for a single-threaded
+/// parent).  Avoiding `TABLES.lock()` keeps the walk from contending with
+/// unrelated processes running `mmap`/`munmap` on other CPUs.
+///
 /// Returns `false` if any upper-level table entry is invalid or a block entry
 /// above the leaf level.
 #[cfg(target_os = "none")]
 fn for_each_mapped_page(space: &AddressSpace, mut visit: impl FnMut(MappedPage)) -> bool {
-    let tables = TABLES.lock();
-    let _ = &*tables;
     // SAFETY: `space.root()` is the root table's frame this space owns, and
-    // `TABLES` is held for the entire walk.
+    // the caller guarantees no other CPU mutates `space`'s page tables during
+    // the walk.
     let root = unsafe { &*(space.root() as *const PageTable) };
     let base_root_index = index(Level::Root, USER_BASE);
     for root_index in base_root_index..paging::ENTRIES_PER_TABLE {
