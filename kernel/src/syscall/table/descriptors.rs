@@ -9,7 +9,80 @@
 
 use super::*;
 
+/// Side effects collected before descriptors are dropped, applied after the
+/// registry lock is released.
+#[derive(Default)]
+pub(crate) struct CloseEffects {
+    pub(crate) woke_pipe_writer: bool,
+    pub(crate) keys: alloc::vec::Vec<crate::scheduler::task::WaitKey>,
+    pub(crate) local_names: alloc::vec::Vec<alloc::string::String>,
+}
+
+impl CloseEffects {
+    /// Record the wake, epoll and local-name side effects of dropping
+    /// `descriptor`.
+    pub(crate) fn record(&mut self, descriptor: &Descriptor) {
+        match descriptor {
+            Descriptor::Pipe { end, .. } => {
+                if end.kind() == crate::pipe::Kind::Write {
+                    self.woke_pipe_writer = true;
+                }
+                self.keys.push(end.pipe().key());
+            }
+            Descriptor::Event { event, .. } => self.keys.push(event.key()),
+            Descriptor::Timer { timer, .. } => self.keys.push(timer.key()),
+            Descriptor::Mq { queue, .. } => self.keys.push(queue.key()),
+            Descriptor::LocalListener { name, .. } => self.local_names.push(name.clone()),
+            _ => {}
+        }
+    }
+
+    /// Whether any side effect needs to run after the lock is dropped.
+    pub(crate) fn is_empty(&self) -> bool {
+        !self.woke_pipe_writer && self.keys.is_empty() && self.local_names.is_empty()
+    }
+
+    /// Release local names, wake blocked pipe readers and notify epoll
+    /// instances.  Returns `(woken_blocked, woken_keyed)`.
+    pub(crate) fn notify(self, report_close: bool) -> (usize, usize) {
+        for name in self.local_names {
+            crate::local::release(name.as_bytes());
+        }
+        let woken = if self.woke_pipe_writer {
+            crate::scheduler::wake_blocked()
+        } else {
+            0
+        };
+        let mut keyed = 0;
+        for key in self.keys {
+            keyed += crate::epoll::notify(key);
+        }
+        if report_close && self.woke_pipe_writer {
+            crate::process::diag::write_str("protofire: a close woke ");
+            crate::process::diag::write_u32(woken as u32);
+            crate::process::diag::write_str(" blocked and ");
+            crate::process::diag::write_u32(keyed as u32);
+            crate::process::diag::write_str(" keyed task(s)\n");
+        }
+        if woken + keyed > 0 {
+            #[cfg(target_os = "none")]
+            // SAFETY: the boot's own IPI path, installed before any program
+            // ran.
+            unsafe {
+                arch::send_ipi_to_others()
+            };
+        }
+        (woken, keyed)
+    }
+}
+
 impl SyscallTable {
+    /// Drain the accumulated close side effects so the caller can run them
+    /// after releasing the registry lock.
+    pub(crate) fn take_close_effects(&mut self) -> CloseEffects {
+        core::mem::take(&mut self.close_effects)
+    }
+
     /// Close a descriptor, returning its slot to the table.
     ///
     /// Refused for a descriptor another process opened: a `Close` a program did
@@ -22,7 +95,8 @@ impl SyscallTable {
             .get_mut(slot)
             .ok_or(Error::InvalidArgument)?
             .take()
-            .ok_or(Error::InvalidArgument);
+            .ok_or(Error::InvalidArgument)?;
+        self.close_effects.record(&taken);
         // The flags are the descriptor's, so closing it clears them.  A slot
         // that kept them would hand the next occupant an `FD_CLOEXEC` nobody
         // set, which `insert` also guards against and this makes redundant
@@ -32,7 +106,8 @@ impl SyscallTable {
         // a later open reuses must not arrive carrying a stranger's mask.
         self.descriptor_rights[slot] = 0;
         self.clear_number(caller, number);
-        taken.map(|_| ())
+        drop(taken);
+        Ok(())
     }
 
     /// Close a descriptor with no ownership check.
@@ -88,8 +163,12 @@ impl SyscallTable {
             if let Some(number) = self.number_of(caller, slot) {
                 self.clear_number(caller, number);
             }
-            self.descriptors[slot] = None;
+            if let Some(taken) = self.descriptors[slot].take() {
+                self.close_effects.record(&taken);
+                drop(taken);
+            }
             self.descriptor_flags[slot] = 0;
+            self.descriptor_rights[slot] = 0;
             closed += 1;
         }
         closed
@@ -189,8 +268,12 @@ impl SyscallTable {
         // no free slot still succeeds: the slot the target occupied is the one
         // the copy goes into, which is what makes `Dup2` usable when the table
         // is full.
-        self.descriptors[target_slot] = None;
+        if let Some(replaced) = self.descriptors[target_slot].take() {
+            self.close_effects.record(&replaced);
+            drop(replaced);
+        }
         self.descriptor_flags[target_slot] = 0;
+        self.descriptor_rights[target_slot] = 0;
         let source = self
             .descriptors
             .get(slot)

@@ -236,7 +236,7 @@ mod app;
 // The wrappers are called from target-only handlers; a host build has no
 // syscalls and no lines to keep quiet.
 #[cfg_attr(not(target_os = "none"), allow(dead_code))]
-mod diag;
+pub(crate) mod diag;
 mod dispatch;
 #[cfg(target_os = "none")]
 mod epoll;

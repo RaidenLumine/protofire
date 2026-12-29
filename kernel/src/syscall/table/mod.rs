@@ -495,6 +495,7 @@ pub struct SyscallTable {
     /// the mask means per variant is [`default_rights`]'s to state, and it is
     /// narrowed only by a transfer -- a `Dup` and a fork copy it.
     descriptor_rights: [u32; MAX_DESCRIPTORS],
+    close_effects: descriptors::CloseEffects,
     namespace: Option<Arc<MountTable>>,
 }
 
@@ -557,10 +558,18 @@ pub fn serve(arguments: &mut Arguments<'_>) -> Option<Result<Dispatch>> {
     // The borrow is exclusive for the length of the call, which is what the
     // table's methods require, and the lock is what makes it exclusive across
     // CPUs rather than across one CPU's calls.
-    REGISTRY
-        .lock()
-        .as_mut()
-        .map(|table| table.dispatch(arguments))
+    let report_close = arguments.context.number == SyscallNumber::Close as usize;
+    let (result, effects) = {
+        let mut guard = REGISTRY.lock();
+        let table = guard.as_mut()?;
+        let result = table.dispatch(arguments);
+        let effects = table.take_close_effects();
+        (result, effects)
+    };
+    if !effects.is_empty() {
+        effects.notify(report_close);
+    }
+    Some(result)
 }
 
 /// Register one end of a stream with the installed registry, answering its
@@ -995,10 +1004,17 @@ pub fn inherit(parent: u32, child: u32) -> Option<usize> {
 /// close a blocked reader has been waiting for.  `None` when no registry is
 /// installed, which is the state before the boot mounts its namespace.
 pub fn release_owned(owner: u32) -> Option<usize> {
-    REGISTRY
-        .lock()
-        .as_mut()
-        .map(|table| table.release_owned(owner))
+    let (released, effects) = {
+        let mut guard = REGISTRY.lock();
+        let table = guard.as_mut()?;
+        let released = table.release_owned(owner);
+        let effects = table.take_close_effects();
+        (released, effects)
+    };
+    if !effects.is_empty() {
+        effects.notify(false);
+    }
+    Some(released)
 }
 
 /// The DCCP listening port a descriptor names, if it names one and the
@@ -1037,10 +1053,20 @@ pub fn attach_dccp(connection: usize, owner: u32) -> abi::Result<usize> {
 /// A boot with no registry answers zero, which is the honest number: no
 /// descriptors existed for the flag to act on.
 pub fn close_on_exec(owner: u32) -> usize {
-    match REGISTRY.lock().as_mut() {
-        Some(table) => table.close_on_exec(owner),
-        None => 0,
+    let (closed, effects) = {
+        let mut guard = REGISTRY.lock();
+        match guard.as_mut() {
+            Some(table) => {
+                let closed = table.close_on_exec(owner);
+                (closed, table.take_close_effects())
+            }
+            None => (0, descriptors::CloseEffects::default()),
+        }
+    };
+    if !effects.is_empty() {
+        effects.notify(false);
     }
+    closed
 }
 
 /// The pipe end a descriptor names, if it names one and the registry is up.

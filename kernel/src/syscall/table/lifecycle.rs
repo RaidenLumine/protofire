@@ -18,6 +18,7 @@ impl SyscallTable {
             numbers: BTreeMap::new(),
             descriptor_flags: [0; MAX_DESCRIPTORS],
             descriptor_rights: [0; MAX_DESCRIPTORS],
+            close_effects: descriptors::CloseEffects::default(),
             namespace: None,
         }
     }

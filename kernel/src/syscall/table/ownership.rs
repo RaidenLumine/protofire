@@ -261,8 +261,8 @@ impl SyscallTable {
         // slot while the loop below takes it.
         let names = self.local_names_of(owner);
         let mut released = 0;
-        for slot in &mut self.descriptors {
-            let owned = match slot {
+        for index in 0..MAX_DESCRIPTORS {
+            let owned = match &self.descriptors[index] {
                 Some(Descriptor::File { owner: held, .. })
                 | Some(Descriptor::Pipe { owner: held, .. })
                 | Some(Descriptor::UdpSocket { owner: held, .. })
@@ -282,13 +282,25 @@ impl SyscallTable {
                 | Some(Descriptor::Service { owner: held, .. }) => *held == owner,
                 None => false,
             };
-            if owned {
-                slot.take();
+            if owned && let Some(taken) = self.descriptors[index].take() {
+                self.close_effects.record(&taken);
+                self.descriptor_flags[index] = 0;
+                self.descriptor_rights[index] = 0;
+                drop(taken);
                 released += 1;
             }
         }
+        // Retain explicit local-name cleanup for any descriptor whose name was
+        // already recorded, even before `notify` runs outside the lock.
         for name in names {
-            crate::local::release(name.as_bytes());
+            if !self
+                .close_effects
+                .local_names
+                .iter()
+                .any(|existing| existing == &name)
+            {
+                self.close_effects.local_names.push(name);
+            }
         }
         // The process is gone, so no number of its may name a slot again.
         self.numbers.remove(&owner);
