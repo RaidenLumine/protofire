@@ -866,6 +866,9 @@ pub fn advance_with_status(
         // of the timer interrupt) in program context so a task parked only on
         // a service completion wakes even when no other task is runnable.
         crate::deferred::run();
+        if has_selectable() {
+            continue;
+        }
         arch::wait_for_a_wakeup();
         crate::deferred::run();
         idle_turns += 1;
