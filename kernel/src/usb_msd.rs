@@ -294,6 +294,9 @@ impl BlockDevice for UsbMsdBlockDevice {
     fn read_blocks(&self, lba: u64, buffer: &mut [u8]) -> Result<()> {
         // Use the real READ CAPACITY block size, not the 512-byte fallback.
         let block_size = self.block_size();
+        if block_size == 0 {
+            return Err(Error::DeviceError);
+        }
         let nblocks = buffer.len() / block_size;
         let usable = nblocks * block_size;
         scsi_read_10(self.slot_id, lba, &mut buffer[..usable])
@@ -301,6 +304,9 @@ impl BlockDevice for UsbMsdBlockDevice {
 
     fn write_blocks(&self, lba: u64, data: &[u8]) -> Result<()> {
         let block_size = self.block_size();
+        if block_size == 0 {
+            return Err(Error::DeviceError);
+        }
         let nblocks = data.len() / block_size;
         let usable = nblocks * block_size;
         scsi_write_10(self.slot_id, lba, &data[..usable])
@@ -341,6 +347,9 @@ fn device_block_size(slot_id: u8) -> usize {
 
 fn scsi_read_10(slot_id: u8, lba: u64, buffer: &mut [u8]) -> Result<()> {
     let block_size = device_block_size(slot_id);
+    if block_size == 0 {
+        return Err(Error::DeviceError);
+    }
     let total_blocks = buffer.len() / block_size;
     let mut done = 0usize;
     while done < total_blocks {
@@ -368,6 +377,9 @@ fn scsi_read_10(slot_id: u8, lba: u64, buffer: &mut [u8]) -> Result<()> {
 
 fn scsi_write_10(slot_id: u8, lba: u64, data: &[u8]) -> Result<()> {
     let block_size = device_block_size(slot_id);
+    if block_size == 0 {
+        return Err(Error::DeviceError);
+    }
     let total_blocks = data.len() / block_size;
     let mut done = 0usize;
     while done < total_blocks {
@@ -399,18 +411,24 @@ fn scsi_test_unit_ready(slot_id: u8) -> Result<()> {
     bot_transfer(slot_id, &cdb, None)
 }
 
+fn parse_read_capacity(resp: &[u8; 8]) -> Result<(u64, usize)> {
+    // Response is big-endian.
+    // SAFETY: `resp` is exactly 8 bytes, matching `ScsiReadCapacity10`; the
+    // unaligned read keeps it independent of stack alignment.
+    let cap = unsafe { core::ptr::read_unaligned(resp.as_ptr() as *const ScsiReadCapacity10) };
+    let lba = u32::from_be(cap.returned_lba);
+    let block_len = u32::from_be(cap.block_length);
+    if block_len == 0 || !block_len.is_power_of_two() {
+        return Err(Error::DeviceError);
+    }
+    Ok((lba as u64 + 1, block_len as usize))
+}
+
 fn scsi_read_capacity(slot_id: u8) -> Result<(u64, usize)> {
     let cdb = [SCSI_READ_CAPACITY_10, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     let mut resp = [0u8; 8];
     bot_transfer(slot_id, &cdb, Some(BotData::In(&mut resp)))?;
-    // Response is big-endian.
-    // SAFETY: the device wrote the 8 bytes of a READ CAPACITY response into
-    // `resp`, the buffer `bot_transfer` filled; the copy is what keeps the read
-    // independent of the record's alignment.
-    let cap = unsafe { core::ptr::read_unaligned(resp.as_ptr() as *const ScsiReadCapacity10) };
-    let lba = u32::from_be(cap.returned_lba);
-    let block_len = u32::from_be(cap.block_length);
-    Ok((lba as u64 + 1, block_len as usize))
+    parse_read_capacity(&resp)
 }
 
 /// SCSI INQUIRY -- fetch the standard inquiry data (36 bytes).
@@ -1045,5 +1063,24 @@ mod tests {
         // empty string: a listing that carried `""` would be a device a program
         // cannot match on at all.
         assert_eq!(device_name(u8::MAX), DEVICE_NAME);
+    }
+
+    #[test]
+    fn zero_or_non_power_of_two_block_length_is_refused() {
+        let mut resp = [0u8; 8];
+        resp[0..4].copy_from_slice(&100u32.to_be_bytes());
+        assert_eq!(
+            super::parse_read_capacity(&resp),
+            Err(abi::Error::DeviceError)
+        );
+
+        resp[4..8].copy_from_slice(&513u32.to_be_bytes());
+        assert_eq!(
+            super::parse_read_capacity(&resp),
+            Err(abi::Error::DeviceError)
+        );
+
+        resp[4..8].copy_from_slice(&512u32.to_be_bytes());
+        assert_eq!(super::parse_read_capacity(&resp), Ok((101, 512)));
     }
 }
