@@ -2282,9 +2282,9 @@ host value, not a range or a score.
 
 The budget is calibrated, not guessed. One instrumented x86_64 boot printed
 each case's monotonic elapsed seconds: fork-wait 5, file-roundtrip 5,
-path-walk 0, alloc-churn 12. The 30-second per-case budget leaves more than
-twice the slowest observation. A case that reaches it is stalled, not merely
-slow.
+path-walk 0, alloc-churn 12. The 60-second per-case budget leaves several
+times the slowest observation and still bounds a slow emulated host. A case
+that reaches it is stalled, not merely slow.
 
 The load found two defects a short boot would not. Fork-wait first parked
 the parent on its own pid: it passed a child's byte-slot mark to

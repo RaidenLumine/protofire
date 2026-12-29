@@ -122,12 +122,12 @@ const ITERATIONS: usize = 64;
 ///
 /// Calibrated on x86_64 with one instrumented boot that printed each case's
 /// monotonic elapsed seconds: fork-wait 5, file-roundtrip 5, path-walk 0,
-/// alloc-churn 12.  The slowest was alloc-churn, so 30 seconds leaves more
-/// than twice the observed work on the same machine and a wider margin on
-/// the ones that clock faster.  A case that runs this long is stalled, not
-/// merely slow.
+/// alloc-churn 12.  The slowest was alloc-churn; under emulation the same
+/// case measured over 30 seconds on a slower host, so the budget is 60
+/// seconds, several times the observed work without letting a stalled case
+/// run without end.  A case that reaches it is stalled, not merely slow.
 #[cfg(target_os = "none")]
-const WATCHDOG_NS: u64 = 30_000_000_000;
+const WATCHDOG_NS: u64 = 60_000_000_000;
 
 /// Most workers a case forks in one batch.  Eight covers every machine's CPU
 /// count (at most five) with headroom and keeps the stack arrays small.
