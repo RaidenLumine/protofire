@@ -176,6 +176,9 @@ fn mount(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
     else {
         return CallOutcome::Return(encode_error(Error::InvalidArgument));
     };
+    let Ok(target) = fs::path::normalize_path(&target, "/") else {
+        return CallOutcome::Return(encode_error(Error::InvalidArgument));
+    };
     let Some(kind) = read_string(
         call.arguments[2],
         call.arguments[3],
@@ -210,6 +213,9 @@ fn umount(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
     }
     let Some(target) = read_string(call.arguments[0], call.arguments[1], fs_abi::MOUNT_PATH_MAX)
     else {
+        return CallOutcome::Return(encode_error(Error::InvalidArgument));
+    };
+    let Ok(target) = fs::path::normalize_path(&target, "/") else {
         return CallOutcome::Return(encode_error(Error::InvalidArgument));
     };
     match crate::syscall::table::unmount(&target) {
