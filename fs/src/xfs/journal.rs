@@ -43,8 +43,6 @@ const XFS_BLF_HDR_SIZE: usize = 32;
 const XFS_LI_BUF: u16 = 0x3132;
 /// The buffer format's "more buffer data" flag.
 const XFS_BLF_INODE_BUF: u16 = 0x2;
-/// The buffer format's tail flag, the item's last piece.
-const XFS_BLF_TAIL: u16 = 0x20;
 
 // the header's fields
 
