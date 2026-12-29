@@ -35,9 +35,7 @@ pub(super) fn serve_protocols(
                 abi::Error::InvalidArgument,
             )));
         }
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         // SAFETY: the range is inside the user window and not empty, which
         // `user_range` checked, and the pages behind it are mapped in the
         // calling task's own root.  The send reads the
@@ -71,9 +69,7 @@ pub(super) fn serve_protocols(
         || number == SyscallNumber::DccpConnect as usize
         || number == SyscallNumber::DccpClose as usize
     {
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         let outcome = through_registry(&mut context, None, None, None);
         if let CallOutcome::Return(answer) = outcome {
             let refused = abi::syscall::is_error_status(answer);
@@ -106,9 +102,7 @@ pub(super) fn serve_protocols(
     if number == SyscallNumber::DccpAccept as usize {
         let descriptor = call.arguments[0];
         let owner = crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS);
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(owner);
+        let mut context = crate::process::caller_context(number, call.arguments);
         let mut answer = through_registry(&mut context, None, None, None);
         if matches!(answer, CallOutcome::Return(value) if value == usize::MAX) {
             // Nothing was waiting.  The re-check asks the connection table

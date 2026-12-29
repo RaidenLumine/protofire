@@ -218,12 +218,10 @@ pub(super) fn serve_reads(
             // a program can never name or close, and a program that retried
             // would leak one per attempt.  `Close` is the same release the
             // caller would have made.
-            let mut context =
-                syscall::SyscallContext::new(SyscallNumber::Close as usize, [read, 0, 0, 0, 0, 0])
-                    .with_identity(security::mac::MAC_TYPE_SYSTEM)
-                    .with_caller(
-                        crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS),
-                    );
+            let mut context = crate::process::caller_context(
+                SyscallNumber::Close as usize,
+                [read, 0, 0, 0, 0, 0],
+            );
             let _ = through_registry(&mut context, None, None, None);
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::OutOfMemory,

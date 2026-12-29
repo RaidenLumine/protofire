@@ -66,7 +66,7 @@ fn open_resolved(
     // The action decides the permission.  A descriptor opened for writing is a
     // request to write, and asking the policy about a read would grant a write
     // on the strength of a read rule.
-    let subject = context.identity.unwrap_or(mac::MAC_TYPE_UNLABELED);
+    let subject = crate::process::caller_token(context).mac_type();
     let permission = if flags & (fs_abi::OPEN_FLAG_WRITE | fs_abi::OPEN_FLAG_CREATE) != 0 {
         mac::MAC_PERM_WRITE
     } else {
@@ -101,8 +101,8 @@ fn open_resolved(
     // filesystem, which is what lets a second one be mounted without this
     // handler changing.
     let namespace = table.namespace().ok_or(Error::NotFound)?;
-    let node = match namespace.lookup(resolved) {
-        Ok(node) => node,
+    let (node, created) = match namespace.lookup(resolved) {
+        Ok(node) => (node, false),
         // A create that names an existing path is the open that was asked for,
         // so the miss is only a creation when the lookup is the one failure a
         // creation cures.  Every other answer, a volume that refused, a path
@@ -111,10 +111,29 @@ fn open_resolved(
         Err(Error::NotFound) if flags & fs_abi::OPEN_FLAG_CREATE != 0 => {
             let (filesystem, relative) = namespace.resolve(resolved)?;
             filesystem.create_file(&relative)?;
-            namespace.lookup(resolved)?
+            (namespace.lookup(resolved)?, true)
         }
         Err(error) => return Err(error),
     };
+    // An existing file's mode bits are checked against the caller's real
+    // identity token.  Creating a new file keeps the volume's default owner
+    // and mode, which is the documented boundary of RFC 0050.
+    if !created {
+        let metadata = node.metadata()?;
+        let mut required: u16 = 0;
+        if flags == fs_abi::OPEN_FLAG_NONE || flags & fs_abi::OPEN_FLAG_READ != 0 {
+            required |= abi::fs::ACCESS_READ_BIT;
+        }
+        if flags & fs_abi::OPEN_FLAG_WRITE != 0 {
+            required |= abi::fs::ACCESS_WRITE_BIT;
+        }
+        if !metadata
+            .security
+            .grants_access(required, crate::process::caller_token(context))
+        {
+            return Err(Error::PermissionDenied);
+        }
+    }
 
     // The opener is the owner: the process that asked, as the kernel recorded
     // it, so its exit can release the slot.  A caller the kernel made itself

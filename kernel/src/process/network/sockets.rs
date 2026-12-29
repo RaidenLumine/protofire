@@ -45,9 +45,7 @@ pub(super) fn serve_sockets(
         } else {
             None
         };
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         let outcome = through_registry(&mut context, None, None, send_buffer);
         if let CallOutcome::Return(answer) = outcome
             && !abi::syscall::is_error_status(answer)
@@ -94,9 +92,7 @@ pub(super) fn serve_sockets(
         } else {
             None
         };
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         let outcome = through_registry(&mut context, None, None, send_buffer);
         // The evidence, printed by the kernel because a program has no way to
         // print one: the port bound and the descriptor it became, or the
@@ -338,9 +334,7 @@ pub(super) fn serve_sockets(
     // The stream calls that answer at once: a listen, and a connect.  The
     // accept parks, and it is the branch below.
     if number == SyscallNumber::ListenTcp as usize || number == SyscallNumber::ConnectTcp as usize {
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         let outcome = through_registry(&mut context, None, None, None);
         if let CallOutcome::Return(answer) = outcome
             && !abi::syscall::is_error_status(answer)
@@ -376,9 +370,7 @@ pub(super) fn serve_sockets(
     if number == SyscallNumber::AcceptLocal as usize {
         let descriptor = call.arguments[0];
         let owner = crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS);
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(owner);
+        let mut context = crate::process::caller_context(number, call.arguments);
         let mut answer = through_registry(&mut context, None, None, None);
         if matches!(answer, CallOutcome::Return(value) if value == usize::MAX) {
             // The queue was empty.  The re-check asks the same handler again

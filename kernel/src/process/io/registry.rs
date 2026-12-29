@@ -81,13 +81,9 @@ pub(super) fn serve_registry(
             }
         };
 
-        // The caller's identity is the boot's own label.  A program this boot
-        // started speaks with the boot's voice; there is no per-process label
-        // yet, and the change that introduces one is the change that decides
-        // what a program is allowed to be.
-        let mut context = syscall::SyscallContext::new(number, [0, flags, 0, 0, 0, 0])
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        // The caller's identity derives the context label: root keeps the
+        // system label, a lowered uid carries the user label.
+        let mut context = crate::process::caller_context(number, [0, flags, 0, 0, 0, 0]);
         let outcome = through_registry(&mut context, Some(path), None, None);
         if let CallOutcome::Return(descriptor) = outcome {
             // **Only a descriptor is an open.**  The registry answers an error
@@ -137,12 +133,10 @@ pub(super) fn serve_registry(
                 abi::Error::InvalidArgument,
             )));
         }
-        let mut context = syscall::SyscallContext::new(
+        let mut context = crate::process::caller_context(
             number,
             [call.arguments[0], call.arguments[1], buffer, length, 0, 0],
-        )
-        .with_identity(security::mac::MAC_TYPE_SYSTEM)
-        .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        );
         // SAFETY: the range is inside the user window and not empty, which
         // `user_range` checked, and the pages behind it are mapped in the
         // calling task's own root.  The handler writes only
@@ -184,9 +178,8 @@ pub(super) fn serve_registry(
             crate::syscall::table::event_at(call.arguments[0], caller).map(|event| event.key()),
             crate::syscall::table::timer_at(call.arguments[0], caller).map(|timer| timer.key()),
         ];
-        let mut context = syscall::SyscallContext::new(number, [call.arguments[0], 0, 0, 0, 0, 0])
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context =
+            crate::process::caller_context(number, [call.arguments[0], 0, 0, 0, 0, 0]);
         let outcome = through_registry(&mut context, None, None, None);
         if matches!(outcome, CallOutcome::Return(0)) {
             // The keyed wake is now the fan-out too: the instances registered
@@ -234,9 +227,7 @@ pub(super) fn serve_registry(
         // report: a program's descriptor numbers are its own and it prints none
         // of them, and a `Dup` that answered without making a handle would be
         // indistinguishable from one that worked.
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         let outcome = through_registry(&mut context, None, None, None);
         if let CallOutcome::Return(answer) = outcome
             && !abi::syscall::is_error_status(answer)
@@ -256,9 +247,7 @@ pub(super) fn serve_registry(
         // named, and whatever that number held is closed first.  The line says
         // where it landed and that the answer was that target, which is the one
         // property separating this call from `Dup`.
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         let outcome = through_registry(&mut context, None, None, None);
         if let CallOutcome::Return(answer) = outcome
             && !abi::syscall::is_error_status(answer)
@@ -282,9 +271,7 @@ pub(super) fn serve_registry(
         // number the program chose, so a boot that printed only the answer
         // could not say which command produced it -- and `F_GETFL` answering
         // three and `F_DUPFD` answering three are two very different facts.
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         let outcome = through_registry(&mut context, None, None, None);
         if let CallOutcome::Return(answer) = outcome
             && !abi::syscall::is_error_status(answer)
@@ -337,9 +324,7 @@ pub(super) fn serve_registry(
         let name = unsafe { core::slice::from_raw_parts_mut(name as *mut u8, name_length) };
         // SAFETY: as above; the value range was validated with the read flag.
         let value = unsafe { core::slice::from_raw_parts(value as *const u8, value_length) };
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         let outcome =
             through_registry_with(&mut context, Some(path), None, Some(name), Some(value));
         if matches!(outcome, CallOutcome::Return(0)) {
@@ -384,9 +369,7 @@ pub(super) fn serve_registry(
         // flag, so every page of it is writable in this task's own root.
         let destination =
             unsafe { core::slice::from_raw_parts_mut(destination as *mut u8, length) };
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         let outcome = through_registry_with(
             &mut context,
             Some(path),
@@ -421,9 +404,7 @@ pub(super) fn serve_registry(
                 abi::Error::InvalidArgument,
             )));
         }
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         // SAFETY: the range is inside the user window and mapped in the calling
         // task's own root, which `user_range` checked.  The handler writes the
         // packed list and nothing past it.
@@ -458,9 +439,7 @@ pub(super) fn serve_registry(
         // SAFETY: the range is inside the user window and the handler only
         // reads it.
         let name = unsafe { core::slice::from_raw_parts_mut(name as *mut u8, name_length) };
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         let outcome = through_registry(&mut context, Some(path), None, Some(name));
         return Some(outcome);
     }
@@ -498,9 +477,7 @@ pub(super) fn serve_registry(
                 }
             }
         };
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         // SAFETY: the range is inside the user window and mapped in the calling
         // task's own root, which `user_range` checked.  The handler writes the
         // record and nothing past it.
@@ -542,9 +519,7 @@ pub(super) fn serve_registry(
                 abi::Error::InvalidArgument,
             )));
         }
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         // SAFETY: as above.
         let destination = unsafe { core::slice::from_raw_parts_mut(record as *mut u8, length) };
         let outcome = through_registry(&mut context, Some(path), None, Some(destination));
@@ -589,9 +564,7 @@ pub(super) fn serve_registry(
                 }
             }
         };
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         // SAFETY: as above.
         let destination = unsafe { core::slice::from_raw_parts_mut(record as *mut u8, length) };
         let outcome = through_registry(&mut context, path, None, Some(destination));
@@ -635,9 +608,7 @@ pub(super) fn serve_registry(
                 abi::Error::InvalidArgument,
             )));
         }
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         // SAFETY: the range is inside the user window and mapped in the calling
         // task's own root, which `user_range` checked.  The handler writes each
         // record's `revents` and nothing past the array.
@@ -663,9 +634,7 @@ pub(super) fn serve_registry(
         // number does not exist.
         let descriptor = call.arguments[0];
         let flags = call.arguments[1];
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         let outcome = through_registry(&mut context, None, None, None);
         if matches!(outcome, CallOutcome::Return(0)) {
             crate::process::diag::write_str("protofire: process ");
@@ -696,9 +665,7 @@ pub(super) fn serve_registry(
                 abi::Error::InvalidArgument,
             )));
         }
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         // SAFETY: the range is inside the user window and not empty, which
         // `user_range` checked, and the pages behind it are mapped in the
         // calling task's own root.  The handler writes the

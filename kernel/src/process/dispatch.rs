@@ -207,6 +207,12 @@ pub(crate) enum Request {
         record: usize,
         length: usize,
     },
+    SetUid {
+        uid: u32,
+    },
+    SetGid {
+        gid: u32,
+    },
 }
 
 /// The operations a decoded lifecycle or signal call performs.
@@ -254,6 +260,9 @@ pub(crate) trait Execution {
     );
     fn file_timestamps(&mut self, path: &str, record: usize, length: usize) -> Result<(), Error>;
     fn query_process(&mut self, pid: u32, record: usize, length: usize) -> Result<(), Error>;
+    fn current_uid(&self) -> Option<u32>;
+    fn current_gid(&self) -> Option<u32>;
+    fn set_identity(&mut self, uid: Option<u32>, gid: Option<u32>) -> bool;
 }
 
 /// The production execution context, holding the caller's frame.
@@ -413,6 +422,19 @@ impl Execution for KernelExecution<'_> {
             Err(Error::NotImplemented)
         }
     }
+
+    fn current_uid(&self) -> Option<u32> {
+        crate::scheduler::current_uid()
+    }
+
+    fn current_gid(&self) -> Option<u32> {
+        crate::scheduler::current_gid()
+    }
+
+    fn set_identity(&mut self, uid: Option<u32>, gid: Option<u32>) -> bool {
+        crate::scheduler::current_pid()
+            .is_some_and(|pid| crate::scheduler::set_identity_of(pid, uid, gid))
+    }
 }
 
 /// Decode `FileTimestamps(path, record, length)` against a memory view.
@@ -498,6 +520,74 @@ pub(crate) fn execute_query_process(
     }
 }
 
+/// Decode `SetUid(uid)` or `SetGid(gid)`.
+pub(crate) fn decode_identity(
+    number: SyscallNumber,
+    args: [usize; 6],
+    _memory: &dyn UserMemory,
+) -> Result<Request, Error> {
+    match number {
+        SyscallNumber::SetUid => Ok(Request::SetUid {
+            uid: args[0] as u32,
+        }),
+        SyscallNumber::SetGid => Ok(Request::SetGid {
+            gid: args[0] as u32,
+        }),
+        _ => Err(Error::NotImplemented),
+    }
+}
+
+/// Execute a decoded `SetUid` or `SetGid`.
+pub(crate) fn execute_identity(
+    request: &Request,
+    env: &mut dyn Execution,
+    _diag: &mut dyn Diagnostics,
+) -> CallOutcome {
+    let root = security::token::ROOT_USER_ID;
+    match request {
+        Request::SetUid { uid } => {
+            let Some(current_uid) = env.current_uid() else {
+                return CallOutcome::Return(abi::syscall::encode_error(Error::NotImplemented));
+            };
+            if current_uid != root && *uid != current_uid {
+                return CallOutcome::Return(abi::syscall::encode_error(Error::PermissionDenied));
+            }
+            if *uid == current_uid {
+                return CallOutcome::Return(0);
+            }
+            if security::users::by_uid(*uid).is_none() {
+                return CallOutcome::Return(abi::syscall::encode_error(Error::NotFound));
+            }
+            if env.set_identity(Some(*uid), None) {
+                CallOutcome::Return(0)
+            } else {
+                CallOutcome::Return(abi::syscall::encode_error(Error::NotFound))
+            }
+        }
+        Request::SetGid { gid } => {
+            let Some(current_gid) = env.current_gid() else {
+                return CallOutcome::Return(abi::syscall::encode_error(Error::NotImplemented));
+            };
+            let privileged = env.current_uid().is_some_and(|uid| uid == root);
+            if !privileged && *gid != current_gid {
+                return CallOutcome::Return(abi::syscall::encode_error(Error::PermissionDenied));
+            }
+            if *gid == current_gid {
+                return CallOutcome::Return(0);
+            }
+            if !security::users::has_gid(*gid) {
+                return CallOutcome::Return(abi::syscall::encode_error(Error::NotFound));
+            }
+            if env.set_identity(None, Some(*gid)) {
+                CallOutcome::Return(0)
+            } else {
+                CallOutcome::Return(abi::syscall::encode_error(Error::NotFound))
+            }
+        }
+        _ => CallOutcome::Return(abi::syscall::encode_error(Error::NotImplemented)),
+    }
+}
+
 /// A decoder turns the six argument words into a typed request.
 pub(crate) type Decoder = fn(SyscallNumber, [usize; 6], &dyn UserMemory) -> Result<Request, Error>;
 
@@ -563,6 +653,10 @@ pub(crate) fn entry(number: SyscallNumber) -> Entry {
         QueryProcess => Entry::Typed {
             decode: decode_query_process,
             execute: execute_query_process,
+        },
+        SetUid | SetGid => Entry::Typed {
+            decode: decode_identity,
+            execute: execute_identity,
         },
         AddUser | GetUid | GetGid | RemoveUser | SetSecurityDescriptor | SetUserPassword => {
             Entry::Family(Family::Identity)
@@ -743,6 +837,9 @@ mod tests {
         records: alloc::vec::Vec<(usize, usize, u32, usize)>,
         timestamps: alloc::vec::Vec<(alloc::string::String, usize, usize)>,
         queried: alloc::vec::Vec<(u32, usize, usize)>,
+        uid: Option<u32>,
+        gid: Option<u32>,
+        identity_calls: alloc::vec::Vec<(Option<u32>, Option<u32>)>,
     }
 
     impl Execution for RecordingExecution {
@@ -864,6 +961,22 @@ mod tests {
             }
             self.queried.push((pid, record, length));
             Ok(())
+        }
+        fn current_uid(&self) -> Option<u32> {
+            self.uid
+        }
+        fn current_gid(&self) -> Option<u32> {
+            self.gid
+        }
+        fn set_identity(&mut self, uid: Option<u32>, gid: Option<u32>) -> bool {
+            self.identity_calls.push((uid, gid));
+            if let Some(uid) = uid {
+                self.uid = Some(uid);
+            }
+            if let Some(gid) = gid {
+                self.gid = Some(gid);
+            }
+            true
         }
     }
 
@@ -1005,7 +1118,10 @@ mod tests {
         let Entry::Typed { execute, .. } = entry(SyscallNumber::WaitSignal) else {
             panic!("not typed");
         };
-        let mut env = RecordingExecution::default();
+        let mut env = RecordingExecution {
+            pid: Some(7),
+            ..RecordingExecution::default()
+        };
         let mut text = alloc::string::String::new();
         let outcome = execute(
             &Request::WaitSignal {
@@ -1022,7 +1138,6 @@ mod tests {
         let Entry::Typed { execute, .. } = entry(SyscallNumber::SendSignal) else {
             panic!("not typed");
         };
-        env.pid = Some(7);
         let mut text = alloc::string::String::new();
         let outcome = execute(
             &Request::SendSignal {
@@ -1057,8 +1172,10 @@ mod tests {
         let Entry::Typed { execute, .. } = entry(SyscallNumber::SpawnProcess) else {
             panic!("not typed");
         };
-        let mut env = RecordingExecution::default();
-        env.pid = Some(7);
+        let mut env = RecordingExecution {
+            pid: Some(7),
+            ..RecordingExecution::default()
+        };
         let mut text = alloc::string::String::new();
         let outcome = execute(
             &Request::SpawnProcess {
@@ -1228,5 +1345,91 @@ mod tests {
             outcome,
             CallOutcome::Return(value) if value == abi::syscall::encode_error(Error::NotFound)
         ));
+    }
+
+    /// SetUid and SetGid enforce registration, one-way lowering and the
+    /// non-privileged no-op.
+    #[test]
+    fn identity_changes_are_one_way_and_require_a_registered_account() {
+        let Entry::Typed { execute, .. } = entry(SyscallNumber::SetUid) else {
+            panic!("SetUid is not typed");
+        };
+        let mut env = RecordingExecution {
+            uid: Some(0),
+            gid: Some(0),
+            ..RecordingExecution::default()
+        };
+        let mut text = alloc::string::String::new();
+        let outcome = execute(&Request::SetUid { uid: 9001 }, &mut env, &mut text);
+        assert!(matches!(
+            outcome,
+            CallOutcome::Return(value) if value == abi::syscall::encode_error(Error::NotFound)
+        ));
+        security::users::add("identity-test", 2000, 2000, "/home/identity-test")
+            .expect("the test account is added");
+        let mut text = alloc::string::String::new();
+        let outcome = execute(&Request::SetUid { uid: 2000 }, &mut env, &mut text);
+        assert!(matches!(outcome, CallOutcome::Return(0)));
+        assert_eq!(env.uid, Some(2000));
+        assert_eq!(env.identity_calls, alloc::vec![(Some(2000), None)]);
+
+        // The lowered process may pass its current ids and nothing else.
+        let mut text = alloc::string::String::new();
+        assert!(matches!(
+            execute(&Request::SetUid { uid: 2000 }, &mut env, &mut text),
+            CallOutcome::Return(0)
+        ));
+        let mut text = alloc::string::String::new();
+        assert!(matches!(
+            execute(&Request::SetUid { uid: 0 }, &mut env, &mut text),
+            CallOutcome::Return(value)
+                if value == abi::syscall::encode_error(Error::PermissionDenied)
+        ));
+        let mut text = alloc::string::String::new();
+        assert!(matches!(
+            execute(&Request::SetUid { uid: 9001 }, &mut env, &mut text),
+            CallOutcome::Return(value)
+                if value == abi::syscall::encode_error(Error::PermissionDenied)
+        ));
+
+        let Entry::Typed { execute, .. } = entry(SyscallNumber::SetGid) else {
+            panic!("SetGid is not typed");
+        };
+        let mut root = RecordingExecution {
+            uid: Some(0),
+            gid: Some(0),
+            ..RecordingExecution::default()
+        };
+        let mut text = alloc::string::String::new();
+        let outcome = execute(&Request::SetGid { gid: 2000 }, &mut root, &mut text);
+        assert!(matches!(outcome, CallOutcome::Return(0)));
+        assert_eq!(root.gid, Some(2000));
+        let mut text = alloc::string::String::new();
+        let outcome = execute(&Request::SetGid { gid: 9001 }, &mut root, &mut text);
+        assert!(matches!(
+            outcome,
+            CallOutcome::Return(value) if value == abi::syscall::encode_error(Error::NotFound)
+        ));
+        env.gid = Some(2000);
+        let mut text = alloc::string::String::new();
+        let outcome = execute(&Request::SetGid { gid: 0 }, &mut env, &mut text);
+        assert!(matches!(
+            outcome,
+            CallOutcome::Return(value)
+                if value == abi::syscall::encode_error(Error::PermissionDenied)
+        ));
+    }
+
+    /// A file's mode bits are evaluated with the caller's real token, not the
+    /// guest default.
+    #[test]
+    fn a_caller_token_checks_mode_bits_as_owner_and_stranger() {
+        let descriptor = fs::SecurityDescriptor::new(1000, 1000, 0o600);
+        let owner = security::token::SecurityToken::for_caller(1000, 1000);
+        assert!(descriptor.grants_access(abi::fs::ACCESS_READ_BIT, owner));
+        assert!(descriptor.grants_access(abi::fs::ACCESS_WRITE_BIT, owner));
+        let stranger = security::token::SecurityToken::for_caller(1001, 1001);
+        assert!(!descriptor.grants_access(abi::fs::ACCESS_READ_BIT, stranger));
+        assert_eq!(descriptor.granted_mode_bits_for(stranger), 0);
     }
 }

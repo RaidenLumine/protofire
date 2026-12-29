@@ -605,6 +605,7 @@ impl Machine {
             "many-files",
             "large-write",
             "thread-churn",
+            "identity-drop",
         ];
         match suite {
             SystestSuite::Quick => QUICK,

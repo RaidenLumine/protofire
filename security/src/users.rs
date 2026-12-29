@@ -110,6 +110,11 @@ impl Users {
         self.accounts.iter().find(|user| user.name == name)
     }
 
+    /// Whether any account carries primary group `gid`.
+    pub fn has_gid(&self, gid: GroupId) -> bool {
+        self.accounts.iter().any(|user| user.gid == gid)
+    }
+
     /// Add an account, or refuse with the reason.
     ///
     /// A uid of zero is refused because root is the kernel's own identity; a
@@ -271,6 +276,11 @@ pub fn by_uid(uid: UserId) -> Option<User> {
     with_users(|users| users.by_uid(uid).cloned())
 }
 
+/// Whether any installed account carries primary group `gid`.
+pub fn has_gid(gid: GroupId) -> bool {
+    with_users(|users| users.has_gid(gid))
+}
+
 /// Every account in the installed table.
 pub fn accounts() -> Vec<User> {
     with_users(|users| users.accounts().to_vec())
@@ -416,5 +426,16 @@ mod tests {
         assert_ne!(alice.hash, bob.hash);
         assert!(users.check_password("alice", "shared"));
         assert!(users.check_password("bob", "shared"));
+    }
+
+    /// A gid lookup finds an account's group and refuses an unregistered one.
+    #[test]
+    fn a_gid_lookup_requires_a_registered_group() {
+        let mut users = Users::new();
+        users
+            .add("alice", 1000, 1000, "/home/alice")
+            .expect("the account is added");
+        assert!(users.has_gid(1000));
+        assert!(!users.has_gid(1001));
     }
 }

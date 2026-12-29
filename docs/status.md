@@ -656,11 +656,26 @@ protofire: mq told its owner by signal
 ### Identity, introspection and the app's own calls
 
 **Identity.**  `GetUid` and `GetGid` answer the running process's user and
-group, and the two are **inherited**: nothing in this ABI changes a running
-identity, so the boot's identity is every process's, and a fork copies it.
-That is a statement about this build rather than a design preference, and it
-is what the exercise's forked child asserts: a fork that reset the identity
-to root would answer a different uid from the process that made it.
+group, inherited by fork and spawn; `SetUid` and `SetGid` (210 and 211) lower
+the calling process and every thread of it to a registered account, one way,
+because the privilege test stays `uid == 0` (RFC 0050).  A registered uid
+comes from the user table and a registered gid from any account's primary
+group; an unregistered target is `NotFound`, and a lowered caller may pass its
+current ids as a no-op and gets `PermissionDenied` for anything else.  The
+fixed system label the ring-3 decoders carried is replaced by the derivation
+`root -> MAC_TYPE_SYSTEM`, other uids -> `MAC_TYPE_USER`, and the caller's
+real uid/gid token is what checks an existing file's mode bits in `open` and
+what `AccessQuery` reports, so a lowered process is allowed its own 0600 file
+and denied a root-owned 0600 file.  The boot's policy gains user-label rules
+for the scratch and user-data zones so that lowered process can still use the
+files its root predecessor could.  The full suite's `identity-drop` case
+runs the whole drop in a forked child: it registers uid 1000, sets the two
+files' descriptors, lowers the gid then the uid, checks the owned file and
+the denied root file, checks the administrative refusals, and checks a
+forked child, a spawned child and the detail/listing records carry the new
+identity.  That is what the exercise's forked child asserts: a fork that reset
+the identity to root would answer a different uid from the process that made
+it.
 `AddUser`, `RemoveUser` and `SetUserPassword` are the user table's writes,
 and `SetSecurityDescriptor` is the file-owner call the descriptors in `fs`
 already model: the mode and the two owner fields move, and the call passes
@@ -2352,7 +2367,7 @@ exit order for the anonymous wait, and orphan reaping.  RFC 0046 adds
 `thread-lifecycle`, and RFC 0049 adds `query-wait-reason`,
 `query-zombie-and-threads` and `query-name`.  `cargo xtask system-test
 --machine <m> --suite full` adds `process-table-limit`, `many-files`,
-`large-write` and `thread-churn` for p3. The first quick boot found `FileTimestamps` missing from
+`large-write`, `thread-churn` and `identity-drop` for p3. The first quick boot found `FileTimestamps` missing from
 the ring-3 argument decoder in `kernel/src/process/io/registry.rs`: the handler
 and table slot existed, but every program that called 207 got
 `NotImplemented`. The metadata and error cases failed as `fault` and `answer`

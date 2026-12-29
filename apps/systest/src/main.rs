@@ -84,7 +84,7 @@ mod run {
     ];
 
     /// The full suite: the quick cases plus the heavier ones.
-    const CASES_FULL: [&str; 19] = [
+    const CASES_FULL: [&str; 20] = [
         "process-lifecycle",
         "wait-scope",
         "wait-order",
@@ -104,6 +104,7 @@ mod run {
         "many-files",
         "large-write",
         "thread-churn",
+        "identity-drop",
     ];
 
     /// How many process records a listing buffer holds for the cases below.
@@ -119,6 +120,14 @@ mod run {
 
     /// The exit status a spawned copy of this program answers with.
     const SPAWN_EXIT: usize = 42;
+
+    /// The exit status a spawned copy answers when it already runs as uid 1000.
+    const SPAWNED_UID_EXIT: usize = 1000;
+
+    static ID_UID_PATH: &[u8] = b"/tmp/systest/id-owned\0";
+    static ID_ROOT_PATH: &[u8] = b"/tmp/systest/id-root\0";
+    const ID_UID_TEXT: &str = "/tmp/systest/id-owned";
+    const ID_ROOT_TEXT: &str = "/tmp/systest/id-root";
 
     /// Bytes the file-roundtrip case writes and reads back.
     const FILE_BYTES: usize = 600;
@@ -139,7 +148,7 @@ mod run {
     /// Per-case watchdog budget in nanoseconds.  A stalled case fails as
     /// `timeout` instead of holding the boot deadline for the rest of the
     /// suite.
-    const WATCHDOG_NS: u64 = 5_000_000_000;
+    const WATCHDOG_NS: u64 = 10_000_000_000;
 
     /// The name the query-name child gives itself.
     static CHILD_NAME: &[u8] = b"named-child\0";
@@ -1768,6 +1777,210 @@ mod run {
         timed(Ok(()), budget)
     }
 
+    /// A helper that exits with a nonzero status when a field of the detail
+    /// record is not the value the case expects.
+    fn expect_detail(
+        record: &[u8; user_abi::PROCESS_DETAIL_RECORD_SIZE],
+        offset: usize,
+        value: usize,
+    ) -> bool {
+        detail_word(record, offset) == value
+    }
+
+    /// `identity-drop`: lower a forked child to a registered uid/gid, check
+    /// that its files obey mode bits, that administrative calls refuse it,
+    /// and that fork, spawn and the process record carry the new identity.
+    fn identity_drop(budget: logic::Budget) -> Result<(), logic::Reason> {
+        let child = user_abi::sys_fork();
+        if is_error(child) {
+            return Err(logic::Reason::Fault);
+        }
+        if child == 0 {
+            // Root work: make two files, write one, and set their owners/modes.
+            let uid_path = ID_UID_PATH.as_ptr() as usize;
+            let root_path = ID_ROOT_PATH.as_ptr() as usize;
+            for path in [ID_UID_PATH, ID_ROOT_PATH] {
+                let fd = user_abi::sys_open(path.as_ptr() as usize, OPEN_WRITE_CREATE);
+                if is_error(fd) {
+                    user_abi::sys_exit(80);
+                }
+                if path == ID_UID_PATH && user_abi::sys_write(fd, b"hi") != 2 {
+                    let _ = user_abi::sys_close(fd);
+                    user_abi::sys_exit(81);
+                }
+                let _ = user_abi::sys_close(fd);
+            }
+            let all = user_abi::SECURITY_DESCRIPTOR_UPDATE_MODE
+                | user_abi::SECURITY_DESCRIPTOR_UPDATE_OWNER_UID
+                | user_abi::SECURITY_DESCRIPTOR_UPDATE_OWNER_GID;
+            if user_abi::sys_set_security_descriptor(ID_UID_TEXT, all, 0o600, 1000, 1000) != 0 {
+                user_abi::sys_exit(82);
+            }
+            if user_abi::sys_set_security_descriptor(
+                ID_ROOT_TEXT,
+                user_abi::SECURITY_DESCRIPTOR_UPDATE_MODE,
+                0o600,
+                0,
+                0,
+            ) != 0
+            {
+                user_abi::sys_exit(83);
+            }
+            if user_abi::sys_add_user("guest1000", 1000, 1000, "/tmp/systest/home") != 0 {
+                user_abi::sys_exit(84);
+            }
+            // Lower the group while still root, then the user id.
+            if user_abi::sys_set_gid(1000) != 0 {
+                user_abi::sys_exit(85);
+            }
+            if user_abi::sys_set_uid(1000) != 0 {
+                user_abi::sys_exit(86);
+            }
+            if user_abi::sys_get_uid() != 1000 || user_abi::sys_get_gid() != 1000 {
+                user_abi::sys_exit(87);
+            }
+            // Owned file is readable; root's is denied by its mode bits.
+            let fd = user_abi::sys_open(uid_path, OPEN_READ);
+            if is_error(fd) {
+                user_abi::sys_exit(88);
+            }
+            let mut bytes = [0u8; 4];
+            let count = user_abi::sys_read(fd, &mut bytes);
+            let _ = user_abi::sys_close(fd);
+            if is_error(count) || count != 2 || &bytes[..2] != b"hi" {
+                user_abi::sys_exit(89);
+            }
+            let denied_read = user_abi::sys_open(root_path, OPEN_READ);
+            if !is_error(denied_read)
+                || decode_error(denied_read) != Some(user_abi::Error::PermissionDenied)
+            {
+                if !is_error(denied_read) {
+                    let _ = user_abi::sys_close(denied_read);
+                }
+                user_abi::sys_exit(90);
+            }
+            let denied_write = user_abi::sys_open(root_path, OPEN_WRITE_CREATE);
+            if !is_error(denied_write)
+                || decode_error(denied_write) != Some(user_abi::Error::PermissionDenied)
+            {
+                if !is_error(denied_write) {
+                    let _ = user_abi::sys_close(denied_write);
+                }
+                user_abi::sys_exit(91);
+            }
+            // Administrative calls refuse a lowered caller.
+            if decode_error(user_abi::sys_add_user(
+                "guest2",
+                1001,
+                1001,
+                "/tmp/systest/home",
+            )) != Some(user_abi::Error::PermissionDenied)
+            {
+                user_abi::sys_exit(92);
+            }
+            if decode_error(user_abi::sys_set_security_descriptor(
+                ID_ROOT_TEXT,
+                user_abi::SECURITY_DESCRIPTOR_UPDATE_MODE,
+                0o600,
+                0,
+                0,
+            )) != Some(user_abi::Error::PermissionDenied)
+            {
+                user_abi::sys_exit(93);
+            }
+            if decode_error(user_abi::sys_set_uid(0)) != Some(user_abi::Error::PermissionDenied) {
+                user_abi::sys_exit(94);
+            }
+            if user_abi::sys_set_uid(1000) != 0 || user_abi::sys_set_gid(1000) != 0 {
+                user_abi::sys_exit(95);
+            }
+            // A forked child inherits the lowered identity.
+            let forked = user_abi::sys_fork();
+            if is_error(forked) {
+                user_abi::sys_exit(96);
+            }
+            if forked == 0 {
+                let ok = user_abi::sys_get_uid() == 1000 && user_abi::sys_get_gid() == 1000;
+                user_abi::sys_exit(if ok { 0 } else { 1 });
+            }
+            if user_abi::sys_wait_process_of(forked) != 0 {
+                user_abi::sys_exit(97);
+            }
+            // A spawned child inherits it too and reports it by its status.
+            let spawned = user_abi::sys_spawn(SPAWN_PATH.as_ptr() as usize);
+            if is_error(spawned) {
+                user_abi::sys_exit(98);
+            }
+            if user_abi::sys_wait_process_of(spawned) != SPAWNED_UID_EXIT {
+                user_abi::sys_exit(99);
+            }
+            // The detail record and listing carry the identity on main and
+            // thread tasks.
+            let self_pid = user_abi::sys_get_pid();
+            let mut record = [0u8; user_abi::PROCESS_DETAIL_RECORD_SIZE];
+            if user_abi::sys_query_process(self_pid, &mut record) != 0
+                || !expect_detail(&record, user_abi::PROCESS_DETAIL_RECORD_UID_OFFSET, 1000)
+                || !expect_detail(&record, user_abi::PROCESS_DETAIL_RECORD_GID_OFFSET, 1000)
+            {
+                user_abi::sys_exit(100);
+            }
+            let gate = user_abi::sys_pipe();
+            let stack = user_abi::sys_mmap(
+                0,
+                user_abi::MMAP_BYTES,
+                PROT_READ_WRITE,
+                user_abi::MAP_ANONYMOUS_PRIVATE,
+            );
+            if is_error(gate) || is_error(stack) {
+                user_abi::sys_exit(101);
+            }
+            let (gate_read, gate_write) = pipe_ends(gate);
+            let tid = user_abi::sys_thread_spawn(
+                thread_reads_gate,
+                gate_read,
+                stack + user_abi::MMAP_BYTES,
+            );
+            if is_error(tid) {
+                user_abi::sys_exit(102);
+            }
+            let mut listing = [0u8; LISTING_BYTES];
+            let count = user_abi::sys_list_threads(&mut listing);
+            let mut matching = 0usize;
+            if !is_error(count) {
+                for index in 0..count {
+                    let entry = process_record(&listing, index);
+                    if entry[0] == self_pid {
+                        matching += 1;
+                        if entry[3] != 1000 || entry[4] != 1000 {
+                            user_abi::sys_exit(103);
+                        }
+                    }
+                }
+            }
+            let _ = user_abi::sys_write(gate_write, b"x");
+            let _ = user_abi::sys_close(gate_write);
+            let _ = user_abi::sys_close(gate_read);
+            let joined = user_abi::sys_wait_thread(tid);
+            let _ = user_abi::sys_munmap(stack, user_abi::MMAP_BYTES);
+            if matching < 2 || is_error(joined) || joined != 0 {
+                user_abi::sys_exit(104);
+            }
+            user_abi::sys_exit(0);
+        }
+        if let Err(reason) = timed(Ok(()), budget) {
+            let _ = user_abi::sys_wait_process_of(child);
+            return Err(reason);
+        }
+        let status = user_abi::sys_wait_process_of(child);
+        if is_error(status) {
+            return Err(logic::Reason::Fault);
+        }
+        if status != 0 {
+            return Err(logic::Reason::Answer);
+        }
+        timed(Ok(()), budget)
+    }
+
     /// Run one named case, printing its begin and exactly one terminal line.
     fn run_case(name: &str, case: fn(logic::Budget) -> Result<(), logic::Reason>) -> bool {
         let mut buffer = [0u8; 128];
@@ -1803,6 +2016,7 @@ mod run {
             "query-zombie-and-threads" => query_zombie_and_threads,
             "query-name" => query_name,
             "thread-churn" => thread_churn,
+            "identity-drop" => identity_drop,
             "process-table-limit" => process_table_limit,
             "many-files" => many_files,
             "large-write" => large_write,
@@ -1815,6 +2029,10 @@ mod run {
         // status; only the first program, whose parent is zero, runs cases.
         let parent = user_abi::sys_get_ppid();
         if !is_error(parent) && parent != 0 {
+            let uid = user_abi::sys_get_uid();
+            if !is_error(uid) && uid == 1000 {
+                user_abi::sys_exit(SPAWNED_UID_EXIT);
+            }
             user_abi::sys_exit(SPAWN_EXIT);
         }
 

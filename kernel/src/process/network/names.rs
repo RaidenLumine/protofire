@@ -30,9 +30,7 @@ pub(super) fn serve_names(
                 abi::Error::InvalidArgument,
             )));
         };
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         let outcome = through_registry(&mut context, Some(name), None, None);
         if let CallOutcome::Return(answer) = outcome {
             let refused = abi::syscall::is_error_status(answer);
@@ -84,9 +82,7 @@ pub(super) fn serve_names(
                 abi::Error::InvalidArgument,
             )));
         }
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         // SAFETY: the range is inside the user window and not empty, which
         // `user_range` checked, and the pages behind it are mapped in the
         // calling task's own root.  The add reads a record
@@ -127,9 +123,7 @@ pub(super) fn serve_names(
                 abi::Error::InvalidArgument,
             )));
         }
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         // SAFETY: the range is inside the user window and not empty, which
         // `user_range` checked, and the pages behind it are mapped in the
         // calling task's own root.  The handler reads a

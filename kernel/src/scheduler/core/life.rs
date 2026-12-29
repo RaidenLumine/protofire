@@ -131,10 +131,9 @@ impl Scheduler {
         child.process_name_len = template.process_name_len;
         child.arguments = template.arguments;
         child.arguments_len = template.arguments_len;
-        // The child runs as its parent runs.  Nothing in this ABI changes a
-        // running process's identity, so an inherited one is the only one a
-        // child can have, and a `fork` that reset it to root would be a child
-        // whose `GetUid` is a different answer from the process that made it.
+        // The child runs as its parent runs, including an identity the parent
+        // lowered before the fork; resetting it to root would give the child a
+        // different `GetUid` from the process that made it.
         child.inherit_identity((parent_identity.0, parent_identity.1));
         child.inherit_affinity(parent_identity.2);
         // The context, not a fresh one: the child resumes at the instruction
@@ -603,6 +602,15 @@ impl Scheduler {
 
         let mut child = Task::new("child", entry, block_top, space);
         child.identify(pid, parent_pid);
+        if !self.inherit_spawn_identity(parent_pid, &mut child) {
+            self.next_pid = pid;
+            if let Some(space) = child.space.take() {
+                // SAFETY: the child was never admitted or installed, and its
+                // space was built for it alone.
+                unsafe { space.release() };
+            }
+            return Err(abi::Error::NotFound);
+        }
         child.set_image_path(path);
         child.set_arguments(arguments);
         if let Some(mut rejected) = self.admit_task(child) {
@@ -666,7 +674,6 @@ impl Scheduler {
         // before the new one is built so a lookup that failed cannot leave a
         // half-copied thread behind.
         let template = self.tasks.get(caller)?;
-        let identity = (template.user_id, template.group_id);
         let affinity = template.cpu_affinity;
         let path = (template.image_path, template.image_path_len);
         let arguments = (template.arguments, template.arguments_len);
@@ -682,7 +689,7 @@ impl Scheduler {
         // delivery path makes, so a thread entry reads its argument exactly
         // where a signal handler reads the signal number.
         arch::set_argument(thread.context_mut(), 0, argument);
-        thread.inherit_identity(identity);
+        self.inherit_thread_identity(caller, &mut thread);
         thread.inherit_affinity(affinity);
         thread.image_path = path.0;
         thread.image_path_len = path.1;

@@ -1,13 +1,13 @@
 //! kernel/src/process/identity.rs
 //!
-//! The identity family: who the caller runs as, and the user database's five
+//! The identity family: who the caller runs as, and the user database's
 //! calls.
 //!
 //! ## What this family serves
 //!
-//! Six numbers.  `GetUid` and `GetGid` answer the running process's identity,
-//! which nothing in this ABI can change: a process runs as the boot's identity
-//! or as whatever its parent ran as, and a fork copies it.  `AddUser`,
+//! Six numbers here, and `SetUid` and `SetGid` are typed dispatch entries:
+//! `GetUid` and `GetGid` answer the running process's identity; `SetUid` and
+//! `SetGid` lower it one way to a registered account (RFC 0050); `AddUser`,
 //! `RemoveUser` and `SetUserPassword` are the table's writes, and
 //! `SetSecurityDescriptor` is the file-owner call the descriptors in `fs`
 //! already model.

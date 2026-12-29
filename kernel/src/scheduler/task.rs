@@ -510,12 +510,11 @@ pub struct Task {
     pub(crate) cpu_affinity: u64,
     /// The user and group this process runs as.
     ///
-    /// What `GetUid` and `GetGid` answer, and what a fork copies to its
-    /// child.  The ABI carries no call that changes either, so these are the
-    /// boot's answer for everything it starts and a fork's copy of it.  They
-    /// are here, on the task, rather than in a process table of their own,
-    /// because a process is the thing that runs as an identity and a second
-    /// table keyed by pid would be the same fact in two places.
+    /// What `GetUid` and `GetGid` answer, and what a fork or spawn copies to
+    /// its child.  `SetUid` and `SetGid` lower both across every task of the
+    /// process (RFC 0050); the field is on the task because a process is what
+    /// runs as an identity and a second table keyed by pid would be the same
+    /// fact in two places.
     pub(crate) user_id: security::token::UserId,
     /// The process's primary group, for the reason `user_id` gives.
     pub(crate) group_id: security::token::GroupId,

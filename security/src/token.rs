@@ -184,6 +184,31 @@ impl SecurityToken {
         .with_mac_type(mac_type)
     }
 
+    /// The subject label a process with `uid` runs under.
+    ///
+    /// Root keeps the system label every boot program had; any other uid
+    /// derives the user label.  One function so a family that forgot the rule
+    /// is a missed call site, not a second policy.
+    pub const fn mac_label_for_uid(uid: UserId) -> MacType {
+        if uid == ROOT_USER_ID {
+            MAC_TYPE_SYSTEM
+        } else {
+            MAC_TYPE_USER
+        }
+    }
+
+    /// The token a process with `(uid, gid)` runs as.
+    ///
+    /// Every caller gets its real uid and gid and no discretionary bypass, so
+    /// the file mode bits are checked against its own owner and group rather
+    /// than the guest default `for_mac_type` supplies.  Root keeps the system
+    /// MAC label through `mac_label_for_uid`; it is still recognized as
+    /// privileged by `uid == ROOT_USER_ID`, and its access query reports the
+    /// owner bits it actually holds rather than a bypass mask.
+    pub const fn for_caller(uid: UserId, gid: GroupId) -> Self {
+        Self::new(uid, gid, IntegrityLevel::Medium).with_mac_type(Self::mac_label_for_uid(uid))
+    }
+
     /// Return a copy of this token with `mac_type` set (used at creation and
     /// by exec domain transitions).
     pub const fn with_mac_type(mut self, mac_type: MacType) -> Self {
@@ -341,5 +366,30 @@ mod tests {
         let kernel = SecurityToken::system();
         assert!(kernel.may_bypass_discretionary_permissions());
         assert!(kernel.is_kernel_token());
+    }
+
+    /// The derived caller token carries the real ids and does not bypass, while
+    /// root keeps the system token and its bypass.
+    #[test]
+    fn a_caller_token_carries_its_ids_and_root_keeps_the_kernel_token() {
+        let lowered = SecurityToken::for_caller(1000, 1000);
+        assert_eq!(lowered.user_id, 1000);
+        assert_eq!(lowered.primary_group_id, 1000);
+        assert_eq!(lowered.mac_type(), crate::MAC_TYPE_USER);
+        assert!(!lowered.may_bypass_discretionary_permissions());
+        assert!(!SecurityToken::for_caller(1001, 1001).belongs_to_primary_group(1000));
+        assert_eq!(
+            SecurityToken::mac_label_for_uid(ROOT_USER_ID),
+            MAC_TYPE_SYSTEM
+        );
+        assert_eq!(SecurityToken::mac_label_for_uid(1000), crate::MAC_TYPE_USER);
+        let root = SecurityToken::for_caller(ROOT_USER_ID, 0);
+        assert_eq!(root.user_id, ROOT_USER_ID);
+        assert_eq!(root.primary_group_id, 0);
+        assert_eq!(root.mac_type(), MAC_TYPE_SYSTEM);
+        assert!(
+            !root.may_bypass_discretionary_permissions(),
+            "root's access query reports its real owner bits, not a bypass"
+        );
     }
 }

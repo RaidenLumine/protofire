@@ -2042,6 +2042,19 @@ pub fn current_uid() -> Option<security::token::UserId> {
     None
 }
 
+/// Change the identity of every task of process `pid`.
+pub fn set_identity_of(
+    pid: u32,
+    uid: Option<security::token::UserId>,
+    gid: Option<security::token::GroupId>,
+) -> bool {
+    with_scheduler(|scheduler| {
+        scheduler
+            .as_mut()
+            .is_some_and(|scheduler| scheduler.set_identity_of(pid, uid, gid))
+    })
+}
+
 /// The running process's primary group, for the reason [`current_uid`] gives.
 #[cfg(target_os = "none")]
 pub fn current_gid() -> Option<security::token::GroupId> {
@@ -2052,6 +2065,23 @@ pub fn current_gid() -> Option<security::token::GroupId> {
 /// A host has no identity to answer.
 #[cfg(not(target_os = "none"))]
 pub fn current_gid() -> Option<security::token::GroupId> {
+    None
+}
+
+/// The running task's pid, uid and gid, read under one scheduler lock.
+#[cfg(target_os = "none")]
+pub fn current_identity() -> Option<(u32, u32, u32)> {
+    let cpu = this_cpu();
+    with_scheduler(|scheduler| {
+        scheduler
+            .as_ref()
+            .and_then(|scheduler| scheduler.current_identity_at(cpu))
+    })
+}
+
+/// A host has no identity to answer.
+#[cfg(not(target_os = "none"))]
+pub fn current_identity() -> Option<(u32, u32, u32)> {
     None
 }
 

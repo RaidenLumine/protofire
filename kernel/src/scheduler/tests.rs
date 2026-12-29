@@ -2777,3 +2777,32 @@ fn thread_count_groups_by_pid_and_ignores_finished_tasks() {
     );
     assert_eq!(scheduler.process_detail(99), None);
 }
+
+/// Changing a process's identity updates every task of it, and both spawn
+/// paths copy the caller's current identity.
+#[test]
+fn identity_change_updates_every_task_and_spawns_inherit_it() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "main", 7, 0);
+    let mut thread = Task::without_space("thread");
+    thread.name_thread(11, 7, 0);
+    scheduler.add(thread);
+
+    assert!(scheduler.set_identity_of(7, Some(1000), Some(1000)));
+    assert_eq!(scheduler.tasks[0].user_id, 1000);
+    assert_eq!(scheduler.tasks[0].group_id, 1000);
+    assert_eq!(scheduler.tasks[1].user_id, 1000);
+    assert_eq!(scheduler.tasks[1].group_id, 1000);
+    assert!(!scheduler.set_identity_of(99, Some(1000), None));
+
+    let mut child = Task::without_space("child");
+    assert!(scheduler.inherit_spawn_identity(7, &mut child));
+    assert_eq!(child.user_id, 1000);
+    assert_eq!(child.group_id, 1000);
+    let mut spawned_thread = Task::without_space("spawned thread");
+    assert!(scheduler.inherit_thread_identity(0, &mut spawned_thread));
+    assert_eq!(spawned_thread.user_id, 1000);
+    assert_eq!(spawned_thread.group_id, 1000);
+    let mut orphan = Task::without_space("orphan");
+    assert!(!scheduler.inherit_spawn_identity(99, &mut orphan));
+}

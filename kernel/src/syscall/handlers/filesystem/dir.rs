@@ -210,7 +210,7 @@ fn read_dir_resolved(
     index: usize,
     buffer: Option<&mut [u8]>,
 ) -> Result<Dispatch> {
-    let subject = context.identity.unwrap_or(mac::MAC_TYPE_UNLABELED);
+    let subject = crate::process::caller_token(context).mac_type();
     mac::check_file(subject, path, mac::MAC_CLASS_FILE, mac::MAC_PERM_READ, 0)?;
 
     let buffer = buffer.ok_or(Error::InvalidArgument)?;

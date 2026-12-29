@@ -291,6 +291,10 @@ pub const SYS_WAIT_PROCESS_OF: usize = SyscallNumber::WaitProcessOf as usize;
 pub const SYS_WAIT_THREAD: usize = SyscallNumber::WaitThread as usize;
 /// `QueryProcess`, one process's detail record.
 pub const SYS_QUERY_PROCESS: usize = SyscallNumber::QueryProcess as usize;
+/// `SetUid`, lower the calling process's user id.
+pub const SYS_SET_UID: usize = SyscallNumber::SetUid as usize;
+/// `SetGid`, lower the calling process's primary group.
+pub const SYS_SET_GID: usize = SyscallNumber::SetGid as usize;
 /// `ExecProcess`, this process's image replaced.
 pub const SYS_EXEC_PROCESS: usize = SyscallNumber::ExecProcess as usize;
 /// `Mmap`, anonymous private memory.
@@ -1936,6 +1940,21 @@ pub fn sys_get_uid() -> usize {
 #[cfg(target_os = "none")]
 pub fn sys_get_gid() -> usize {
     syscall6(SYS_GET_GID, 0, 0, 0, 0, 0, 0)
+}
+
+/// `set_uid(uid)`: zero on a successful drop, or the error encoding.
+///
+/// Only a registered uid can be chosen; once lowered the process cannot
+/// raise itself back.
+#[cfg(target_os = "none")]
+pub fn sys_set_uid(uid: usize) -> usize {
+    syscall6(SYS_SET_UID, uid, 0, 0, 0, 0, 0)
+}
+
+/// `set_gid(gid)`: zero on a successful drop, or the error encoding.
+#[cfg(target_os = "none")]
+pub fn sys_set_gid(gid: usize) -> usize {
+    syscall6(SYS_SET_GID, gid, 0, 0, 0, 0, 0)
 }
 
 /// `add_user(name, uid, gid, home)`: a new account.

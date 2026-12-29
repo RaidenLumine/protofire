@@ -384,6 +384,16 @@ The calls a ring-3 program can make today, and the slots each carries:
   short record or a bad pointer is `InvalidArgument`.  `ListProcesses` now
   lists one record per process (main threads only, with `thread_id = pid`) and
   leaves spawned threads to `ListThreads` (RFC 0049).
+- **`SetUid`**, `a0` the uid; `a1`-`a5` reserved zero.  Answers zero and
+  lowers the calling process and all its threads to that uid.  Only a
+  registered uid is accepted (`NotFound` otherwise); a non-root caller may
+  pass its current uid as a no-op and gets `PermissionDenied` for anything
+  else; lowering is one-way because the privilege test stays `uid == 0`.
+- **`SetGid`**, `a0` the gid; `a1`-`a5` reserved zero.  The same contract for
+  the process's primary group, requiring a gid some registered account carries
+  (RFC 0050).  After lowering, the caller's token carries its real uid and
+  gid, `open` checks an existing file's mode bits against them, and `spawn`
+  and `fork` children inherit the identity.
 - **`SetSignalMask`**, `a0` the mask, one bit per signal; `a1` the flags;
   `a2`-`a5` reserved zero.  Answers the mask the caller had.  A mask naming
   `SIGKILL` is `InvalidArgument`: that signal cannot be blocked.

@@ -168,7 +168,6 @@ fn serve_inner(call: arch::CallFrame, frame: &mut arch::Context) -> arch::CallOu
     let Some(number) = syscall::SyscallNumber::from_number(call.number) else {
         return CallOutcome::Return(abi::syscall::encode_error(abi::Error::NotImplemented));
     };
-    let caller = crate::scheduler::current_pid();
     match dispatch::entry(number) {
         dispatch::Entry::Typed { decode, execute } => {
             let memory = dispatch::KernelMemory;
@@ -181,7 +180,17 @@ fn serve_inner(call: arch::CallFrame, frame: &mut arch::Context) -> arch::CallOu
                 Err(error) => CallOutcome::Return(abi::syscall::encode_error(error)),
             }
         }
-        dispatch::Entry::Family(family) => serve_family(family, call, frame, call.number, caller),
+        // The memory family builds its own context from one identity snapshot,
+        // so the dispatcher does not take the scheduler's lock for a caller
+        // pid the family never reads.  Every other family receives the pid it
+        // uses to own descriptors.
+        dispatch::Entry::Family(dispatch::Family::Memory) => {
+            serve_family(dispatch::Family::Memory, call, frame, call.number, None)
+        }
+        dispatch::Entry::Family(family) => {
+            let caller = crate::scheduler::current_pid();
+            serve_family(family, call, frame, call.number, caller)
+        }
         dispatch::Entry::NotImplemented(reason) => {
             debug_assert!(!reason.is_empty());
             CallOutcome::Return(abi::syscall::encode_error(abi::Error::NotImplemented))
@@ -384,6 +393,41 @@ fn copy_user_path(path_ptr: usize, bytes: &mut [u8; OPEN_PATH_MAX]) -> Result<&s
     core::str::from_utf8(&bytes[..length]).map_err(|_| abi::Error::InvalidArgument)
 }
 
+/// A syscall context carrying the caller's pid, label and ids from one lock.
+///
+/// The kernel reads the three facts together at entry, so a handler's policy
+/// check does not take the scheduler's lock a second time.  Root derives the
+/// system label every boot program had; a lowered uid derives the user label.
+/// A caller with no running task, the host tests and kernel-internal probes,
+/// falls back to the system label the decoders carried before RFC 0050.
+pub(crate) fn caller_context(number: usize, args: [usize; 6]) -> syscall::SyscallContext {
+    match crate::scheduler::current_identity() {
+        Some((pid, uid, gid)) => syscall::SyscallContext::new(number, args)
+            .with_identity(security::token::SecurityToken::mac_label_for_uid(uid))
+            .with_caller(pid)
+            .with_caller_ids(uid, gid),
+        None => syscall::SyscallContext::new(number, args)
+            .with_identity(security::mac::MAC_TYPE_SYSTEM)
+            .with_caller(crate::programs::BOOT_PROCESS),
+    }
+}
+
+/// The security token for the calling process's identity.
+///
+/// A context built by [`caller_context`] carries the caller's real uid and
+/// gid; a host test or a kernel call with no process falls back to the label
+/// token `for_mac_type`, which does not bypass the mode bits.
+pub(crate) fn caller_token(context: &syscall::SyscallContext) -> security::token::SecurityToken {
+    match (context.caller_uid, context.caller_gid) {
+        (Some(uid), Some(gid)) => security::token::SecurityToken::for_caller(uid, gid),
+        _ => security::token::SecurityToken::for_mac_type(
+            context
+                .identity
+                .unwrap_or(security::mac::MAC_TYPE_UNLABELED),
+        ),
+    }
+}
+
 /// The most bytes one call carries through a kernel buffer.
 ///
 /// A datagram is never longer, and a stream or a pipe answers a short read for
@@ -578,10 +622,7 @@ pub(crate) fn file_timestamps_from_ring3(
     length: usize,
 ) -> Result<(), abi::Error> {
     let number = syscall::SyscallNumber::FileTimestamps as usize;
-    let caller = crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS);
-    let mut context = syscall::SyscallContext::new(number, [0, 0, 0, 0, 0, 0])
-        .with_identity(security::mac::MAC_TYPE_SYSTEM)
-        .with_caller(caller);
+    let mut context = crate::process::caller_context(number, [0, 0, 0, 0, 0, 0]);
     // SAFETY: the decoder checked the range is writable and at least the
     // record size in the calling task's own root.
     let destination = unsafe { core::slice::from_raw_parts_mut(record as *mut u8, length) };

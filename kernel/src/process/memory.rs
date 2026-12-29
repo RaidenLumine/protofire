@@ -33,9 +33,7 @@ pub(crate) fn serve_memory(
         || number == SyscallNumber::Brk as usize
         || number == SyscallNumber::ReclaimPages as usize
     {
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         let outcome = change_mappings(&mut context);
         // The answer, printed by the kernel because a program has no way to
         // print one: `Write` prints a fixed line, so a value a program obtained
@@ -65,9 +63,7 @@ pub(crate) fn serve_memory(
         || number == SyscallNumber::ShmAt as usize
         || number == SyscallNumber::ShmDt as usize
     {
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         let outcome = change_mappings(&mut context);
         if let CallOutcome::Return(answer) = outcome
             && !abi::syscall::is_error_status(answer)
@@ -91,9 +87,7 @@ pub(crate) fn serve_memory(
         // call validates one, and `IPC_RMID` passes none of it.
         let record = call.arguments[2];
         let length = call.arguments[3];
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         if call.arguments[1] == abi::memory::IPC_STAT {
             if length < abi::memory::SHM_STAT_SIZE {
                 return Some(CallOutcome::Return(abi::syscall::encode_error(

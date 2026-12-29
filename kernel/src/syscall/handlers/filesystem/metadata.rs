@@ -69,7 +69,7 @@ fn stat_resolved(
     // different answers, and the one that leaks less does not distinguish
     // them.  A stat is a read of the file's face, and the read permission is
     // the one it is policed by.
-    let subject = context.identity.unwrap_or(mac::MAC_TYPE_UNLABELED);
+    let subject = crate::process::caller_token(context).mac_type();
     mac::check_file(
         subject,
         resolved,
@@ -128,7 +128,7 @@ fn file_timestamps_resolved(
     // Read permission first, for the reason `stat` keeps that order: a denial
     // and a "not found" are different answers, and the one that leaks less
     // does not distinguish them.
-    let subject = context.identity.unwrap_or(mac::MAC_TYPE_UNLABELED);
+    let subject = crate::process::caller_token(context).mac_type();
     mac::check_file(
         subject,
         resolved,
@@ -235,7 +235,7 @@ fn permission_metadata_resolved(
     // The MAC check first, for the reason `stat` keeps that order: a denial and
     // a "not found" are different answers, and the one that leaks less does not
     // distinguish them.
-    let subject = context.identity.unwrap_or(mac::MAC_TYPE_UNLABELED);
+    let subject = crate::process::caller_token(context).mac_type();
     mac::check_file(
         subject,
         resolved,
@@ -366,8 +366,7 @@ fn access_query_resolved(
     // The caller's label, and a token that does not bypass the mode bits.  See
     // the three handlers above for why the label is the whole of the identity
     // the dispatcher can hand over.
-    let label = context.identity.unwrap_or(mac::MAC_TYPE_UNLABELED);
-    let token = security::token::SecurityToken::for_mac_type(label);
+    let token = crate::process::caller_token(context);
     let record = metadata
         .access_query_context_for(required as u16, token)
         .public_access_query_record();

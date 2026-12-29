@@ -72,9 +72,7 @@ pub(super) fn serve_streams(
                 abi::Error::InvalidArgument,
             )));
         }
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         // SAFETY: the range is inside the user window and mapped in the calling
         // task's own root, which `user_range` checked.  The bytes are read and
         // nothing is written.
@@ -139,9 +137,7 @@ pub(super) fn serve_streams(
                 abi::Error::InvalidArgument,
             )));
         }
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         // SAFETY: the range is inside the user window and mapped in the calling
         // task's own root, which `user_range` checked.  The handler writes the
         // record and nothing past it.
@@ -162,9 +158,7 @@ pub(super) fn serve_streams(
         // `Sync()`: every mounted filesystem flushed to its device.  No
         // pointer, so the registry is reached directly, and the reserved slots
         // are the handler's to refuse.
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         let outcome = through_registry(&mut context, None, None, None);
         if let CallOutcome::Return(answer) = outcome
             && !abi::syscall::is_error_status(answer)
@@ -323,9 +317,7 @@ pub(super) fn serve_streams(
                 abi::Error::InvalidArgument,
             )));
         }
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         // SAFETY: the range is inside the user window and not empty, which
         // `user_range` checked, and the pages behind it are mapped in the
         // calling task's own root.  The handler reads the
@@ -358,9 +350,7 @@ pub(super) fn serve_streams(
         // answering `NotImplemented`, and it names the length because a
         // truncate that answered zero without doing one would otherwise print
         // the same thing the successful one does.
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         let outcome = through_registry(&mut context, None, None, None);
         if let CallOutcome::Return(answer) = outcome
             && !abi::syscall::is_error_status(answer)
@@ -386,9 +376,7 @@ pub(super) fn serve_streams(
         // position: a line that printed only zero would be indistinguishable
         // from a call that did nothing, and the two differ by the whole of
         // what the call is for.
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         let outcome = through_registry(&mut context, None, None, None);
         if let CallOutcome::Return(answer) = outcome
             && !abi::syscall::is_error_status(answer)
@@ -413,9 +401,7 @@ pub(super) fn serve_streams(
         // everything print the same status.  Naming which of the two ran is
         // what the log can say, and "the file is on the device" is not a fact
         // this boot can observe from ring 3 at all.
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         let outcome = through_registry(&mut context, None, None, None);
         if let CallOutcome::Return(answer) = outcome
             && !abi::syscall::is_error_status(answer)
@@ -445,9 +431,7 @@ pub(super) fn serve_streams(
         // zero, the get answers the flags word, and the set answers zero.  A
         // line that printed "zero" for all three would hide the get's, which
         // is the only one of them with anything to report.
-        let mut context = syscall::SyscallContext::new(number, call.arguments)
-            .with_identity(security::mac::MAC_TYPE_SYSTEM)
-            .with_caller(crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS));
+        let mut context = crate::process::caller_context(number, call.arguments);
         let outcome = through_registry(&mut context, None, None, None);
         match outcome {
             CallOutcome::Return(answer) if !abi::syscall::is_error_status(answer) => {

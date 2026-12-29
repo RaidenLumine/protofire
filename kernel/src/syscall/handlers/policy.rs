@@ -114,7 +114,7 @@ pub(super) fn mac_write_checked(
     context: &SyscallContext,
     path: &str,
 ) -> Result<()> {
-    let subject = context.identity.unwrap_or(mac::MAC_TYPE_UNLABELED);
+    let subject = crate::process::caller_token(context).mac_type();
     mac::check_file(subject, path, mac::MAC_CLASS_FILE, mac::MAC_PERM_WRITE, 0)?;
     write_allowed_by_mount(table, path)
 }

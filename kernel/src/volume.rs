@@ -1002,11 +1002,10 @@ pub fn read_greeting_through_syscall() -> bool {
     // label, which is the subject the installed policy allows.  A caller with
     // no identity is unlabelled, and the same policy denies it, which is what
     // the boot's deny case demonstrates rather than asserts.
-    let mut context = SyscallContext::new(
+    let mut context = crate::process::caller_context(
         ::syscall::SyscallNumber::Open as usize,
         [0, abi::fs::OPEN_FLAG_READ, 0, 0, 0, 0],
-    )
-    .with_identity(security::mac::MAC_TYPE_SYSTEM);
+    );
     let mut arguments = Arguments {
         context: &mut context,
         path: Some(BOOT_VOLUME_PATH),

@@ -40,6 +40,14 @@ pub struct SyscallContext {
     /// the kernel's `open` treats it as unlabelled, which the policy then
     /// decides about like any other label.
     pub identity: Option<u32>,
+    /// The uid the caller runs as, when the kernel knew it at entry.
+    ///
+    /// Carried on the context rather than looked up again inside a handler so
+    /// one system call takes the scheduler's lock once: the identity a policy
+    /// checks is the identity the call entered with.
+    pub caller_uid: Option<u32>,
+    /// The gid the caller runs as, when the kernel knew it at entry.
+    pub caller_gid: Option<u32>,
 }
 
 impl SyscallContext {
@@ -49,7 +57,16 @@ impl SyscallContext {
             args,
             caller_pid: None,
             identity: None,
+            caller_uid: None,
+            caller_gid: None,
         }
+    }
+
+    /// The same context with the caller's uid and gid recorded.
+    pub const fn with_caller_ids(mut self, uid: u32, gid: u32) -> Self {
+        self.caller_uid = Some(uid);
+        self.caller_gid = Some(gid);
+        self
     }
 
     /// The same context with `identity` recorded, for a caller that has one.

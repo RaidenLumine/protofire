@@ -98,6 +98,20 @@ pub fn exercise() {
             },
             true,
         );
+        // A lowered user identity derives the user-class label (RFC 0050);
+        // it may read and write the scratch and user-data zones, the same
+        // objects its root predecessor could.
+        for object in [mac::MAC_TYPE_TMP, mac::MAC_TYPE_USER] {
+            state.policy.add_rule(
+                mac::MacRule {
+                    subject: mac::MAC_TYPE_USER,
+                    object,
+                    class: mac::MAC_CLASS_FILE,
+                    perms: mac::MAC_PERM_READ | mac::MAC_PERM_WRITE,
+                },
+                true,
+            );
+        }
         state.policy.enabled = true;
     }
 

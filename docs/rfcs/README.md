@@ -119,7 +119,7 @@ its status says which of the two happened.
 | RFC | Status | Subject |
 |-----|--------|---------|
 | [0051](0051-guard-the-user-stack-with-an-unmapped-page.md) | Draft | Guard the user stack with an unmapped page |
-| [0050](0050-let-a-process-drop-its-identity.md) | Draft | Let a process drop its identity and carry it into access checks |
+| [0050](0050-let-a-process-drop-its-identity.md) | Implemented | Let a process drop its identity and carry it into access checks |
 | [0049](0049-make-process-state-and-wait-reasons-queryable.md) | Implemented | Make process state and wait reasons queryable |
 | [0048](0048-let-a-program-wait-for-a-thread.md) | Implemented | Let a program wait for a thread and read its status |
 | [0047](0047-split-ring-3-decoding-from-execution.md) | Implemented | Split ring-3 decoding from execution and dispatch every call once |

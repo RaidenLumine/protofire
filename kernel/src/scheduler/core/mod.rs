@@ -901,6 +901,16 @@ impl Scheduler {
         self.tasks.get(index).map(|task| task.group_id)
     }
 
+    /// The pid, uid and gid of the task `cpu` runs, in one answer.
+    ///
+    /// One lookup for the three facts a syscall context needs, so the lock is
+    /// taken once rather than once per field.
+    pub fn current_identity_at(&self, cpu: usize) -> Option<(u32, u32, u32)> {
+        let index = self.running.get(cpu).copied().flatten()?;
+        let task = self.tasks.get(index)?;
+        Some((task.pid, task.user_id, task.group_id))
+    }
+
     /// The current directory of the task `cpu` runs, or `None`.
     pub fn current_dir_at(&self, cpu: usize) -> Option<alloc::vec::Vec<u8>> {
         let index = self.running.get(cpu).copied().flatten()?;
@@ -942,6 +952,55 @@ impl Scheduler {
         let length = name.len().min(task.process_name.len());
         task.process_name[..length].copy_from_slice(&name[..length]);
         task.process_name_len = length;
+        true
+    }
+
+    /// Change the identity of every task of process `pid`.
+    ///
+    /// Identity is a property of the process, so every thread carries the new
+    /// values.  Answers whether any task had that pid.
+    pub fn set_identity_of(
+        &mut self,
+        pid: u32,
+        uid: Option<security::token::UserId>,
+        gid: Option<security::token::GroupId>,
+    ) -> bool {
+        let mut found = false;
+        for task in &mut self.tasks {
+            if task.pid == pid {
+                found = true;
+                if let Some(uid) = uid {
+                    task.user_id = uid;
+                }
+                if let Some(gid) = gid {
+                    task.group_id = gid;
+                }
+            }
+        }
+        found
+    }
+
+    /// Copy the parent process's identity onto a task spawned from it.
+    ///
+    /// A host-callable helper so the same copy `spawn_from_file` and
+    /// `spawn_thread` use is exercised by a host test; answers false when the
+    /// parent vanished.
+    #[cfg(any(test, target_os = "none"))]
+    pub(crate) fn inherit_spawn_identity(&self, parent_pid: u32, child: &mut Task) -> bool {
+        let Some(parent) = self.tasks.iter().find(|task| task.pid == parent_pid) else {
+            return false;
+        };
+        child.inherit_identity((parent.user_id, parent.group_id));
+        true
+    }
+
+    /// Copy the calling task's identity onto a thread it spawns.
+    #[cfg(any(test, target_os = "none"))]
+    pub(crate) fn inherit_thread_identity(&self, caller: usize, thread: &mut Task) -> bool {
+        let Some(template) = self.tasks.get(caller) else {
+            return false;
+        };
+        thread.inherit_identity((template.user_id, template.group_id));
         true
     }
 
