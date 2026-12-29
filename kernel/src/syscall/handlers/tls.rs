@@ -90,6 +90,7 @@ pub fn trust_anchor_add(
     _table: &mut SyscallTable,
     arguments: &mut Arguments<'_>,
 ) -> Result<Dispatch> {
+    require_privileged(arguments.context)?;
     validate_zeroed_args(arguments.context, 2)?;
     let buffer = arguments.buffer.as_deref().ok_or(Error::InvalidArgument)?;
     if buffer.is_empty() || buffer.len() > net::x509::CERTIFICATE_MAX {
@@ -109,6 +110,7 @@ pub fn trust_anchor_remove(
     _table: &mut SyscallTable,
     arguments: &mut Arguments<'_>,
 ) -> Result<Dispatch> {
+    require_privileged(arguments.context)?;
     let id = arguments.context.arg(0);
     validate_zeroed_args(arguments.context, 1)?;
     if id > u32::MAX as usize {

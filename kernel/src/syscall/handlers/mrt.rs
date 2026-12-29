@@ -19,6 +19,7 @@ use super::*;
 /// cannot install the link without a number, and the number is what `MrtInit`
 /// reserves.
 pub fn mrt_init(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Result<Dispatch> {
+    require_privileged(arguments.context)?;
     validate_zeroed_args(arguments.context, 0)?;
     crate::net::multicast_init()?;
     Ok(Dispatch::complete(0))
@@ -30,6 +31,7 @@ pub fn mrt_init(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Res
 /// was not on, which is the difference between "it is off" and "you turned off
 /// something that was".
 pub fn mrt_done(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Result<Dispatch> {
+    require_privileged(arguments.context)?;
     validate_zeroed_args(arguments.context, 0)?;
     crate::net::multicast_done()?;
     Ok(Dispatch::complete(0))
@@ -43,6 +45,7 @@ pub fn mrt_done(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Res
 /// as saying zero is the local interface, and one value cannot be both.  The
 /// local interface is what `MrtInit` installs.
 pub fn mrt_add_vif(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Result<Dispatch> {
+    require_privileged(arguments.context)?;
     validate_zeroed_args(arguments.context, 3)?;
     let buffer = arguments.buffer.as_deref().ok_or(Error::InvalidArgument)?;
     if buffer.len() != network_abi::MRT_VIF_DEF_SIZE {
@@ -59,6 +62,7 @@ pub fn mrt_add_vif(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> 
 /// be removed, and the answer for it is `InvalidArgument`: it is not a
 /// forwarder a caller installed.
 pub fn mrt_del_vif(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Result<Dispatch> {
+    require_privileged(arguments.context)?;
     let index = arguments.context.arg(0);
     validate_zeroed_args(arguments.context, 1)?;
     if index > u32::MAX as usize {
@@ -75,6 +79,7 @@ pub fn mrt_del_vif(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> 
 /// reported: the ABI's answer word is the call's status, and a caller that
 /// wanted to know would have to have asked before it added.
 pub fn mrt_add_mfc(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Result<Dispatch> {
+    require_privileged(arguments.context)?;
     validate_zeroed_args(arguments.context, 3)?;
     let buffer = arguments.buffer.as_deref().ok_or(Error::InvalidArgument)?;
     if buffer.len() != network_abi::MRT_MFC_DEF_SIZE {
@@ -91,6 +96,7 @@ pub fn mrt_add_mfc(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> 
 /// the same way; then four reserved slots.  Answers zero, or `NotFound` when no
 /// entry named that stream.
 pub fn mrt_del_mfc(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Result<Dispatch> {
+    require_privileged(arguments.context)?;
     let source = arguments.context.arg(0);
     let group = arguments.context.arg(1);
     validate_zeroed_args(arguments.context, 2)?;

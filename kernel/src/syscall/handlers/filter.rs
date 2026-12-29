@@ -22,6 +22,7 @@ pub fn filter_add_rule(
     _table: &mut SyscallTable,
     arguments: &mut Arguments<'_>,
 ) -> Result<Dispatch> {
+    require_privileged(arguments.context)?;
     validate_zeroed_args(arguments.context, 4)?;
     let buffer = arguments.buffer.as_deref().ok_or(Error::InvalidArgument)?;
     if buffer.len() != network_abi::FILTER_RULE_DEF_SIZE {
@@ -41,6 +42,7 @@ pub fn filter_remove_rule(
     _table: &mut SyscallTable,
     arguments: &mut Arguments<'_>,
 ) -> Result<Dispatch> {
+    require_privileged(arguments.context)?;
     let id = arguments.context.arg(0);
     validate_zeroed_args(arguments.context, 1)?;
     if id > u32::MAX as usize {
@@ -65,6 +67,7 @@ pub fn filter_set_default_action(
     _table: &mut SyscallTable,
     arguments: &mut Arguments<'_>,
 ) -> Result<Dispatch> {
+    require_privileged(arguments.context)?;
     let action = arguments.context.arg(0);
     validate_zeroed_args(arguments.context, 1)?;
     if action > u32::MAX as usize {

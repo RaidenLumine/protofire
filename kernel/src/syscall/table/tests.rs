@@ -4523,6 +4523,58 @@ fn unprivileged_callers_cannot_modify_mac_mode_or_rules() {
     );
 }
 
+#[test]
+fn unprivileged_callers_cannot_modify_global_network_or_open_raw_sockets() {
+    use crate::syscall::handlers;
+    let mut table = SyscallTable::new();
+    let user_ctx = |number: SyscallNumber| {
+        SyscallContext::new(number as usize, [0; 6])
+            .with_caller(7)
+            .with_caller_ids(1000, 1000)
+            .with_identity(security::mac::MAC_TYPE_USER)
+    };
+    let cases: &[(
+        SyscallNumber,
+        fn(&mut SyscallTable, &mut Arguments<'_>) -> Result<Dispatch>,
+    )] = &[
+        (SyscallNumber::TrustAnchorAdd, handlers::trust_anchor_add),
+        (
+            SyscallNumber::TrustAnchorRemove,
+            handlers::trust_anchor_remove,
+        ),
+        (SyscallNumber::FilterAddRule, handlers::filter_add_rule),
+        (
+            SyscallNumber::FilterRemoveRule,
+            handlers::filter_remove_rule,
+        ),
+        (
+            SyscallNumber::FilterSetDefaultAction,
+            handlers::filter_set_default_action,
+        ),
+        (SyscallNumber::IpsecAddSp, handlers::ipsec_add_sp),
+        (SyscallNumber::IpsecDelSp, handlers::ipsec_del_sp),
+        (SyscallNumber::IpsecAddSa, handlers::ipsec_add_sa),
+        (SyscallNumber::IpsecDelSa, handlers::ipsec_del_sa),
+        (SyscallNumber::MrtInit, handlers::mrt_init),
+        (SyscallNumber::MrtDone, handlers::mrt_done),
+        (SyscallNumber::MrtAddVif, handlers::mrt_add_vif),
+        (SyscallNumber::MrtDelVif, handlers::mrt_del_vif),
+        (SyscallNumber::MrtAddMfc, handlers::mrt_add_mfc),
+        (SyscallNumber::MrtDelMfc, handlers::mrt_del_mfc),
+        (SyscallNumber::SetHostName, handlers::set_host_name),
+        (SyscallNumber::CreateRawSocket, handlers::create_raw_socket),
+        (SyscallNumber::SendRawPacket, handlers::send_raw_packet),
+    ];
+    for &(number, handler) in cases {
+        let mut ctx = user_ctx(number);
+        assert_eq!(
+            handler(&mut table, &mut Arguments::plain(&mut ctx)),
+            Err(Error::PermissionDenied),
+            "expected PermissionDenied for {number:?}"
+        );
+    }
+}
+
 /// Closing a number frees it in that process and in no other.
 #[test]
 fn a_number_is_free_only_in_the_process_that_closed_it() {

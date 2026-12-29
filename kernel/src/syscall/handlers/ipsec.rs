@@ -15,6 +15,7 @@ use super::*;
 /// nothing to apply, and the two readings of that are sending plaintext and
 /// dropping in silence.
 pub fn ipsec_add_sp(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Result<Dispatch> {
+    require_privileged(arguments.context)?;
     validate_zeroed_args(arguments.context, 3)?;
     let buffer = arguments.buffer.as_deref().ok_or(Error::InvalidArgument)?;
     if buffer.len() != network_abi::IPSEC_SP_DEF_SIZE {
@@ -30,6 +31,7 @@ pub fn ipsec_add_sp(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) ->
 /// Arguments: the id, then five reserved slots.  Answers zero, or `NotFound`
 /// when no policy had that id.
 pub fn ipsec_del_sp(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Result<Dispatch> {
+    require_privileged(arguments.context)?;
     let id = arguments.context.arg(0);
     validate_zeroed_args(arguments.context, 1)?;
     if id > u32::MAX as usize {
@@ -46,6 +48,7 @@ pub fn ipsec_del_sp(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) ->
 /// either AEAD: something else is refused when the association is built, which
 /// is where the record's own words are read.
 pub fn ipsec_add_sa(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Result<Dispatch> {
+    require_privileged(arguments.context)?;
     validate_zeroed_args(arguments.context, 3)?;
     let buffer = arguments.buffer.as_deref().ok_or(Error::InvalidArgument)?;
     if buffer.len() != network_abi::IPSEC_SA_DEF_SIZE {
@@ -62,6 +65,7 @@ pub fn ipsec_add_sa(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) ->
 /// has, because it is in every packet on the wire; an id is this machine's
 /// private number.  The policies that named the association go with it.
 pub fn ipsec_del_sa(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Result<Dispatch> {
+    require_privileged(arguments.context)?;
     let spi = arguments.context.arg(0);
     validate_zeroed_args(arguments.context, 1)?;
     if spi > u32::MAX as usize {

@@ -248,6 +248,7 @@ pub fn get_host_name(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -
 /// program will show, and a control character in it is that program's output
 /// being rewritten by the name it set.
 pub fn set_host_name(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Result<Dispatch> {
+    require_privileged(arguments.context)?;
     validate_zeroed_args(arguments.context, 2)?;
     let name = arguments.path.ok_or(Error::InvalidArgument)?;
     crate::net::set_host_name(name.as_bytes())?;
@@ -428,16 +429,14 @@ pub fn accept_local(table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> 
 /// bound to it would receive every packet this machine accepts.  A number past
 /// a byte is refused too, because the field it goes into is one byte.
 ///
-/// This is a privileged interface on every system that has one, and nothing
-/// checks what the bytes say: a raw send composes an IP header with this
-/// machine's own source address and the program's payload.  That is the whole
-/// reason the call exists, and the MAC policy is where a boot would gate it.
-/// This boot's policy does not, and it says so rather than claiming a check
-/// that does not run.
+/// This is a privileged interface: a raw socket can observe inbound protocol
+/// payloads and inject arbitrary IP packets, so opening or sending requires
+/// root (`uid == 0`).
 pub fn create_raw_socket(
     table: &mut SyscallTable,
     arguments: &mut Arguments<'_>,
 ) -> Result<Dispatch> {
+    require_privileged(arguments.context)?;
     validate_zeroed_args(arguments.context, 2)?;
     let protocol = arguments.context.arg(0);
     if protocol == 0 || protocol > u8::MAX as usize {
@@ -466,6 +465,7 @@ pub fn send_raw_packet(
     table: &mut SyscallTable,
     arguments: &mut Arguments<'_>,
 ) -> Result<Dispatch> {
+    require_privileged(arguments.context)?;
     let descriptor = arguments.context.arg(0);
     let destination = arguments.context.arg(1);
     let destination_len = arguments.context.arg(2);
