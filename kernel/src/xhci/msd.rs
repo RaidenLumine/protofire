@@ -97,7 +97,7 @@ impl XhciController {
                             }
                             pos += dlen;
                         }
-                        if ep_in_addr != 0 && ep_out_addr != 0 {
+                        if ep_in_addr != 0 && ep_out_addr != 0 && mps > 0 {
                             found = true;
                         }
                         break;
@@ -151,12 +151,18 @@ impl XhciController {
         // SAFETY: as above -- the transfer targets an endpoint of a slot this
         // controller configured.
         unsafe {
+            if slot_id == 0 {
+                return Err(abi::Error::InvalidArgument);
+            }
             let idx = slot_id as usize - 1;
             let dev_ctx = self.device_contexts[idx]
                 .as_ref()
                 .ok_or(abi::Error::InvalidArgument)?;
             let ctx_size = self.context_size as usize;
             let ep_num = (ep_addr & 0x0F) as usize;
+            if ep_num == 0 || max_packet_size == 0 {
+                return Err(abi::Error::InvalidArgument);
+            }
 
             let bulk_ring = TransferRing::allocate().ok_or(abi::Error::OutOfMemory)?;
             let bulk_ring_phys = bulk_ring.phys_addr();
@@ -246,8 +252,14 @@ impl XhciController {
     ) -> Result<()> {
         // SAFETY: as above.
         unsafe {
+            if slot_id == 0 || length == 0 || length > TRB_TL_MASK {
+                return Err(abi::Error::InvalidArgument);
+            }
             let idx = slot_id as usize - 1;
             let ep_num = (ep_addr & 0x0F) as usize;
+            if ep_num == 0 {
+                return Err(abi::Error::InvalidArgument);
+            }
             let dci = if direction_in {
                 2u32 * ep_num as u32 + 1
             } else {
@@ -310,7 +322,7 @@ impl XhciController {
         // SAFETY: the bulk endpoint belongs to a slot this controller
         // configured, and the data is a caller slice it does not retain.
         unsafe {
-            if slot_id == 0 {
+            if slot_id == 0 || data.is_empty() || data.len() > TRB_TL_MASK as usize {
                 return Err(abi::Error::InvalidArgument);
             }
             let nframes = data.len().div_ceil(4096);
@@ -319,7 +331,13 @@ impl XhciController {
             {
                 core::ptr::copy_nonoverlapping(data.as_ptr(), buf.as_ptr(), data.len());
             }
-            self.submit_bulk_trb(slot_id, ep_addr, phys, data.len() as u32, false)?;
+            if let Err(err) = self.submit_bulk_trb(slot_id, ep_addr, phys, data.len() as u32, false)
+            {
+                // The controller may still read `buf` after a timeout; avoid
+                // freeing the DMA pages out from under it.
+                core::mem::forget(buf);
+                return Err(err);
+            }
             Ok(())
         }
     }
@@ -335,13 +353,20 @@ impl XhciController {
         // SAFETY: as `bulk_send` -- the receive buffer is the caller's and
         // outlives the transfer.
         unsafe {
-            if slot_id == 0 {
+            if slot_id == 0 || buffer.is_empty() || buffer.len() > TRB_TL_MASK as usize {
                 return Err(abi::Error::InvalidArgument);
             }
             let nframes = buffer.len().div_ceil(4096);
             let buf = DmaBuffer::allocate(nframes).ok_or(abi::Error::OutOfMemory)?;
             let phys = buf.phys_addr() as u64;
-            self.submit_bulk_trb(slot_id, ep_addr, phys, buffer.len() as u32, true)?;
+            if let Err(err) =
+                self.submit_bulk_trb(slot_id, ep_addr, phys, buffer.len() as u32, true)
+            {
+                // The controller may still DMA into `buf` after a timeout;
+                // avoid freeing those pages out from under it.
+                core::mem::forget(buf);
+                return Err(err);
+            }
             {
                 core::ptr::copy_nonoverlapping(buf.as_ptr(), buffer.as_mut_ptr(), buffer.len());
             }

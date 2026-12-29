@@ -27,12 +27,18 @@ impl XhciController {
         // SAFETY: as above -- the control transfer uses the same rings and
         // slots.
         unsafe {
+            if slot_id == 0 {
+                return Err(abi::Error::InvalidArgument);
+            }
             let idx = slot_id as usize - 1;
             let dev_ctx = self.device_contexts[idx]
                 .as_ref()
                 .ok_or(abi::Error::InvalidArgument)?;
             let ctx_size = self.context_size as usize;
             let ep_num = (ep_info.endpoint_address & 0x0F) as usize;
+            if ep_num == 0 || ep_info.max_packet_size == 0 {
+                return Err(abi::Error::InvalidArgument);
+            }
 
             // The doorbell Device Context Index for an IN endpoint N is 2*N+1.
             let dci = 2u32 * ep_num as u32 + 1;
@@ -133,7 +139,7 @@ impl XhciController {
         report_len: usize,
         data_phys: u64,
     ) -> Result<()> {
-        if report_len == 0 || report_len > 4096 {
+        if slot_id == 0 || report_len == 0 || report_len > 4096 {
             return Err(abi::Error::InvalidArgument);
         }
         // SAFETY: as above.
@@ -182,6 +188,9 @@ impl XhciController {
     ) -> Result<()> {
         // SAFETY: the ring belongs to the slot this controller addressed.
         unsafe {
+            if slot_id == 0 {
+                return Err(abi::Error::InvalidArgument);
+            }
             let idx = slot_id as usize - 1;
             if let Some(ring) = self.int_transfer_rings[idx].as_mut() {
                 ring.release(1);

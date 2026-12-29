@@ -294,22 +294,18 @@ impl BlockDevice for UsbMsdBlockDevice {
     fn read_blocks(&self, lba: u64, buffer: &mut [u8]) -> Result<()> {
         // Use the real READ CAPACITY block size, not the 512-byte fallback.
         let block_size = self.block_size();
-        if block_size == 0 {
-            return Err(Error::DeviceError);
+        if block_size == 0 || !buffer.len().is_multiple_of(block_size) {
+            return Err(Error::InvalidArgument);
         }
-        let nblocks = buffer.len() / block_size;
-        let usable = nblocks * block_size;
-        scsi_read_10(self.slot_id, lba, &mut buffer[..usable])
+        scsi_read_10(self.slot_id, lba, buffer)
     }
 
     fn write_blocks(&self, lba: u64, data: &[u8]) -> Result<()> {
         let block_size = self.block_size();
-        if block_size == 0 {
-            return Err(Error::DeviceError);
+        if block_size == 0 || !data.len().is_multiple_of(block_size) {
+            return Err(Error::InvalidArgument);
         }
-        let nblocks = data.len() / block_size;
-        let usable = nblocks * block_size;
-        scsi_write_10(self.slot_id, lba, &data[..usable])
+        scsi_write_10(self.slot_id, lba, data)
     }
 
     fn flush(&self) -> Result<()> {
@@ -357,10 +353,14 @@ fn scsi_read_10(slot_id: u8, lba: u64, buffer: &mut [u8]) -> Result<()> {
         let chunk = core::cmp::min(MAX_SCSI_BLOCKS_PER_CDB, total_blocks - done);
         let offset = done * block_size;
         let chunk_buf = &mut buffer[offset..offset + chunk * block_size];
+        let current_lba = lba.checked_add(done as u64).ok_or(Error::InvalidArgument)?;
+        if current_lba > u32::MAX as u64 {
+            return Err(Error::InvalidArgument);
+        }
         let cdb = ScsiRw10Cdb {
             opcode: SCSI_READ_10,
             flags: 0,
-            lba: ((lba + done as u64) as u32).to_be(),
+            lba: (current_lba as u32).to_be(),
             group: 0,
             length: (chunk as u16).to_be(),
             control: 0,
@@ -386,10 +386,14 @@ fn scsi_write_10(slot_id: u8, lba: u64, data: &[u8]) -> Result<()> {
         let chunk = core::cmp::min(MAX_SCSI_BLOCKS_PER_CDB, total_blocks - done);
         let offset = done * block_size;
         let chunk_data = &data[offset..offset + chunk * block_size];
+        let current_lba = lba.checked_add(done as u64).ok_or(Error::InvalidArgument)?;
+        if current_lba > u32::MAX as u64 {
+            return Err(Error::InvalidArgument);
+        }
         let cdb = ScsiRw10Cdb {
             opcode: SCSI_WRITE_10,
             flags: 0,
-            lba: ((lba + done as u64) as u32).to_be(),
+            lba: (current_lba as u32).to_be(),
             group: 0,
             length: (chunk as u16).to_be(),
             control: 0,
@@ -418,7 +422,7 @@ fn parse_read_capacity(resp: &[u8; 8]) -> Result<(u64, usize)> {
     let cap = unsafe { core::ptr::read_unaligned(resp.as_ptr() as *const ScsiReadCapacity10) };
     let lba = u32::from_be(cap.returned_lba);
     let block_len = u32::from_be(cap.block_length);
-    if block_len == 0 || !block_len.is_power_of_two() {
+    if !(512..=65536).contains(&block_len) || !block_len.is_power_of_two() {
         return Err(Error::DeviceError);
     }
     Ok((lba as u64 + 1, block_len as usize))
@@ -556,7 +560,7 @@ fn bot_transfer(slot_id: u8, cdb: &[u8], data: Option<BotData<'_>>) -> Result<()
     // `bulk_recv` filled, and the copy is what keeps the read independent of
     // the record's alignment.
     let csw = unsafe { core::ptr::read_unaligned(csw_bytes.as_ptr() as *const Csw) };
-    if csw.signature.to_le() != CSW_SIGNATURE {
+    if csw.signature.to_le() != CSW_SIGNATURE || csw.tag.to_le() != dev.tag {
         return Err(Error::DeviceError);
     }
     if csw.status != CSW_STATUS_PASSED {
@@ -570,6 +574,9 @@ fn bot_transfer(slot_id: u8, cdb: &[u8], data: Option<BotData<'_>>) -> Result<()
             },
             csw.data_residue.to_le(),
         );
+        return Err(Error::DeviceError);
+    }
+    if csw.data_residue.to_le() != 0 {
         return Err(Error::DeviceError);
     }
 
@@ -691,25 +698,26 @@ fn probe_one_geometry(slot_id: u8) {
         (block_count * block_size as u64) / (1024 * 1024)
     );
 
-    // Read the first sector for a one-line identification: it is the read a
+    // Fill in the real geometry now that READ CAPACITY has completed, before
+    // reading sector 0.
+    {
+        let mut devices = MSD_DEVICES.lock();
+        if let Some(dev) = devices.get_mut(&slot_id) {
+            dev.block_size = block_size;
+            dev.block_count = block_count;
+        }
+    }
+
+    // Read the first block for a one-line identification: it is the read a
     // filesystem would do next, and it is the only thing in this driver that
     // shows a *block* came back rather than a capacity.
-    let mut sector = [0u8; BLOCK_SIZE];
+    let mut sector = alloc::vec![0u8; block_size];
     match scsi_read_10(slot_id, 0, &mut sector) {
         Ok(()) => {
             crate::usb_log!("[usbmsd] sector 0: {:02x?}", &sector[..16]);
         }
         Err(_) => {
             crate::usb_log!("[usbmsd] sector 0: read failed");
-        }
-    }
-
-    // Fill in the real geometry now that READ CAPACITY has completed.
-    {
-        let mut devices = MSD_DEVICES.lock();
-        if let Some(dev) = devices.get_mut(&slot_id) {
-            dev.block_size = block_size;
-            dev.block_count = block_count;
         }
     }
 
@@ -1075,6 +1083,12 @@ mod tests {
         );
 
         resp[4..8].copy_from_slice(&513u32.to_be_bytes());
+        assert_eq!(
+            super::parse_read_capacity(&resp),
+            Err(abi::Error::DeviceError)
+        );
+
+        resp[4..8].copy_from_slice(&0x8000_0000u32.to_be_bytes());
         assert_eq!(
             super::parse_read_capacity(&resp),
             Err(abi::Error::DeviceError)
