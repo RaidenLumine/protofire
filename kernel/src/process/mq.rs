@@ -168,8 +168,15 @@ fn send(call: arch::CallFrame, frame: &mut arch::Context, caller: Option<u32>) -
     let message = unsafe { core::slice::from_raw_parts(buffer as *const u8, length) };
     let key = queue.key();
     let was_empty = queue.empty();
-    let Some(()) =
-        crate::scheduler::block_on_object(key, None, frame, || queue.try_send(message).ok())
+    // Only a full queue parks; a message the queue can never take (longer
+    // than its bound) is answered with its error instead of being mistaken
+    // for "not ready yet", which would park the sender forever.
+    let Some(outcome) =
+        crate::scheduler::block_on_object(key, None, frame, || match queue.try_send(message) {
+            Ok(()) => Some(Ok(())),
+            Err(Error::Busy) => None,
+            Err(error) => Some(Err(error)),
+        })
     else {
         // Parked, full, and the pipe's shape from here: the wake retries
         // the send, and the retried one is the send that lands.
@@ -179,6 +186,9 @@ fn send(call: arch::CallFrame, frame: &mut arch::Context, caller: Option<u32>) -
         }
         return crate::scheduler::switch_without_saving(frame);
     };
+    if let Err(error) = outcome {
+        return CallOutcome::Return(encode_error(error));
+    }
     let woken = crate::epoll::notify(key);
     if woken > 0 {
         // SAFETY: the boot's own IPI path, installed before any program ran.
@@ -228,15 +238,23 @@ fn receive(call: arch::CallFrame, frame: &mut arch::Context, caller: Option<u32>
     };
     let key = queue.key();
     let outcome = crate::scheduler::block_on_object(key, None, frame, || {
-        queue.try_receive(&mut bytes).ok().flatten()
+        match queue.try_receive(&mut bytes) {
+            Ok(Some(count)) => Some(Ok(count)),
+            Ok(None) => None,
+            Err(error) => Some(Err(error)),
+        }
     });
-    let Some(count) = outcome else {
+    let Some(outcome) = outcome else {
         // Parked, empty, and the retried receive is the one that takes.
         arch::serial::write_str("protofire: mq parked one reader on its key\n");
         if !crate::scheduler::has_selectable() {
             crate::scheduler::idle_until_woken();
         }
         return crate::scheduler::switch_without_saving(frame);
+    };
+    let count = match outcome {
+        Ok(count) => count,
+        Err(error) => return CallOutcome::Return(encode_error(error)),
     };
     super::copy_to_user(buffer, &bytes[..count]);
     let woken = crate::epoll::notify(key);

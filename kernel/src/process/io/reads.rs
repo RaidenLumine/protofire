@@ -290,7 +290,7 @@ pub(super) fn serve_reads(
                 abi::Error::InvalidArgument,
             )));
         }
-        if !crate::address_space::user_range(buffer, 8, true) {
+        if !buffer.is_multiple_of(8) || !crate::address_space::user_range(buffer, 8, true) {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));
@@ -432,7 +432,7 @@ pub(super) fn serve_reads(
                 abi::Error::InvalidArgument,
             )));
         }
-        if !crate::address_space::user_range(buffer, 8, true) {
+        if !buffer.is_multiple_of(8) || !crate::address_space::user_range(buffer, 8, true) {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));

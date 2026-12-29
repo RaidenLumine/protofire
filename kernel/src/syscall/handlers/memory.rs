@@ -272,15 +272,15 @@ pub fn shm_dt(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Resul
 pub fn shm_ctl(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Result<Dispatch> {
     let identifier = arguments.context.arg(0) as i32;
     let command = arguments.context.arg(1);
-    validate_zeroed_args(arguments.context, 2)?;
     if identifier == 0 {
         return Err(Error::InvalidArgument);
     }
 
     match command {
         memory_abi::IPC_RMID => {
-            // No record, so the two slots the record form uses are refused
-            // above by `validate_zeroed_args`.
+            // A record is not used by this command, so every slot after the
+            // two identifiers must be zero.
+            validate_zeroed_args(arguments.context, 2)?;
             #[cfg(target_os = "none")]
             {
                 if !crate::shm::target::mark(identifier) {
@@ -295,6 +295,9 @@ pub fn shm_ctl(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Resu
             }
         }
         memory_abi::IPC_STAT => {
+            // The record pointer and its length occupy slots two and three;
+            // only the tail after them is reserved and must be zero.
+            validate_zeroed_args(arguments.context, 4)?;
             let destination = arguments
                 .buffer
                 .as_deref_mut()

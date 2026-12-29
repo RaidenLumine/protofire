@@ -262,7 +262,7 @@ pub(super) fn serve_streams(
                 abi::Error::InvalidArgument,
             )));
         }
-        if !crate::address_space::user_range(buffer, 8, false) {
+        if !buffer.is_multiple_of(8) || !crate::address_space::user_range(buffer, 8, false) {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));

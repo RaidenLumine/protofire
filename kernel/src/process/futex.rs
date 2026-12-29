@@ -77,8 +77,10 @@ fn dispatch(call: arch::CallFrame, frame: &mut arch::Context) -> CallOutcome {
     }
 
     // A wake needs only the key; a wait needs the word too.  Both need the
-    // address to be the caller's, and both need the frame it translates to.
-    if !crate::address_space::user_range(address, WORD_BYTES, false) {
+    // address to be the caller's, aligned for the 32-bit word, and translated.
+    if !address.is_multiple_of(WORD_BYTES)
+        || !crate::address_space::user_range(address, WORD_BYTES, false)
+    {
         return CallOutcome::Return(encode_error(Error::InvalidArgument));
     }
     let Some((physical, offset)) = crate::address_space::frame_at(address) else {
