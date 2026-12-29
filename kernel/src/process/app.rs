@@ -274,11 +274,15 @@ fn set_current_dir(call: arch::CallFrame) -> CallOutcome {
     let Ok(resolved) = fs::path::normalize_path(&path, &base) else {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     };
-    let subject = crate::scheduler::current_uid()
-        .map(security::token::SecurityToken::mac_label_for_uid)
-        .unwrap_or(security::mac::MAC_TYPE_SYSTEM);
+    let token = match (
+        crate::scheduler::current_uid(),
+        crate::scheduler::current_gid(),
+    ) {
+        (Some(uid), Some(gid)) => security::token::SecurityToken::for_caller(uid, gid),
+        _ => security::token::SecurityToken::for_mac_type(security::mac::MAC_TYPE_SYSTEM),
+    };
     if security::mac::check_file(
-        subject,
+        token.mac_type(),
         &resolved,
         security::mac::MAC_CLASS_FILE,
         security::mac::MAC_PERM_READ,
@@ -288,13 +292,9 @@ fn set_current_dir(call: arch::CallFrame) -> CallOutcome {
     {
         return CallOutcome::Return(abi::syscall::encode_error(Error::PermissionDenied));
     }
-    // The directory has to exist and actually be a directory.
-    match crate::syscall::table::lookup_directory(&resolved) {
-        Some(true) => {}
-        Some(false) => {
-            return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
-        }
-        None => return CallOutcome::Return(abi::syscall::encode_error(Error::NotFound)),
+    // The directory has to exist, actually be a directory, and allow search.
+    if let Err(error) = crate::syscall::table::lookup_directory_checked(&resolved, token) {
+        return CallOutcome::Return(abi::syscall::encode_error(error));
     }
     if !crate::scheduler::set_current_dir(resolved.as_bytes()) {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));

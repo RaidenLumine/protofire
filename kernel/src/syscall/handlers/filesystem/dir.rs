@@ -223,6 +223,24 @@ fn read_dir_resolved(
     }
 
     let namespace = table.namespace().ok_or(Error::NotFound)?;
+    let caller_token = crate::process::caller_token(context);
+    crate::syscall::table::check_ancestor_search(namespace, path, caller_token)?;
+    match namespace.lookup(path) {
+        Ok(node) => {
+            let metadata = node.metadata()?;
+            if metadata.kind != fs::NodeKind::Directory {
+                return Err(Error::InvalidArgument);
+            }
+            if !metadata.security.grants_access(
+                fs_abi::ACCESS_READ_BIT | fs_abi::ACCESS_EXECUTE_BIT,
+                caller_token,
+            ) {
+                return Err(Error::PermissionDenied);
+            }
+        }
+        Err(Error::NotFound) => {}
+        Err(error) => return Err(error),
+    }
     // Through the table rather than through the filesystem, because the table
     // is the only thing that knows what is mounted below this directory: a
     // filesystem answers for paths under its own root and cannot see a mount at

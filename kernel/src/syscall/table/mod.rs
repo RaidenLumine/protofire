@@ -804,14 +804,67 @@ pub fn lookup_path(path: &str) -> Option<()> {
     namespace.lookup(path).ok().map(|_| ())
 }
 
-/// Whether `path` resolves to a directory node in the mounted namespace.
+/// Refuse traversal when any strict ancestor directory denies search (`x`).
+///
+/// A missing intermediate directory (for instance a synthetic mount-point
+/// root) is skipped so the operation itself reports `NotFound`.
+pub(crate) fn check_ancestor_search(
+    namespace: &MountTable,
+    path: &str,
+    token: security::token::SecurityToken,
+) -> Result<()> {
+    if path == "/" || !path.starts_with('/') {
+        return Ok(());
+    }
+    let check = |prefix: &str| -> Result<()> {
+        match namespace.lookup(prefix) {
+            Ok(node) => {
+                let metadata = node.metadata()?;
+                if metadata.kind != fs::NodeKind::Directory {
+                    return Err(Error::InvalidArgument);
+                }
+                if !metadata
+                    .security
+                    .grants_access(fs_abi::ACCESS_EXECUTE_BIT, token)
+                {
+                    return Err(Error::PermissionDenied);
+                }
+                Ok(())
+            }
+            Err(Error::NotFound) => Ok(()),
+            Err(error) => Err(error),
+        }
+    };
+    check("/")?;
+    for (index, _) in path.match_indices('/').skip(1) {
+        if index > 1 {
+            check(&path[..index])?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether `path` resolves to a directory node the caller may enter.
 #[cfg(target_os = "none")]
-pub fn lookup_directory(path: &str) -> Option<bool> {
+pub fn lookup_directory_checked(path: &str, token: security::token::SecurityToken) -> Result<()> {
     let registry = REGISTRY.lock();
-    let namespace = registry.as_ref()?.namespace()?;
-    let (filesystem, relative) = namespace.resolve(path).ok()?;
-    let metadata = filesystem.stat(&relative).ok()?;
-    Some(metadata.kind == fs::NodeKind::Directory)
+    let namespace = registry
+        .as_ref()
+        .and_then(|table| table.namespace())
+        .ok_or(Error::NotFound)?;
+    check_ancestor_search(namespace, path, token)?;
+    let (filesystem, relative) = namespace.resolve(path)?;
+    let metadata = filesystem.stat(&relative)?;
+    if metadata.kind != fs::NodeKind::Directory {
+        return Err(Error::InvalidArgument);
+    }
+    if !metadata
+        .security
+        .grants_access(fs_abi::ACCESS_EXECUTE_BIT, token)
+    {
+        return Err(Error::PermissionDenied);
+    }
+    Ok(())
 }
 
 /// Every mount in the namespace, as the listing answers them.

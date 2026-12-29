@@ -4774,3 +4774,70 @@ fn dccp_close_names_only_the_callers_number() {
     assert_eq!(table.dccp_connection(number, Some(7)), None, "7's is gone");
     assert_eq!(table.open_descriptors(), 1);
 }
+
+#[test]
+fn ancestor_execute_and_directory_modes_are_enforced() {
+    let mut table = writable();
+    table.register(SyscallNumber::Open, open);
+    table.register(SyscallNumber::ReadDir, read_dir);
+    let namespace = table.namespace().expect("namespace").clone();
+    let (fs, rel) = namespace.resolve("/private").expect("resolve");
+    fs.create_dir(&rel).expect("mkdir");
+    let (_, file_rel) = namespace
+        .resolve("/private/secret.txt")
+        .expect("resolve file");
+    fs.create_file(&file_rel).expect("create file");
+    fs.update_security_descriptor(
+        &rel,
+        fs::SecurityDescriptor {
+            owner_uid: 0,
+            owner_gid: 0,
+            mode: 0o700,
+        },
+    )
+    .expect("chmod 0o700");
+
+    let mut unpriv_open_ctx = SyscallContext::new(
+        SyscallNumber::Open as usize,
+        [0, fs_abi::OPEN_FLAG_READ, 0, 0, 0, 0],
+    )
+    .with_caller(7)
+    .with_caller_ids(1000, 1000);
+    let mut args = Arguments {
+        context: &mut unpriv_open_ctx,
+        path: Some("/private/secret.txt"),
+        second_path: None,
+        buffer: None,
+        second_buffer: None,
+    };
+    assert_eq!(table.dispatch(&mut args), Err(Error::PermissionDenied));
+
+    let mut buf = [0u8; 64];
+    let mut unpriv_dir_ctx =
+        SyscallContext::new(SyscallNumber::ReadDir as usize, [0, 0, 0, 0, 0, 0])
+            .with_caller(7)
+            .with_caller_ids(1000, 1000);
+    let mut args = Arguments {
+        context: &mut unpriv_dir_ctx,
+        path: Some("/private"),
+        second_path: None,
+        buffer: Some(&mut buf),
+        second_buffer: None,
+    };
+    assert_eq!(table.dispatch(&mut args), Err(Error::PermissionDenied));
+
+    let mut root_open_ctx = SyscallContext::new(
+        SyscallNumber::Open as usize,
+        [0, fs_abi::OPEN_FLAG_READ, 0, 0, 0, 0],
+    )
+    .with_caller(1)
+    .with_caller_ids(0, 0);
+    let mut args = Arguments {
+        context: &mut root_open_ctx,
+        path: Some("/private/secret.txt"),
+        second_path: None,
+        buffer: None,
+        second_buffer: None,
+    };
+    assert!(table.dispatch(&mut args).is_ok());
+}

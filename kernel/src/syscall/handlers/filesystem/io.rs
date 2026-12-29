@@ -101,6 +101,8 @@ fn open_resolved(
     // filesystem, which is what lets a second one be mounted without this
     // handler changing.
     let namespace = table.namespace().ok_or(Error::NotFound)?;
+    let caller_token = crate::process::caller_token(context);
+    crate::syscall::table::check_ancestor_search(namespace, resolved, caller_token)?;
     let (node, created) = match namespace.lookup(resolved) {
         Ok(node) => (node, false),
         // A create that names an existing path is the open that was asked for,
