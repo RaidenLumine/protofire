@@ -711,7 +711,21 @@ impl Scheduler {
             && let Some(task) = self.tasks.get_mut(index)
         {
             task.service_submit = Some(record);
+            task.service_submit_depth = task.saved_depth;
         }
+    }
+
+    /// Whether the running task holds an in-flight submit record owned by an
+    /// outer signal nesting depth.
+    #[cfg(target_os = "none")]
+    pub(crate) fn has_outer_submit_record_current(&self, cpu: usize) -> bool {
+        let Some(index) = self.running.get(cpu).copied().flatten() else {
+            return false;
+        };
+        let Some(task) = self.tasks.get(index) else {
+            return false;
+        };
+        task.service_submit.is_some() && task.service_submit_depth != task.saved_depth
     }
 
     /// Take the running task's byte-submit record, answering what was stored.
@@ -724,7 +738,11 @@ impl Scheduler {
         cpu: usize,
     ) -> Option<crate::scheduler::task::ServiceSubmit> {
         let index = self.running.get(cpu).copied().flatten()?;
-        self.tasks.get_mut(index)?.service_submit.take()
+        let task = self.tasks.get_mut(index)?;
+        if task.service_submit_depth != task.saved_depth {
+            return None;
+        }
+        task.service_submit.take()
     }
 
     /// Run the calling task's ring under `mask`, and answer an unblocked

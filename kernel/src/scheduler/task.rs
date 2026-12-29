@@ -388,6 +388,9 @@ pub struct Task {
     /// Kept per-thread rather than per-process so concurrent threads taking
     /// and returning from signal handlers never pop each other's frames.
     pub(crate) saved_contexts: [Option<Context>; SIGNAL_DELIVERY_DEPTH],
+    /// Displaced `wait_until` deadlines saved alongside `saved_contexts` so
+    /// a blocking call inside a signal handler never clobbers the outer wait.
+    pub(crate) saved_wait_until: [Option<u64>; SIGNAL_DELIVERY_DEPTH],
     /// Current depth of `saved_contexts`.
     pub(crate) saved_depth: usize,
     /// Original signal mask saved by `SigSuspend` while this thread is parked.
@@ -467,6 +470,10 @@ pub struct Task {
     /// byte submit, which is every task most of the time.
     #[cfg(target_os = "none")]
     pub(crate) service_submit: Option<ServiceSubmit>,
+    /// Signal nesting depth at which `service_submit` was stored, preventing
+    /// a signal handler from taking or clobbering an outer in-flight DMA.
+    #[cfg(target_os = "none")]
+    pub(crate) service_submit_depth: usize,
     /// The directory a relative path is resolved against, as bytes.
     ///
     /// `AT_FDCWD` used to mean "the root" everywhere, which made
@@ -751,6 +758,7 @@ impl Task {
             ran_off_boot_cpu: usize::MAX,
             signal_mask: 0,
             saved_contexts: [const { None }; SIGNAL_DELIVERY_DEPTH],
+            saved_wait_until: [None; SIGNAL_DELIVERY_DEPTH],
             saved_depth: 0,
             suspend_restore: None,
             suspend_interrupted: false,
@@ -773,6 +781,8 @@ impl Task {
             handle_mailbox_len: 0,
             #[cfg(target_os = "none")]
             service_submit: None,
+            #[cfg(target_os = "none")]
+            service_submit_depth: 0,
             current_dir: {
                 let mut dir = [0u8; CURRENT_DIR_MAX];
                 dir[0] = b'/';
@@ -829,6 +839,7 @@ impl Task {
             ran_off_boot_cpu: usize::MAX,
             signal_mask: 0,
             saved_contexts: [const { None }; SIGNAL_DELIVERY_DEPTH],
+            saved_wait_until: [None; SIGNAL_DELIVERY_DEPTH],
             saved_depth: 0,
             suspend_restore: None,
             suspend_interrupted: false,
@@ -851,6 +862,8 @@ impl Task {
             handle_mailbox_len: 0,
             #[cfg(target_os = "none")]
             service_submit: None,
+            #[cfg(target_os = "none")]
+            service_submit_depth: 0,
             current_dir: {
                 let mut dir = [0u8; CURRENT_DIR_MAX];
                 dir[0] = b'/';
@@ -897,7 +910,9 @@ impl Task {
         self.wait_reason = WaitReason::None;
         self.signal_mask = 0;
         self.saved_contexts = [const { None }; SIGNAL_DELIVERY_DEPTH];
+        self.saved_wait_until = [None; SIGNAL_DELIVERY_DEPTH];
         self.saved_depth = 0;
+        self.wait_until = None;
         self.suspend_restore = None;
         self.suspend_interrupted = false;
     }
@@ -908,6 +923,7 @@ impl Task {
             return false;
         }
         self.saved_contexts[self.saved_depth] = Some(context);
+        self.saved_wait_until[self.saved_depth] = self.wait_until.take();
         self.saved_depth += 1;
         true
     }
@@ -919,6 +935,7 @@ impl Task {
             return None;
         }
         self.saved_depth -= 1;
+        self.wait_until = self.saved_wait_until[self.saved_depth].take();
         self.saved_contexts[self.saved_depth].take()
     }
 

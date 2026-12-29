@@ -333,6 +333,12 @@ fn service_submit_bytes(
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     };
 
+    // Refuse re-entrant submission from a signal handler while an outer block
+    // DMA request is already in flight on this task.
+    if crate::scheduler::has_outer_submit_record() {
+        return CallOutcome::Return(abi::syscall::encode_error(Error::Busy));
+    }
+
     // The re-entry.  A record in hand means the first entry already handed
     // the transfer to the device, and the wake that rewound this call into
     // running again is the wake that may have news; nothing here re-submits.

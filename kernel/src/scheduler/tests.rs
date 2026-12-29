@@ -3028,3 +3028,24 @@ fn sigkill_on_starting_fork_child_waits_for_publish_before_claim() {
     assert_eq!(claim.pid, 60);
     assert!(claim.last_thread);
 }
+
+#[test]
+fn nested_signal_delivery_preserves_wait_until_deadline() {
+    let mut task = Task::without_space("waiter");
+    task.wait_until = Some(1_000);
+    assert!(task.push_saved_context(starting_context(0x1000, 0x2000)));
+    assert_eq!(task.wait_until, None);
+
+    task.wait_until = Some(500);
+    assert!(task.push_saved_context(starting_context(0x3000, 0x4000)));
+    assert_eq!(task.wait_until, None);
+
+    task.wait_until = Some(250);
+    let inner = task.pop_saved_context().expect("inner context");
+    assert_eq!(arch::resume_address(&inner), 0x3000);
+    assert_eq!(task.wait_until, Some(500));
+
+    let outer = task.pop_saved_context().expect("outer context");
+    assert_eq!(arch::resume_address(&outer), 0x1000);
+    assert_eq!(task.wait_until, Some(1_000));
+}

@@ -1447,6 +1447,18 @@ pub(crate) fn store_submit_record(record: crate::scheduler::task::ServiceSubmit)
     })
 }
 
+/// Whether the running task has an in-flight block submit owned by an outer
+/// signal nesting depth.
+#[cfg(target_os = "none")]
+pub(crate) fn has_outer_submit_record() -> bool {
+    let cpu = this_cpu();
+    with_scheduler(|scheduler| {
+        scheduler
+            .as_ref()
+            .is_some_and(|s| s.has_outer_submit_record_current(cpu))
+    })
+}
+
 /// Take the running task's byte-submit record, answering what was stored.
 #[cfg(target_os = "none")]
 pub(crate) fn take_submit_record() -> Option<crate::scheduler::task::ServiceSubmit> {
