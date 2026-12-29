@@ -1025,6 +1025,10 @@ pub fn send_datagram(
     }
 }
 
+/// Maximum frames drained by a single [`pump`] call so a receive storm
+/// cannot starve callers waiting to make progress.
+const MAX_FRAMES_PER_PUMP: usize = 64;
+
 /// Drain the card's receive ring into the demux, answering how many frames
 /// the card had.
 ///
@@ -1035,12 +1039,12 @@ pub fn send_datagram(
 /// cache's, an ICMP message is nothing's yet, and a datagram for an unbound
 /// port is nobody's.
 pub fn pump() -> usize {
-    let (card, protocol) = {
+    let card = {
         let interface = INTERFACE.lock();
         let Some(interface) = interface.as_ref() else {
             return 0;
         };
-        (interface.card.clone(), interface.protocol)
+        interface.card.clone()
     };
 
     // Time first, because what a stream is due to send again is measured
@@ -1057,10 +1061,20 @@ pub fn pump() -> usize {
     #[cfg(target_os = "none")]
     renew_lease_if_due();
 
+    // Re-read the active IPv4 address after lease renewal/expiration so frames
+    // drained in this pump are demuxed against the current address.
+    let protocol = {
+        let interface = INTERFACE.lock();
+        let Some(interface) = interface.as_ref() else {
+            return 0;
+        };
+        interface.protocol
+    };
+
     let length_limit = card.maximum_frame_len();
     let mut frame = alloc::vec![0; length_limit];
     let mut taken = 0;
-    loop {
+    while taken < MAX_FRAMES_PER_PUMP {
         let length = match card.receive_frame(&mut frame) {
             Ok(Some(length)) => length,
             Ok(None) => return taken,
@@ -1069,6 +1083,7 @@ pub fn pump() -> usize {
         taken += 1;
         demux(&frame[..length], protocol);
     }
+    taken
 }
 
 /// The boot's clock in microseconds, for a protocol that measures durations.

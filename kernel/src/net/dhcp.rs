@@ -85,12 +85,14 @@ pub(crate) fn resolve_why(
         return Err(Why::NoServer);
     };
 
-    // A port for this lookup, taken from the ephemeral range the TCP side
-    // uses and never reused while the socket is alive.  The socket owns the
-    // queue the answer arrives in.
+    // A port for this lookup, kept strictly within the ephemeral range
+    // (49152..=65535) so wrapping never lands on a privileged port or zero.
     let port = {
-        static NEXT: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(53_000);
-        NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed)
+        const EPHEMERAL_BASE: u16 = 49_152;
+        const EPHEMERAL_SPAN: u16 = 16_384;
+        static NEXT: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(3_848);
+        let offset = NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed) % EPHEMERAL_SPAN;
+        EPHEMERAL_BASE + offset
     };
     let Ok(socket) = bind_udp(port) else {
         return Err(Why::NoPort);
@@ -172,12 +174,12 @@ pub fn dhcp_probe() -> Option<net::dhcp::Lease> {
         (interface.card.clone(), interface.hardware)
     };
 
-    let mut bytes = [0_u8; 2];
+    let mut bytes = [0_u8; 4];
     if crate::random::fill(&mut bytes).is_err() {
         return None;
     }
     let transaction = net::dhcp::Transaction {
-        id: u32::from_be_bytes([bytes[0], bytes[1], bytes[0], bytes[1]]),
+        id: u32::from_be_bytes(bytes),
         hardware,
     };
 
@@ -307,12 +309,12 @@ fn renew_lease(lease: &net::dhcp::Lease) -> Option<net::dhcp::Lease> {
     // which the clocks decide.
     let (server, named) = net::dhcp::request_destination(lease, net::dhcp::Duty::Renew)?;
 
-    let mut bytes = [0_u8; 2];
+    let mut bytes = [0_u8; 4];
     if crate::random::fill(&mut bytes).is_err() {
         return None;
     }
     let transaction = net::dhcp::Transaction {
-        id: u32::from_be_bytes([bytes[0], bytes[1], bytes[0], bytes[1]]),
+        id: u32::from_be_bytes(bytes),
         hardware,
     };
 
@@ -428,12 +430,12 @@ pub(crate) fn rebind_lease(lease: &net::dhcp::Lease) -> Option<net::dhcp::Lease>
         )
     };
 
-    let mut bytes = [0_u8; 2];
+    let mut bytes = [0_u8; 4];
     if crate::random::fill(&mut bytes).is_err() {
         return None;
     }
     let transaction = net::dhcp::Transaction {
-        id: u32::from_be_bytes([bytes[0], bytes[1], bytes[0], bytes[1]]),
+        id: u32::from_be_bytes(bytes),
         hardware,
     };
 
@@ -561,6 +563,10 @@ pub(crate) fn apply_lease(lease: &net::dhcp::Lease, how: &str) {
 /// [RFC 2131]: https://www.rfc-editor.org/rfc/rfc2131
 #[cfg(target_os = "none")]
 pub(crate) fn renew_lease_if_due() {
+    const RENEW_RETRY_INTERVAL_MICROS: u64 = 5_000_000;
+    static NEXT_RETRY_MICROS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+    let now = micros_since_boot();
     let (lease, due) = {
         let interface = INTERFACE.lock();
         let Some(interface) = interface.as_ref() else {
@@ -569,26 +575,46 @@ pub(crate) fn renew_lease_if_due() {
         let Some(lease) = interface.lease.as_ref() else {
             return;
         };
-        (*lease, lease.duty(micros_since_boot()))
+        (*lease, lease.duty(now))
     };
 
     match due {
-        net::dhcp::Duty::Bound => {}
+        net::dhcp::Duty::Bound => {
+            NEXT_RETRY_MICROS.store(0, core::sync::atomic::Ordering::Relaxed);
+        }
         // The two are different exchanges, which is why `duty` names them
         // separately: a renewal asks the one server that granted the lease and
         // a rebinding asks every server on the link, because the one that
-        // granted it has stopped answering.
+        // granted it has stopped answering.  Rate-limit retries so a missing
+        // server does not stall every `pump()` call for `WAIT_MICROS`.
         net::dhcp::Duty::Renew => {
+            if now < NEXT_RETRY_MICROS.load(core::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
+            NEXT_RETRY_MICROS.store(
+                now.saturating_add(RENEW_RETRY_INTERVAL_MICROS),
+                core::sync::atomic::Ordering::Relaxed,
+            );
             if let Some(renewed) = renew_lease(&lease) {
+                NEXT_RETRY_MICROS.store(0, core::sync::atomic::Ordering::Relaxed);
                 apply_lease(&renewed, "renewed");
             }
         }
         net::dhcp::Duty::Rebind => {
+            if now < NEXT_RETRY_MICROS.load(core::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
+            NEXT_RETRY_MICROS.store(
+                now.saturating_add(RENEW_RETRY_INTERVAL_MICROS),
+                core::sync::atomic::Ordering::Relaxed,
+            );
             if let Some(renewed) = rebind_lease(&lease) {
+                NEXT_RETRY_MICROS.store(0, core::sync::atomic::Ordering::Relaxed);
                 apply_lease(&renewed, "rebound");
             }
         }
         net::dhcp::Duty::Expired => {
+            NEXT_RETRY_MICROS.store(0, core::sync::atomic::Ordering::Relaxed);
             // The address is no longer this machine's.  Keeping it would put
             // two machines on one address, so the interface gives it up and
             // the machine becomes one with a card and no address, which is
