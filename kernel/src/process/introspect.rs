@@ -235,7 +235,12 @@ fn list_processes(call: arch::CallFrame) -> CallOutcome {
     if !crate::process::prepare_user_write(record, length) {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
-    let snapshot = crate::scheduler::process_listing_processes();
+    let is_root = crate::process::privileged();
+    let caller_uid = crate::scheduler::current_uid().unwrap_or(security::token::ROOT_USER_ID);
+    let mut snapshot = crate::scheduler::process_listing_processes();
+    if !is_root {
+        snapshot.retain(|process| process.uid == caller_uid);
+    }
     let fits = length / introspect_abi::PROCESS_RECORD_SIZE;
     let count = snapshot.len().min(fits);
     // SAFETY: the range was admitted writable above, and `count` records fit
@@ -276,7 +281,12 @@ fn list_threads(call: arch::CallFrame) -> CallOutcome {
     if !crate::process::prepare_user_write(record, length) {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
-    let snapshot = crate::scheduler::process_listing();
+    let is_root = crate::process::privileged();
+    let caller_uid = crate::scheduler::current_uid().unwrap_or(security::token::ROOT_USER_ID);
+    let mut snapshot = crate::scheduler::process_listing();
+    if !is_root {
+        snapshot.retain(|process| process.uid == caller_uid);
+    }
     let fits = length / introspect_abi::PROCESS_RECORD_SIZE;
     let count = snapshot.len().min(fits);
     // SAFETY: as in `list_processes`.
@@ -314,7 +324,12 @@ fn list_faults(call: arch::CallFrame) -> CallOutcome {
     if !crate::process::prepare_user_write(record, length) {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
-    let facts = crate::scheduler::fault_listing();
+    let is_root = crate::process::privileged();
+    let caller_pid = crate::scheduler::current_pid().unwrap_or(crate::programs::BOOT_PROCESS);
+    let mut facts = crate::scheduler::fault_listing();
+    if !is_root {
+        facts.retain(|fact| fact.pid == caller_pid);
+    }
     let fits = length / introspect_abi::FAULT_RECORD_SIZE;
     let count = facts.len().min(fits);
     // SAFETY: as in `list_processes`.
@@ -355,6 +370,12 @@ pub(crate) fn query_process_from_ring3(
     let Some(detail) = crate::scheduler::process_detail(pid) else {
         return Err(Error::NotFound);
     };
+    if !crate::process::privileged() {
+        let caller_uid = crate::scheduler::current_uid().unwrap_or(security::token::ROOT_USER_ID);
+        if detail.uid != caller_uid {
+            return Err(Error::PermissionDenied);
+        }
+    }
     let entry = introspect_abi::ProcessDetailRecord::new(
         detail.pid as usize,
         detail.parent as usize,
@@ -466,6 +487,9 @@ fn write_fault(destination: &mut [u8], index: usize, record: &introspect_abi::Fa
 /// demoted page as the logically writable thing it is, and a supervisor-mode
 /// fault taken to settle it is a path riscv64 measured as fatal.
 fn kernel_log(call: arch::CallFrame) -> CallOutcome {
+    if !crate::process::privileged() {
+        return CallOutcome::Return(abi::syscall::encode_error(Error::PermissionDenied));
+    }
     let offset = call.arguments[0];
     let buffer = call.arguments[1];
     let length = call.arguments[2];
