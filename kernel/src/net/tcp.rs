@@ -474,7 +474,6 @@ pub(crate) fn demux_tcp(packet: net::ipv4::Packet, payload: &[u8]) -> bool {
     ) else {
         return false;
     };
-    let noteworthy = table.has_data(id) || segment.flags & net::tcp::FLAG_FIN != 0;
     let connection = table
         .connection_mut(id)
         .expect("the id came from this table");
@@ -495,8 +494,10 @@ pub(crate) fn demux_tcp(packet: net::ipv4::Packet, payload: &[u8]) -> bool {
     // Anything the peer has waiting is what a parked reader was waiting
     // for, but the wake takes the scheduler's lock, and this function
     // holds the table's, so the answer is returned and the wake happens
-    // where the lock is no longer held.
-    noteworthy
+    // where the lock is no longer held.  The check is **after** `receive`:
+    // the data a reader waits for is the data this very segment just put
+    // in the inbox, which `has_data` before `receive` could not see.
+    table.has_data(id) || segment.flags & net::tcp::FLAG_FIN != 0
 }
 
 /// Route one IPv6 segment, and wake what a parked reader was waiting for.
@@ -548,7 +549,6 @@ fn demux_tcp6(packet: &net::ipv6::Packet, payload: &[u8]) -> bool {
     let Some(id) = table.connection_for(segment.destination_port, peer, segment.source_port) else {
         return false;
     };
-    let noteworthy = table.has_data(id) || segment.flags & net::tcp::FLAG_FIN != 0;
     let connection = table
         .connection_mut(id)
         .expect("the id came from this table");
@@ -561,5 +561,7 @@ fn demux_tcp6(packet: &net::ipv6::Packet, payload: &[u8]) -> bool {
         let queued = replies.into_iter().map(|segment| (id, segment)).collect();
         let _ = tcp_exchange(&mut table, queued);
     }
-    noteworthy
+    // After `receive`, for the reason the IPv4 path gives: the data this
+    // segment carried is in the inbox only once `receive` has returned.
+    table.has_data(id) || segment.flags & net::tcp::FLAG_FIN != 0
 }

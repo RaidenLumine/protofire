@@ -344,7 +344,13 @@ impl Cache {
                 _ => entry.total = Some(end),
             }
         }
-        if entry.total.is_some_and(|total| end > total) {
+        if let Some(total) = entry.total
+            && (end > total
+                || entry
+                    .held
+                    .iter()
+                    .any(|held| held.offset.saturating_add(held.data.len()) > total))
+        {
             self.entries.remove(index);
             return Outcome::Refused(Refusal::TooLarge);
         }
@@ -378,7 +384,10 @@ impl Cache {
         let Some(total) = entry.total else {
             return Outcome::Collected;
         };
-        if entry.covered_count < total {
+        if entry.covered_count < total
+            || entry.covered.len() < total
+            || !entry.covered[..total].iter().all(|covered| *covered)
+        {
             return Outcome::Collected;
         }
         let (_, entry) = self.entries.remove(index);
@@ -655,5 +664,28 @@ mod tests {
             outcome,
             Outcome::Complete(Vec::from(&b"abcdefghijklmnopqrst"[..]))
         );
+    }
+
+    /// A piece held past the total the last piece later fixes is refused:
+    /// coverage counted beyond the total must not clear an earlier hole.
+    #[test]
+    fn a_held_piece_past_the_total_refuses_the_datagram() {
+        let mut cache = Cache::new();
+        let key = key(9);
+        assert_eq!(
+            cache.accept(key, piece(b"abcdefgh", 0, true), 0),
+            Outcome::Collected
+        );
+        assert_eq!(
+            cache.accept(key, piece(b"ijklmnop", 100, true), 0),
+            Outcome::Collected
+        );
+        // The last piece claims a total of 24, while the held piece runs to
+        // 108: the gap between 8 and 16 must not be zero-filled.
+        assert_eq!(
+            cache.accept(key, piece(b"qrstuvwx", 16, false), 0),
+            Outcome::Refused(Refusal::TooLarge)
+        );
+        assert!(cache.is_empty());
     }
 }
