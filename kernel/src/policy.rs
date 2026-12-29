@@ -112,6 +112,18 @@ pub fn exercise() {
                 true,
             );
         }
+        // Lowered users also need read access to `/system` so `spawn`/`exec`
+        // (which read images under the caller's label per RFC 0055) can load
+        // programs; writes remain denied by policy, zone and mount flags.
+        state.policy.add_rule(
+            mac::MacRule {
+                subject: mac::MAC_TYPE_USER,
+                object: mac::MAC_TYPE_SYSTEM,
+                class: mac::MAC_CLASS_FILE,
+                perms: mac::MAC_PERM_READ,
+            },
+            true,
+        );
         state.policy.enabled = true;
     }
 
