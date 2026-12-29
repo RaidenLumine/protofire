@@ -605,6 +605,7 @@ impl Machine {
             "many-files",
             "large-write",
             "thread-churn",
+            "stack-guard",
             "identity-drop",
         ];
         match suite {

@@ -597,6 +597,7 @@ pub use space::MAX_OWNED_FRAMES;
 #[cfg(any(target_os = "none", test))]
 pub use space::MappedPage;
 pub use space::USER_BASE;
+pub use space::UserStackLayout;
 #[cfg(target_os = "none")]
 pub use space::allocate_image_frame;
 #[cfg(test)]
@@ -607,6 +608,7 @@ pub use space::fork_from;
 pub use space::image_space;
 #[cfg(target_os = "none")]
 pub use space::mapped_pages;
+pub use space::user_stack_layout;
 #[cfg(target_os = "none")]
 pub use space::writable_executable_pages;
 
@@ -1071,5 +1073,28 @@ mod tests {
             assert_eq!(start, 63 * PAGE);
             cursor = raised(next, ceiling, |_| false);
         }
+    }
+
+    /// The guard, stack and break layout leaves one page between the image and
+    /// the stack for an image ending mid-page and for one ending on a boundary.
+    #[test]
+    fn the_user_stack_layout_leaves_an_unmapped_guard_page() {
+        let mid_page = 0x8040_000000 + 0x9160;
+        let mid = super::user_stack_layout(mid_page);
+        assert_eq!(mid.guard_page, 0x8040_00a000);
+        assert_eq!(mid.stack_page, mid.guard_page + 0x1000);
+        assert_eq!(mid.stack_top, mid.stack_page + 0x1000);
+        assert_eq!(mid.break_base, mid.stack_top);
+        assert_eq!(mid.stack_page, mid.guard_page + 0x1000);
+        assert_eq!(mid.guard_page, 0x8040_00a000);
+        assert!(mid.guard_page >= mid_page);
+
+        let boundary = 0x8040_009000;
+        let at_page = super::user_stack_layout(boundary);
+        assert_eq!(at_page.guard_page, boundary + 0x1000);
+        assert_eq!(at_page.stack_page, at_page.guard_page + 0x1000);
+        assert_eq!(at_page.stack_top, at_page.stack_page + 0x1000);
+        assert_eq!(at_page.break_base, at_page.stack_top);
+        assert_eq!(at_page.break_base, boundary + 0x3000);
     }
 }

@@ -445,7 +445,11 @@ impl Scheduler {
             unsafe { space.release() };
             return Err(abi::Error::OutOfMemory);
         };
-        let stack_page = (image_top + paging::PAGE_SIZE) & !(paging::PAGE_SIZE - 1);
+        // The guard page between the image and the stack owns no frame and is
+        // never mapped, so a stack that runs past its page faults instead of
+        // writing into the image's last page.
+        let layout = crate::address_space::user_stack_layout(image_top);
+        let stack_page = layout.stack_page;
         // SAFETY: the frame comes from the pool.
         let Some(stack_frame) = crate::address_space::allocate_image_frame() else {
             // SAFETY: this space was built by the call chain above and no
@@ -492,7 +496,7 @@ impl Scheduler {
         // the gap between them is what a program can actually use.
         let window_base = crate::process::program_base(1);
         let window_end = window_base + crate::address_space::USER_WINDOW;
-        let break_base = stack_page + paging::PAGE_SIZE;
+        let break_base = layout.break_base;
         space.set_window(window_base, window_end);
         space.set_brk(break_base);
 
@@ -503,7 +507,7 @@ impl Scheduler {
         // a pipe end into a stack it has not started yet.  The path is the one
         // this exec was called with, which is what a program that wants to
         // re-exec itself reads.
-        let stack_top = stack_page + paging::PAGE_SIZE;
+        let stack_top = layout.stack_top;
         let block_top = stack_top - crate::process::EXEC_BLOCK_BYTES;
         // SAFETY: the frame is the new space's own stack, zeroed by the pool
         // and not yet run; the block is `EXEC_BLOCK_BYTES` at its top and the

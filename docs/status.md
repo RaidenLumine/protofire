@@ -960,7 +960,8 @@ against the caller's directory before the registry sees it.
 The user stack is **one page**, and that is what the listing buffer's size
 is decided by: four records, not the twenty the machine has, because a
 buffer large enough to hold everything overflowed the stack, measured as an
-init that faulted at a stack address with a garbage resume address.
+init that faulted at a stack address with a garbage resume address.  The page
+below it is an unmapped guard page (RFC 0051).
 
 ### Faults and devices
 
@@ -1567,14 +1568,15 @@ boot shows a program using two of them:
 
 ```
 protofire: program memory call 67 answered 0x807ffff000
-protofire: program memory call 92 answered 0x8040005000
+protofire: program memory call 92 answered 0x8040006000
 ```
 
 `67` is `Mmap` and `92` is `Brk`.  The mapping's base is the last page of init's
 own window, reservations count **down** from the top, because the image starts
-at the window's base, its stack is one page above the image, and `Brk` grows up
-from the stack; growing mappings down from the top keeps the two ends apart.  The
-break is one page past that stack.  Both are addresses the kernel computed from
+at the window's base, an unmapped guard page sits above the image, the stack is
+one page above the guard, and `Brk` grows up from the stack; growing mappings
+down from the top keeps the two ends apart.  The break is one page past that
+stack.  Both are addresses the kernel computed from
 the program's own layout, and a kernel that had mapped nothing could not name
 either, which is why the two lines are the evidence and not the fact that the
 call returned.
@@ -1606,10 +1608,18 @@ and `grep` and `df` pushed the stack into the `.bss` page below it and
 overwrote the heap's bump state.  The next allocation asked `Brk` for a text
 value, the shell spun in its panic loop, and `df` printed its header with
 nothing after it.  `8e4f5ef9` moved that buffer to the `brk` heap.  The
-one-page stack remains the layout and no guard page is mapped today; making
-the page below the stack fault instead of writing into the image is a separate
-layout decision, drafted as
-[RFC 0051](rfcs/0051-guard-the-user-stack-with-an-unmapped-page.md).
+one-page stack remains the layout, and [RFC
+0051](rfcs/0051-guard-the-user-stack-with-an-unmapped-page.md) now leaves an
+unmapped guard page between the image and the stack: `user_stack_layout`
+moves the stack page, stack top and break base up one page, the guard owns no
+frame, and a stack overflow faults instead of writing into the image.  The
+full suite's `stack-guard` case proves it by writing one byte below the child's
+stack page and reading `FAULT_STATUS` (139) from the wait.  On x86_64 and riscv64 the guard
+also exposed the shell's eight-line history, its line buffer, the eval parser's
+byte buffers and `source`'s saved positional set standing on the same one-page
+stack as a deep eval frame; the shell now keeps the history, line and eval
+buffers on the `brk` heap and the saved positional set in language state, and
+`find_walk` no longer copies a path prefix per recursion.
 
 `AddressSpace` changed to make room: the frame list was a fixed array sized by
 what an **image** may weigh, and a heap has nothing to do with an image's size.

@@ -1,6 +1,6 @@
 # RFC 0051: Guard the user stack with an unmapped page
 
-- **Status:** Draft
+- **Status:** Implemented
 - **Author(s):** Raiden Lumine <2557597107@qq.com>
 - **Date:** 2026-12-28
 - **Supersedes:** none

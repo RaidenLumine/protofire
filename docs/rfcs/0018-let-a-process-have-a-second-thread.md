@@ -313,4 +313,7 @@ cannot break is not a proof.
 - **The stack's guard.**  A caller passes a stack top; whether the kernel maps
   a guard page below it is a memory-layout decision this document does not
   make.  The kernel checks the top byte against the page tables, which refuses
-  a stack no task has, and nothing more.
+  a stack no task has, and nothing more.  [RFC
+  0051](0051-guard-the-user-stack-with-an-unmapped-page.md) later gives the
+  exec-built process stack a one-page guard; thread stacks stay the caller's
+  layout.

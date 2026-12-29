@@ -84,7 +84,7 @@ mod run {
     ];
 
     /// The full suite: the quick cases plus the heavier ones.
-    const CASES_FULL: [&str; 20] = [
+    const CASES_FULL: [&str; 21] = [
         "process-lifecycle",
         "wait-scope",
         "wait-order",
@@ -104,6 +104,7 @@ mod run {
         "many-files",
         "large-write",
         "thread-churn",
+        "stack-guard",
         "identity-drop",
     ];
 
@@ -155,6 +156,12 @@ mod run {
 
     /// The length of `CHILD_NAME` without its terminator.
     const CHILD_NAME_LEN: usize = 11;
+
+    /// The page size the stack-guard layout is built from.
+    const STACK_PAGE_BYTES: usize = 4096;
+
+    /// The status the kernel records for a task that dies from a user fault.
+    const FAULT_EXIT_STATUS: usize = 139;
 
     /// The thread that blocks reading a pipe until the case releases it.
     #[cfg(target_os = "none")]
@@ -1787,6 +1794,35 @@ mod run {
         detail_word(record, offset) == value
     }
 
+    /// `stack-guard`: a child writes one byte just below its stack page and
+    /// dies from the guard fault instead of corrupting an adjacent image page.
+    fn stack_guard(budget: logic::Budget) -> Result<(), logic::Reason> {
+        drain_children(budget)?;
+        let child = user_abi::sys_fork();
+        if is_error(child) {
+            return Err(logic::Reason::Fault);
+        }
+        if child == 0 {
+            let mut marker = [0u8; 16];
+            // SAFETY: the marker is a live local on this task's own stack.
+            unsafe { core::ptr::write_volatile(&mut marker[0], 0x5a) };
+            let address = core::ptr::addr_of!(marker) as usize;
+            let stack_page = address & !(STACK_PAGE_BYTES - 1);
+            // SAFETY: the guard page is unmapped by the layout; the write is
+            // the fault this case requires, so a successful store exits zero.
+            unsafe { core::ptr::write_volatile((stack_page - 8) as *mut u8, 1) };
+            user_abi::sys_exit(0);
+        }
+        let status = user_abi::sys_wait_process_of(child);
+        if is_error(status) {
+            return Err(logic::Reason::Fault);
+        }
+        if status != FAULT_EXIT_STATUS {
+            return Err(logic::Reason::Answer);
+        }
+        timed(Ok(()), budget)
+    }
+
     /// `identity-drop`: lower a forked child to a registered uid/gid, check
     /// that its files obey mode bits, that administrative calls refuse it,
     /// and that fork, spawn and the process record carry the new identity.
@@ -2016,6 +2052,7 @@ mod run {
             "query-zombie-and-threads" => query_zombie_and_threads,
             "query-name" => query_name,
             "thread-churn" => thread_churn,
+            "stack-guard" => stack_guard,
             "identity-drop" => identity_drop,
             "process-table-limit" => process_table_limit,
             "many-files" => many_files,

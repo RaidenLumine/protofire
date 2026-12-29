@@ -80,6 +80,40 @@ pub const MAX_IMAGE_FRAMES: usize = crate::loader::MAX_IMAGE_BYTES / paging::PAG
 /// own test still has room.
 pub const MAX_OWNED_FRAMES: usize = 4096;
 
+/// Where an exec-built process's guard page, stack page and break start.
+///
+/// The guard page is the page the stack used to occupy: one page above the
+/// image's last byte, left unmapped so a stack that runs past its page faults
+/// instead of writing into the image's own last page.  The stack page is the
+/// next page, and `stack_top` and `break_base` are one page above it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UserStackLayout {
+    /// The unmapped page between the image and the stack.
+    pub guard_page: usize,
+    /// The one page the image's stack occupies.
+    pub stack_page: usize,
+    /// The first address past the stack page.
+    pub stack_top: usize,
+    /// Where `Brk` starts growing: one page past the stack.
+    pub break_base: usize,
+}
+
+/// Compute the guard, stack and break layout above an image ending at `image_top`.
+///
+/// Pure arithmetic so the host tests can pin both alignments and the exec path
+/// cannot drift from the documented page shift.
+pub const fn user_stack_layout(image_top: usize) -> UserStackLayout {
+    let guard_page = (image_top + paging::PAGE_SIZE) & !(paging::PAGE_SIZE - 1);
+    let stack_page = guard_page + paging::PAGE_SIZE;
+    let stack_top = stack_page + paging::PAGE_SIZE;
+    UserStackLayout {
+        guard_page,
+        stack_page,
+        stack_top,
+        break_base: stack_top,
+    }
+}
+
 /// A program's address space: a root of its own, sharing the kernel's entry 0.
 ///
 /// Not `Copy`, and the reason is the frame list below.  It was `Copy` while the

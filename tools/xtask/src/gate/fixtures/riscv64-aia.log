@@ -231,7 +231,7 @@ protofire: process 1 opened /greeting.txt
 protofire: process 1 opened /proc/mounts
 protofire: /proc/mounts read from ring 3
 protofire: program memory call 67 answered 0x807ffff000
-protofire: program memory call 92 answered 0x8040009000
+protofire: program memory call 92 answered 0x804000a000
 protofire: process 1 opened /tmp via descriptor 4294967196
 protofire: process 1 opened note.txt via descriptor 2
 protofire: process 1 wrote 19 byte(s) to a file
@@ -727,8 +727,8 @@ protofire: program shared memory call 100 answered 0xffffffff
 protofire: program shared memory call 101 answered 0x807fffd000
 protofire: program shared memory call 102 answered 0x0
 protofire: refused a pointer to an unmapped page at 0x807fffd000, for a write
-protofire: program memory call 92 answered 0x8040009000
 protofire: program memory call 92 answered 0x804000a000
+protofire: program memory call 92 answered 0x804000b000
 protofire: program memory call 67 answered 0x807fffd000
 protofire: program memory call 68 answered 0x1
 protofire: program memory call 67 answered 0xfffffffffffffffb (error)
