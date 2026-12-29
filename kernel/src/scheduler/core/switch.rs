@@ -426,7 +426,11 @@ impl Scheduler {
     /// x86_64 spun forever on a check against a register the record never
     /// reached.
     pub(crate) fn deliver_pending(&mut self, index: usize, frame: &mut Context) -> bool {
-        let Some(pid) = self.tasks.get(index).map(|task| task.pid) else {
+        let Some((pid, signal_mask)) = self
+            .tasks
+            .get(index)
+            .map(|task| (task.pid, task.signal_mask))
+        else {
             return false;
         };
         let Some(signals) = self.signals.get_mut(&pid) else {
@@ -435,20 +439,32 @@ impl Scheduler {
         let Some(delivery) = signals.take_delivery() else {
             return false;
         };
-        // Resolve the handler before modifying any register in `frame`: if a
-        // handler was revoked between send and delivery, drop the stale
-        // delivery without corrupting registers.
-        let Some(handler) = signals.handler_for(delivery.signal) else {
-            return false;
-        };
-        // Push the displaced context onto the bounded stack; if the stack is
-        // full, leave the delivery pending without touching `frame`.
-        if !signals.push_saved_context(*frame) {
+        // Respect the receiving thread's own mask: a signal unblocked by a
+        // sibling thread (or masked after queueing) must remain pending for a
+        // thread that accepts it.
+        if signal_mask & (1u32 << delivery.signal) != 0 {
             signals.delivery = Some(delivery);
             return false;
         }
-        if signals.suspend_restore.is_some() {
-            signals.suspend_interrupted = true;
+        // Resolve the handler before modifying any register in `frame`: if a
+        // handler was revoked between send and delivery, re-queue the signal
+        // into the process ring so `WaitSignal`/`signalfd` can still observe it.
+        let Some(handler) = signals.handler_for(delivery.signal) else {
+            let _ = signals.queue_signal(delivery.signal, delivery.sender_pid, delivery.payload);
+            return false;
+        };
+        // Push the displaced context onto this thread's bounded stack; if the
+        // stack is full, leave the delivery pending without touching `frame`.
+        let Some(task) = self.tasks.get_mut(index) else {
+            signals.delivery = Some(delivery);
+            return false;
+        };
+        if !task.push_saved_context(*frame) {
+            signals.delivery = Some(delivery);
+            return false;
+        }
+        if task.suspend_restore.is_some() {
+            task.suspend_interrupted = true;
         }
         let resume = arch::resume_address(frame);
         arch::set_argument(frame, 0, delivery.signal);

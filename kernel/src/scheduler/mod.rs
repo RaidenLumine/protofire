@@ -2237,25 +2237,15 @@ pub fn signal_return(frame: &mut arch::Context, resume: usize) -> bool {
         let Some(index) = scheduler.running.get(cpu).copied().flatten() else {
             return false;
         };
-        let Some(pid) = scheduler.tasks.get(index).map(|task| task.pid) else {
+        let Some(task) = scheduler.tasks.get_mut(index) else {
             return false;
         };
-        let (saved, restore) = {
-            let Some(signals) = scheduler.signals.get_mut(&pid) else {
-                return false;
-            };
-            let Some(saved) = signals.pop_saved_context() else {
-                return false;
-            };
-            let restore = if signals.suspend_interrupted && signals.saved_depth == 0 {
-                signals.suspend_restore.take()
-            } else {
-                None
-            };
-            (saved, restore)
+        let Some(saved) = task.pop_saved_context() else {
+            return false;
         };
-        if let Some(restore) = restore
-            && let Some(task) = scheduler.tasks.get_mut(index)
+        if task.suspend_interrupted
+            && task.saved_depth == 0
+            && let Some(restore) = task.suspend_restore.take()
         {
             task.signal_mask = restore;
         }

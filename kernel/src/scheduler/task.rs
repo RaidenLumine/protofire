@@ -383,6 +383,17 @@ pub struct Task {
     /// does not take it until something clears the bit.  `0` is the fresh
     /// task's mask: everything deliverable.
     pub(crate) signal_mask: u32,
+    /// Displaced contexts saved by nested signal deliveries on this thread.
+    ///
+    /// Kept per-thread rather than per-process so concurrent threads taking
+    /// and returning from signal handlers never pop each other's frames.
+    pub(crate) saved_contexts: [Option<Context>; SIGNAL_DELIVERY_DEPTH],
+    /// Current depth of `saved_contexts`.
+    pub(crate) saved_depth: usize,
+    /// Original signal mask saved by `SigSuspend` while this thread is parked.
+    pub(crate) suspend_restore: Option<u32>,
+    /// Set when a delivered signal handler interrupts this thread's `SigSuspend`.
+    pub(crate) suspend_interrupted: bool,
     /// The absolute deadline of the blocking wait in flight, if one is.
     ///
     /// A wait whose answer is "zero, the wait ran out" parks the rewinding
@@ -519,17 +530,14 @@ pub(crate) const SIGNAL_DELIVERY_DEPTH: usize = 8;
 
 /// Process-scoped signal state, owned by the scheduler and keyed by `pid`.
 ///
-/// Every thread of a process shares one pending queue, one handler table, one
-/// pending delivery slot, a bounded displaced-context stack and the
-/// `SigSuspend` interruption state.
+/// Every thread of a process shares one pending queue, one handler table and
+/// one pending delivery slot.  Displaced delivery frames and `SigSuspend`
+/// restore state live on each [`Task`] so concurrent threads do not corrupt
+/// one another's stack or mask.
 pub(crate) struct ProcessSignals {
     pub(crate) queue: [Option<PendingSignal>; TASK_SIGNAL_QUEUE],
     pub(crate) handlers: [Option<usize>; SIGNAL_COUNT],
     pub(crate) delivery: Option<PendingSignal>,
-    pub(crate) saved_contexts: [Option<Context>; SIGNAL_DELIVERY_DEPTH],
-    pub(crate) saved_depth: usize,
-    pub(crate) suspend_restore: Option<u32>,
-    pub(crate) suspend_interrupted: bool,
 }
 
 impl Default for ProcessSignals {
@@ -544,10 +552,6 @@ impl ProcessSignals {
             queue: [const { None }; TASK_SIGNAL_QUEUE],
             handlers: [const { None }; SIGNAL_COUNT],
             delivery: None,
-            saved_contexts: [const { None }; SIGNAL_DELIVERY_DEPTH],
-            saved_depth: 0,
-            suspend_restore: None,
-            suspend_interrupted: false,
         }
     }
 
@@ -563,24 +567,6 @@ impl ProcessSignals {
 
     pub(crate) fn take_delivery(&mut self) -> Option<PendingSignal> {
         self.delivery.take()
-    }
-
-    pub(crate) fn push_saved_context(&mut self, context: Context) -> bool {
-        if self.saved_depth >= SIGNAL_DELIVERY_DEPTH {
-            return false;
-        }
-        self.saved_contexts[self.saved_depth] = Some(context);
-        self.saved_depth += 1;
-        true
-    }
-
-    #[cfg_attr(not(target_os = "none"), allow(dead_code))]
-    pub(crate) fn pop_saved_context(&mut self) -> Option<Context> {
-        if self.saved_depth == 0 {
-            return None;
-        }
-        self.saved_depth -= 1;
-        self.saved_contexts[self.saved_depth].take()
     }
 
     /// Take the oldest pending signal that `mask` does not block.
@@ -764,6 +750,10 @@ impl Task {
             last_cpu: usize::MAX,
             ran_off_boot_cpu: usize::MAX,
             signal_mask: 0,
+            saved_contexts: [const { None }; SIGNAL_DELIVERY_DEPTH],
+            saved_depth: 0,
+            suspend_restore: None,
+            suspend_interrupted: false,
             wait_until: None,
             #[cfg(target_os = "none")]
             image_path: [0; CURRENT_DIR_MAX],
@@ -838,6 +828,10 @@ impl Task {
             last_cpu: usize::MAX,
             ran_off_boot_cpu: usize::MAX,
             signal_mask: 0,
+            saved_contexts: [const { None }; SIGNAL_DELIVERY_DEPTH],
+            saved_depth: 0,
+            suspend_restore: None,
+            suspend_interrupted: false,
             wait_until: None,
             #[cfg(target_os = "none")]
             image_path: [0; CURRENT_DIR_MAX],
@@ -902,6 +896,30 @@ impl Task {
         self.handler = None;
         self.wait_reason = WaitReason::None;
         self.signal_mask = 0;
+        self.saved_contexts = [const { None }; SIGNAL_DELIVERY_DEPTH];
+        self.saved_depth = 0;
+        self.suspend_restore = None;
+        self.suspend_interrupted = false;
+    }
+
+    /// Push a displaced register frame onto this thread's signal stack.
+    pub(crate) fn push_saved_context(&mut self, context: Context) -> bool {
+        if self.saved_depth >= SIGNAL_DELIVERY_DEPTH {
+            return false;
+        }
+        self.saved_contexts[self.saved_depth] = Some(context);
+        self.saved_depth += 1;
+        true
+    }
+
+    /// Pop the most recent displaced register frame from this thread's stack.
+    #[cfg_attr(not(target_os = "none"), allow(dead_code))]
+    pub(crate) fn pop_saved_context(&mut self) -> Option<Context> {
+        if self.saved_depth == 0 {
+            return None;
+        }
+        self.saved_depth -= 1;
+        self.saved_contexts[self.saved_depth].take()
     }
 
     /// The address space's root, which is what a switch writes.

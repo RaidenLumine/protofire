@@ -416,7 +416,7 @@ The calls a ring-3 program can make today, and the slots each carries:
   termination.  An install with `action == 1` requires a non-zero address in
   the user window.
 - **`SigReturn`**, `a0` the resume; `a1`-`a5` reserved zero.  The delivered
-  handler's only exit: the kernel pops one saved context from the process's
+  handler's only exit: the kernel pops one saved context from the thread's
   bounded delivery stack and the interrupted flow resumes.  Control
   does not come back.  An address outside the user window or an empty stack
   is `InvalidArgument`.

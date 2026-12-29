@@ -729,33 +729,22 @@ impl Scheduler {
     ) -> Option<(usize, u32, usize)> {
         let index = self.running.get(cpu).copied().flatten()?;
         let pid = self.tasks.get(index).map(|task| task.pid)?;
-        let (interrupted, answer, restore) = {
-            let signals = self.signals.entry(pid).or_default();
-            if signals.suspend_interrupted {
-                signals.suspend_interrupted = false;
-                let restore = signals.suspend_restore.take();
-                (true, None, restore)
-            } else {
-                if signals.suspend_restore.is_none() {
-                    signals.suspend_restore = Some(self.tasks[index].signal_mask);
-                }
-                self.tasks[index].signal_mask = mask;
-                let taken = signals.take_signal(mask);
-                let restore = if taken.is_some() {
-                    signals.suspend_restore.take()
-                } else {
-                    None
-                };
-                (false, taken, restore)
+        if self.tasks[index].suspend_interrupted {
+            self.tasks[index].suspend_interrupted = false;
+            if let Some(restore) = self.tasks[index].suspend_restore.take() {
+                self.tasks[index].signal_mask = restore;
             }
-        };
-        if let Some(restore) = restore
-            && let Some(task) = self.tasks.get_mut(index)
-        {
-            task.signal_mask = restore;
-        }
-        if interrupted {
             return Some((0, 0, 0));
+        }
+        if self.tasks[index].suspend_restore.is_none() {
+            self.tasks[index].suspend_restore = Some(self.tasks[index].signal_mask);
+        }
+        self.tasks[index].signal_mask = mask;
+        let answer = self.signals.entry(pid).or_default().take_signal(mask);
+        if answer.is_some()
+            && let Some(restore) = self.tasks[index].suspend_restore.take()
+        {
+            self.tasks[index].signal_mask = restore;
         }
         match answer {
             Some(pending) => Some((pending.signal, pending.sender_pid, pending.payload)),
