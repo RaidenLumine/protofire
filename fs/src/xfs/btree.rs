@@ -314,9 +314,14 @@ pub(super) fn read_node_dir_entries(
 ) -> Result<Vec<DirEntry>> {
     let bs = sb.block_size as u64;
     let mut entries = Vec::new();
-    let mut stack: Vec<u32> = vec![0];
+    let mut stack: Vec<(u32, usize)> = vec![(0, 0)];
+    let mut visited = 0usize;
 
-    while let Some(lbn) = stack.pop() {
+    while let Some((lbn, depth)) = stack.pop() {
+        visited += 1;
+        if depth > XFS_BTREE_MAX_DEPTH || visited > 4096 {
+            return Err(Error::InvalidArgument);
+        }
         let phys = logical_block_to_phys(lbn, extents, bs).ok_or(Error::InvalidArgument)?;
         let mut buf = vec![0u8; bs as usize];
         read_device_bytes(device, phys, &mut buf)?;
@@ -337,7 +342,7 @@ pub(super) fn read_node_dir_entries(
                         .iter()
                         .rev()
                     {
-                        stack.push(*child);
+                        stack.push((*child, depth + 1));
                     }
                 }
             }
@@ -467,8 +472,13 @@ pub(super) fn lookup_node_dir_by_hash(
 ) -> Result<Option<u64>> {
     let bs = sb.block_size as u64;
     let mut lbn: u32 = 0;
+    let mut depth = 0usize;
 
     loop {
+        depth += 1;
+        if depth > XFS_BTREE_MAX_DEPTH {
+            return Err(Error::InvalidArgument);
+        }
         let phys = logical_block_to_phys(lbn, extents, bs).ok_or(Error::InvalidArgument)?;
         let mut buf = vec![0u8; bs as usize];
         read_device_bytes(device, phys, &mut buf)?;

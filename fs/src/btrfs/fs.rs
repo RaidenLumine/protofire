@@ -58,6 +58,9 @@ use super::types::SUPERBLOCK_OFFSET;
 pub use super::types::SUPERBLOCK_SIZE;
 use super::types::Superblock;
 use super::types::get_u32;
+
+/// The deepest tree descent this reader allows before calling metadata cyclic.
+const BTRFS_TREE_MAX_DEPTH: usize = 32;
 use super::types::get_u64;
 use super::types::parse_dir_entry;
 
@@ -126,7 +129,12 @@ impl<'a> NodeReader<'a> {
         target: &Key,
     ) -> Result<Option<Vec<u8>>, Error> {
         let mut bytenr = root;
+        let mut depth = 0usize;
         loop {
+            depth += 1;
+            if depth > BTRFS_TREE_MAX_DEPTH {
+                return Err(Error::InvalidArgument);
+            }
             let (header, items, buf) = self.read(bytenr, node_size)?;
             if header.level == 0 {
                 // A leaf: the key is there or it is not.
@@ -310,8 +318,13 @@ pub fn discover_subvolumes(
 ) -> Result<Vec<(u64, RootItem)>, Error> {
     let mut subvols = Vec::new();
     let mut bytenr = sb.root_tree_root;
+    let mut depth = 0usize;
 
     loop {
+        depth += 1;
+        if depth > BTRFS_TREE_MAX_DEPTH {
+            return Err(Error::InvalidArgument);
+        }
         let (header, items, buf) = reader.read(bytenr, sb.node_size)?;
 
         // Collect ROOT_ITEMs from this node.
@@ -378,8 +391,13 @@ pub fn read_dir_entries(
 ) -> Result<Vec<DirEntry>, Error> {
     let mut entries = Vec::new();
     let mut bytenr = fs_tree_root;
+    let mut depth = 0usize;
 
     loop {
+        depth += 1;
+        if depth > BTRFS_TREE_MAX_DEPTH {
+            return Err(Error::InvalidArgument);
+        }
         let (header, items, buf) = reader.read(bytenr, node_size)?;
 
         let leaf_contains_key = items
@@ -435,8 +453,13 @@ pub fn read_extents(
         ty: KEY_EXTENT_DATA,
         offset: 0,
     };
+    let mut depth = 0usize;
 
     loop {
+        depth += 1;
+        if depth > BTRFS_TREE_MAX_DEPTH {
+            return Err(Error::InvalidArgument);
+        }
         let (header, items, buf) = reader.read(bytenr, node_size)?;
 
         if header.level == 0 {

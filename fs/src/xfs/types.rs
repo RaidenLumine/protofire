@@ -352,7 +352,7 @@ pub(super) struct DirEntry {
 /// pad bytes, then count entries of `namelen + 2 + 8 + name` each.
 pub(super) fn parse_shortform_dir(data: &[u8], offset: usize) -> Vec<DirEntry> {
     let mut entries = Vec::new();
-    if offset + 4 > data.len() {
+    if offset + 12 > data.len() {
         return entries;
     }
     let _parent_ino = read_be64(data, offset);
@@ -360,7 +360,7 @@ pub(super) fn parse_shortform_dir(data: &[u8], offset: usize) -> Vec<DirEntry> {
     let mut pos = offset + 12;
 
     for _ in 0..count {
-        if pos + 3 > data.len() {
+        if pos + 10 > data.len() {
             break;
         }
         let name_len = data[pos] as usize;

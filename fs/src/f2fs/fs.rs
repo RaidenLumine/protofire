@@ -594,8 +594,11 @@ impl F2fsFs {
             return Ok(Vec::new());
         }
 
-        let addr_bytes = len.min(F2FS_ADDRS_PER_INODE * 4);
-        let mut target = Vec::with_capacity(addr_bytes);
+        let stored = F2FS_ADDRS_PER_INODE * 4;
+        if len > stored {
+            return Err(Error::InvalidArgument);
+        }
+        let mut target = Vec::with_capacity(len);
 
         // SAFETY: `i_addr` is a `[u32; N]`, no padding, and the byte length
         // is exactly the number of elements the array holds.

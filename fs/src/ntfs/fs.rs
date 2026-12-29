@@ -387,6 +387,12 @@ pub fn parse_attributes(buf: &[u8]) -> Vec<ParsedAttr> {
         }
 
         let non_resident = buf[offset + 8] != 0;
+        // A non-resident header is at least sixty bytes up to the fields this
+        // parser reads (`+56` initialized size); a shorter one would index
+        // past the attribute's own end.
+        if non_resident && attr_len < 60 {
+            break;
+        }
         // An attribute's name and its instance number are how an
         // `$ATTRIBUTE_LIST` names it in another record.
         let name_len = buf[offset + 9] as usize;

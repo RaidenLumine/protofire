@@ -322,6 +322,12 @@ impl Ext4Fs {
         if !(EXT4_GOOD_OLD_INODE_SIZE..=block_size).contains(&inode_size) {
             return Err(Error::InvalidArgument);
         }
+        // Every inode number must land in a group descriptor that exists.
+        if u64::from(sb.inodes_count)
+            > u64::from(sb.block_group_count()) * u64::from(sb.inodes_per_group)
+        {
+            return Err(Error::DeviceError);
+        }
 
         Ok(sb)
     }
@@ -403,7 +409,10 @@ impl Ext4Fs {
 
         let group = self.sb.group_of_ino(ino);
         let index = self.sb.inode_index_in_group(ino);
-        let bg = &self.bg_descriptors.lock()[group as usize];
+        let descriptors = self.bg_descriptors.lock();
+        let bg = descriptors
+            .get(group as usize)
+            .ok_or(Error::InvalidArgument)?;
 
         let inode_size = inode_size_of(&self.sb);
         let inode_table_block = bg.bg_inode_table as u64;
@@ -442,7 +451,12 @@ impl Ext4Fs {
         let inode_size = inode_size_of(&self.sb);
         let group = self.sb.group_of_ino(ino);
         let index = self.sb.inode_index_in_group(ino) as usize;
-        let table = self.bg_descriptors.lock()[group as usize].bg_inode_table as u64;
+        let table = self
+            .bg_descriptors
+            .lock()
+            .get(group as usize)
+            .ok_or(Error::InvalidArgument)?
+            .bg_inode_table as u64;
         let block_size = self.block_size();
         let per_block = block_size / inode_size;
         let block = table + (index / per_block) as u64;
@@ -1837,7 +1851,7 @@ pub(super) fn read_inode_raw(
     let inode_size = inode_size_of(sb);
     let bg_idx = sb.group_of_ino(ino);
     let inode_idx = sb.inode_index_in_group(ino);
-    let bg = &bgs[bg_idx as usize];
+    let bg = bgs.get(bg_idx as usize).ok_or(Error::InvalidArgument)?;
     let inode_table_block = bg.bg_inode_table as u64;
     let inodes_per_block = block_size / inode_size;
     let block_offset = inode_idx as usize / inodes_per_block;

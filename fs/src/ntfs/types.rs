@@ -117,12 +117,16 @@ impl MftRecordHeader {
         if magic != MFT_MAGIC {
             return None;
         }
+        let first_attr_offset = u16::from_le_bytes([buf[20], buf[21]]);
+        if first_attr_offset < 48 || usize::from(first_attr_offset) > buf.len() {
+            return None;
+        }
         Some(Self {
             magic,
             usa_offset: u16::from_le_bytes([buf[4], buf[5]]),
             usa_count: u16::from_le_bytes([buf[6], buf[7]]),
             flags: u16::from_le_bytes([buf[22], buf[23]]),
-            first_attr_offset: u16::from_le_bytes([buf[20], buf[21]]),
+            first_attr_offset,
         })
     }
 
@@ -530,7 +534,7 @@ mod tests {
 
     #[test]
     fn parse_mft_record_header() {
-        let mut buf = vec![0u8; 48];
+        let mut buf = vec![0u8; 1024];
         buf[0..4].copy_from_slice(b"FILE");
         buf[20..22].copy_from_slice(&56u16.to_le_bytes());
         buf[22..24].copy_from_slice(&0x0003u16.to_le_bytes());

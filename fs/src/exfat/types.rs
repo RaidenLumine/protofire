@@ -114,7 +114,7 @@ pub(super) const FN_CHARS_PER_ENTRY: usize = 15;
 #[derive(Debug, Clone)]
 pub(super) struct ExfatBootRegion {
     /// Sectors per cluster: two to the shift the boot sector carries.
-    pub(super) sectors_per_cluster: u8,
+    pub(super) sectors_per_cluster: u32,
     pub(super) fat_offset: u32,
     pub(super) cluster_heap_offset: u32,
     pub(super) cluster_count: u32,
@@ -159,11 +159,16 @@ impl ExfatBootRegion {
         }
         let bytes_per_sector: u16 = 1 << bytes_per_sector_shift;
 
-        if sectors_per_cluster_shift > 24 {
+        // The specification's largest cluster is 32 MiB; with 512-byte
+        // sectors that is 2^16 sectors, so anything past sixteen is a value
+        // the format does not define and whose product would overflow.
+        if sectors_per_cluster_shift > 16 {
             return Err(Error::InvalidArgument);
         }
         let sectors_per_cluster: u32 = 1u32 << sectors_per_cluster_shift;
-        let cluster_size_bytes = sectors_per_cluster * bytes_per_sector as u32;
+        let cluster_size_bytes = sectors_per_cluster
+            .checked_mul(bytes_per_sector as u32)
+            .ok_or(Error::InvalidArgument)?;
 
         if num_fats == 0 || num_fats > 2 {
             return Err(Error::InvalidArgument);
@@ -181,7 +186,7 @@ impl ExfatBootRegion {
         }
 
         Ok(Self {
-            sectors_per_cluster: sectors_per_cluster as u8,
+            sectors_per_cluster,
             fat_offset,
             cluster_heap_offset,
             cluster_count,

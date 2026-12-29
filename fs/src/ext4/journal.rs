@@ -188,6 +188,10 @@ pub(super) fn replay_ext4_journal(
     }
 
     let journal_total_blocks = jsb.maxlen;
+    let journal_inode_blocks = u64::from(journal_inode.size_low) / block_size as u64;
+    if journal_total_blocks < 2 || u64::from(journal_total_blocks) > journal_inode_blocks {
+        return Err(Error::InvalidArgument);
+    }
     let start_offset = jsb.start;
     let mut offset = start_offset;
     let mut replay_count = 0u64;
@@ -411,6 +415,9 @@ impl JournalWriter {
             jsb_buf[i * BLOCK_SIZE..(i + 1) * BLOCK_SIZE].copy_from_slice(&sector_buf);
         }
         let jsb = parse_jbd2_superblock(&jsb_buf)?;
+        if jsb.maxlen < 2 {
+            return None;
+        }
         let block_size = if jsb.block_size == 0 {
             fs_block_size as u32
         } else {

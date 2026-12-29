@@ -204,11 +204,11 @@ pub fn read_file(
             if to <= from {
                 return Err(Error::InvalidArgument);
             }
-            let slice_from = (offset - tail_start) as usize;
-            let slice_to = (want_end - tail_start) as usize;
+            let slice_from = (offset.max(tail_start) - tail_start) as usize;
+            let slice_to = (want_end.max(tail_start) - tail_start) as usize;
             let lo = from + slice_from;
             let hi = from + slice_to;
-            if hi > to {
+            if lo > hi || hi > to {
                 return Err(Error::InvalidArgument);
             }
             let bytes = &block[lo..hi];
