@@ -168,17 +168,24 @@ impl Epoll {
         Some(previous_object)
     }
 
-    /// Take one interest out for `(caller, descriptor)`, answering the entry
-    /// that went.
+    /// Take one interest out for `(caller, descriptor)`, or for an inherited
+    /// descriptor pointing at the same underlying `object` key, answering the
+    /// entry that went.
     ///
     /// The whole entry, and not a `bool`, because the caller that removes
     /// it owes the registration table the same removal, and the object key
     /// the registration is filed under travels with the entry.
-    pub fn remove(&self, descriptor: usize, caller: Option<u32>) -> Option<Interest> {
+    pub fn remove(
+        &self,
+        descriptor: usize,
+        caller: Option<u32>,
+        object: Option<WaitKey>,
+    ) -> Option<Interest> {
         let mut list = self.interest.lock();
-        let position = list
-            .iter()
-            .position(|held| held.descriptor == descriptor && held.caller == caller)?;
+        let position = list.iter().position(|held| {
+            held.descriptor == descriptor
+                && (held.caller == caller || (object.is_some() && held.object == object))
+        })?;
         Some(list.remove(position))
     }
 
@@ -448,9 +455,9 @@ mod tests {
             "a modify of a descriptor the list does not hold refuses"
         );
 
-        assert!(instance.remove(3, None).is_some());
+        assert!(instance.remove(3, None, None).is_some());
         assert!(
-            instance.remove(3, None).is_none(),
+            instance.remove(3, None, None).is_none(),
             "a second remove finds nothing"
         );
         assert_eq!(instance.interest(), vec![second]);
@@ -483,8 +490,19 @@ mod tests {
             ..parent_entry
         };
         assert_eq!(instance.modify(updated_parent), Some(Some(pipe_a.key())));
-        assert_eq!(instance.remove(3, Some(11)), Some(child_entry));
+        assert_eq!(instance.remove(3, Some(11), None), Some(child_entry));
         assert_eq!(instance.interest(), vec![updated_parent]);
+
+        let other_key = crate::pipe::Pipe::new(64).key();
+        assert!(
+            instance.remove(3, Some(99), Some(other_key)).is_none(),
+            "different underlying object must not remove parent's interest"
+        );
+        assert_eq!(
+            instance.remove(3, Some(16), Some(pipe_b.key())),
+            Some(updated_parent),
+            "forked child holding the same underlying object may remove it"
+        );
     }
 
     /// `notify` is the keyed wake and the fan-out in one call, and its

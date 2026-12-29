@@ -118,10 +118,17 @@ fn ctl(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
     };
 
     if operation == epoll_abi::EPOLL_CTL_DEL {
+        // Resolve the caller's object key (if the descriptor is still open) so
+        // a forked child that inherited both the epoll instance and the target
+        // descriptor can delete the parent's entry without letting an unrelated
+        // process delete a different object sharing the same fd number.
+        let object = crate::syscall::table::interest_key_at(fd, caller)
+            .ok()
+            .flatten();
         // A removal takes the interest out and its registration with it,
         // and wakes the instance, because a waiter parked on a list this
         // call just shortened is a waiter whose answer may have changed.
-        if let Some(removed) = epoll.remove(fd, caller) {
+        if let Some(removed) = epoll.remove(fd, caller, object) {
             if let Some(object) = removed.object {
                 crate::epoll::unregister(object, epoll.key());
             }
@@ -386,7 +393,7 @@ fn scan(epoll: &crate::epoll::Epoll, ready: &mut [Ready]) -> usize {
             interest.object,
             interest.caller,
         ) else {
-            let removed = epoll.remove(interest.descriptor, interest.caller);
+            let removed = epoll.remove(interest.descriptor, interest.caller, interest.object);
             if let (Some(_), Some(object)) = (removed, interest.object) {
                 crate::epoll::unregister(object, epoll.key());
             }
