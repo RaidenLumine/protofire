@@ -40,12 +40,9 @@ pub fn mac_get_status(
 /// Arguments: `0` disables, `1` enables, then four reserved slots that must be
 /// zero.  Answers the previous state.
 ///
-/// Disabling is permitted and is not a security hole in this kernel: the policy
-/// is off at boot, so a program that can call this already runs as something
-/// the kernel trusts.  When there is a process layer, this becomes a call the
-/// policy itself gates, which is why the handler does not check `identity`
-/// today rather than because it forgot.
+/// Requires root (`uid == 0`).
 pub fn mac_set_mode(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Result<Dispatch> {
+    require_privileged(arguments.context)?;
     let enable = arguments.context.arg(0);
     if enable > 1 {
         return Err(Error::InvalidArgument);
@@ -68,6 +65,7 @@ pub fn mac_set_mode(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) ->
 /// refused rather than stored: a rule matching nothing is a rule that silently
 /// does nothing, and a policy is the wrong place for a silent no-op.
 pub fn mac_add_rule(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Result<Dispatch> {
+    require_privileged(arguments.context)?;
     let subject = arguments.context.arg(0) as mac::MacType;
     let object = arguments.context.arg(1) as mac::MacType;
     let class = arguments.context.arg(2) as mac::MacClass;

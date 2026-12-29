@@ -49,6 +49,24 @@ use super::table::SyscallTable;
 /// two together.
 pub(crate) const FROZEN_SYSCALL_COUNT: usize = 121;
 
+/// Require root (`uid == 0`) for administrative handlers invoked through the
+/// syscall table.
+///
+/// `caller_context` always populates `caller_uid` for running user tasks.
+/// When `caller_uid` is `Some(uid)`, only `ROOT_USER_ID` is admitted; when
+/// `None` (host unit tests and kernel-internal probes with no running task),
+/// the call is admitted only when `identity` is unset or `MAC_TYPE_SYSTEM`.
+pub(super) fn require_privileged(context: &SyscallContext) -> Result<()> {
+    match context.caller_uid {
+        Some(uid) if uid == security::token::ROOT_USER_ID => Ok(()),
+        Some(_) => Err(Error::PermissionDenied),
+        None => match context.identity {
+            None | Some(mac::MAC_TYPE_SYSTEM) => Ok(()),
+            Some(_) => Err(Error::PermissionDenied),
+        },
+    }
+}
+
 mod dccp;
 mod filesystem;
 mod filter;

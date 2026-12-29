@@ -4491,6 +4491,38 @@ fn a_live_pipe_writer_without_readers_reports_some_poll_err() {
     );
 }
 
+#[test]
+fn unprivileged_callers_cannot_modify_mac_mode_or_rules() {
+    let mut table = SyscallTable::new();
+    let mut mode_ctx = SyscallContext::new(SyscallNumber::MacSetMode as usize, [0, 0, 0, 0, 0, 0])
+        .with_caller(7)
+        .with_caller_ids(1000, 1000)
+        .with_identity(security::mac::MAC_TYPE_USER);
+    assert_eq!(
+        crate::syscall::handlers::mac_set_mode(&mut table, &mut Arguments::plain(&mut mode_ctx)),
+        Err(Error::PermissionDenied)
+    );
+
+    let mut rule_ctx = SyscallContext::new(
+        SyscallNumber::MacAddRule as usize,
+        [
+            security::mac::MAC_TYPE_USER as usize,
+            security::mac::MAC_TYPE_SYSTEM as usize,
+            security::mac::MAC_CLASS_FILE as usize,
+            security::mac::MAC_PERM_WRITE as usize,
+            1,
+            0,
+        ],
+    )
+    .with_caller(7)
+    .with_caller_ids(1000, 1000)
+    .with_identity(security::mac::MAC_TYPE_USER);
+    assert_eq!(
+        crate::syscall::handlers::mac_add_rule(&mut table, &mut Arguments::plain(&mut rule_ctx)),
+        Err(Error::PermissionDenied)
+    );
+}
+
 /// Closing a number frees it in that process and in no other.
 #[test]
 fn a_number_is_free_only_in_the_process_that_closed_it() {
