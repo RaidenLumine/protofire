@@ -1635,17 +1635,14 @@ fn find_walk(
     let mut index = 0usize;
     loop {
         len_min(path, len);
-        let mut prefix = [0u8; PATH_BYTES];
         let prefix_len = *len;
         if prefix_len > PATH_BYTES {
             return true;
         }
-        prefix[..prefix_len].copy_from_slice(&path[..prefix_len]);
-        let prefix = &prefix[..prefix_len];
         let ReadDir::Entry {
             kind,
             len: name_len,
-        } = ctx.sys.read_dir(prefix, index, &mut name)
+        } = ctx.sys.read_dir(&path[..prefix_len], index, &mut name)
         else {
             return true;
         };
@@ -2507,10 +2504,11 @@ fn source(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
         ctx.out(b"\n");
         return false;
     };
-    let saved = crate::language::state().positional;
+    crate::language::state().swap_saved_positional(depth);
     if argv.len() > 2 && !crate::language::state().positional.set(&argv[2..]) {
         ctx.sys.close(descriptor);
         ctx.out(b"shell: source: too many or too long arguments\n");
+        crate::language::state().swap_saved_positional(depth);
         return false;
     }
     // The buffer comes from the `brk` heap, not the one-page stack: a sourced
@@ -2533,7 +2531,7 @@ fn source(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     }
     ctx.sys.close(descriptor);
     if failed {
-        crate::language::state().positional = saved;
+        crate::language::state().swap_saved_positional(depth);
         ctx.out(b"shell: source: cannot read ");
         ctx.out(path);
         ctx.out(b"\n");
@@ -2542,7 +2540,7 @@ fn source(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     crate::language::state().source_depth += 1;
     let worked = crate::eval::run_line(ctx, &buffer[..filled]);
     crate::language::state().source_depth -= 1;
-    crate::language::state().positional = saved;
+    crate::language::state().swap_saved_positional(depth);
     worked
 }
 

@@ -30,6 +30,10 @@
 
 #[cfg(target_os = "none")]
 extern crate alloc;
+#[cfg(target_os = "none")]
+use alloc::boxed::Box;
+#[cfg(target_os = "none")]
+use alloc::vec;
 
 pub use shell_core::catalog;
 pub use shell_core::glob;
@@ -205,13 +209,35 @@ pub extern "C" fn _start() -> ! {
     // this program carries the PS/2 Set 1 table it was written against and
     // prints both, because the pair is the evidence: the byte proves a key
     // reached ring 3, and the character proves the table in user space read it.
+    let first = announce_first_key();
+    announce_argument();
+
+    // The commands, run from the one key read above.
+    //
+    // The loop is the shell's real body and the key above is its first
+    // keystroke: `run_commands` takes that byte as the start of a line and then
+    // keeps reading, so this program does what a shell does rather than reading
+    // one byte and exiting.  On a machine with no keyboard the reads return
+    // zero at once (the kernel says so rather than parking), the line never
+    // ends, and the loop exits without running anything: a shell on a
+    // console-less machine prints its prompt and stops, which is the honest
+    // behaviour rather than a hang.
+    run_commands(first);
+
+    sys_exit(read)
+}
+
+/// Print the first console key and return it when one arrived.
+///
+/// The key is read with a one-second budget: a spawned shell whose reader has
+/// no key left returns here rather than parking for ever, which is what makes
+/// two shells on one keyboard safe.
+#[cfg(target_os = "none")]
+#[inline(never)]
+fn announce_first_key() -> Option<u8> {
     let mut key = [0u8; 1];
     let typed = insist(sys_read_console_within(&mut key, ONE_SECOND_US));
     if typed == 1 {
-        // One console write for the whole line: the kernel's own lines are
-        // flushed under the same console lock, so a line written in pieces was
-        // measured having `a program waits` land between the byte and its
-        // character and failing the gate's exact-line check.
         const DIGITS: &[u8; 16] = b"0123456789abcdef";
         let character = scancode_to_ascii(key[0]);
         let mut line = [0u8; 80];
@@ -232,15 +258,17 @@ pub extern "C" fn _start() -> ! {
         line[at] = b'\n';
         at += 1;
         insist(sys_write_console(&line[..at]));
+        Some(key[0])
     } else {
         arch_write(b"protofire: shell read console answered nothing\n");
+        None
     }
+}
 
-    // What this program was started with, when it was started with anything.
-    // The pair is the argument machinery's whole evidence from ring 3:
-    // `ArgCount` is one because a spawner passed a string, and `ArgValue` gives
-    // the string back.  A program started with nothing prints nothing here,
-    // which is what makes the two spawns in `init` distinguishable in one log.
+/// Print the argument this shell was started with, when it has one.
+#[cfg(target_os = "none")]
+#[inline(never)]
+fn announce_argument() {
     if insist(sys_arg_count()) > 0 {
         let mut argument = [0u8; 64];
         let written = insist(sys_arg_value(&mut argument));
@@ -255,20 +283,6 @@ pub extern "C" fn _start() -> ! {
         line[prefix.len() + take + 1] = b'\n';
         insist(sys_write_console(&line[..prefix.len() + take + 2]));
     }
-
-    // The commands, run from the one key read above.
-    //
-    // The loop is the shell's real body and the key above is its first
-    // keystroke: `run_commands` takes that byte as the start of a line and then
-    // keeps reading, so this program does what a shell does rather than reading
-    // one byte and exiting.  On a machine with no keyboard the reads return
-    // zero at once (the kernel says so rather than parking), the line never
-    // ends, and the loop exits without running anything: a shell on a
-    // console-less machine prints its prompt and stops, which is the honest
-    // behaviour rather than a hang.
-    run_commands(if typed == 1 { Some(key[0]) } else { None });
-
-    sys_exit(read)
 }
 
 /// The resident shell's loop: read the serial line, run what it names.
@@ -294,8 +308,10 @@ fn run_serial_shell() {
     // four bytes pushed it past its last cell.  A person scrolls their own
     // terminal; `just run-<m>` is the log without a prompt.
     arch_write(b"protofire: interactive shell ready\n");
-    let mut line = [0u8; LINE_BYTES];
-    let mut history = crate::history::History::new();
+    let mut line = vec![0u8; LINE_BYTES];
+    // The history is eight lines of 96 bytes; on the one-page user stack it
+    // was most of the room a deep eval frame needed, so it lives on the heap.
+    let mut history = Box::new(crate::history::History::new());
     let sys = crate::abi_sys::AbiSys::new();
     loop {
         if crate::language::block_open() {
@@ -366,7 +382,7 @@ const PROMPT: &[u8] = b"$ \n";
 /// key.
 #[cfg(target_os = "none")]
 fn run_commands(first: Option<u8>) {
-    let mut line = [0u8; LINE_BYTES];
+    let mut line = vec![0u8; LINE_BYTES];
     let mut filled = 0usize;
     let mut pending = first;
     let mut shifted = false;
@@ -375,7 +391,9 @@ fn run_commands(first: Option<u8>) {
     // shell that cannot redraw a cursor still has to be able to start over.
     let mut controlled = false;
     // The lines this shell has run, and the walk `up` and `down` make in them.
-    let mut history = crate::history::History::new();
+    // It lives on the heap: eight lines of 96 bytes is most of the one-page
+    // user stack a deep eval frame needs.
+    let mut history = Box::new(crate::history::History::new());
     let sys = crate::abi_sys::AbiSys::new();
     // The prompt is a per-line fact and this is its flag: printed before the
     // first line and again after every submit, and never twice inside one.

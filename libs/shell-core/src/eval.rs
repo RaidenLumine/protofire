@@ -10,9 +10,11 @@
 //! whole line.  `source` calls back into [`run_line`] with the same context,
 //! which is why the evaluator and the command table cannot live apart.
 //!
-//! The line buffers are fixed arrays, as they were in the binary: a line is at
-//! most the caller's line buffer and a path 256 bytes, and the shell's stack is
-//! one page.  The one allocation is `source`'s file buffer from the `brk` heap.
+//! The parse buffers are heap `Vec`s so a nested `source` eval still fits the
+//! shell's one-page stack; the line itself and the statement ranges stay small
+//! fixed arrays.
+
+use alloc::vec;
 
 use crate::context::Context;
 use crate::sys::Output;
@@ -131,6 +133,7 @@ fn eval_range(
 }
 
 /// Execute one `if` / `elif` / `else` / `fi` construct.
+#[inline(never)]
 fn eval_if(
     block: &[u8],
     ranges: &[(u16, u16)],
@@ -231,6 +234,7 @@ fn eval_if(
 }
 
 /// Execute one `for <name> in <words>; do ...; done` construct.
+#[inline(never)]
 fn eval_for(
     block: &[u8],
     ranges: &[(u16, u16)],
@@ -379,6 +383,7 @@ fn run_for_body(
 
 /// Execute one `while` or `until` loop.
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 fn eval_while(
     block: &[u8],
     ranges: &[(u16, u16)],
@@ -609,12 +614,13 @@ fn glob_expand(ctx: &Context<'_>, line: &[u8], out: &mut [u8]) -> Option<usize> 
 /// opened before the command runs, so a path the filesystem refuses is a line
 /// that runs nothing.  The command receives a child context whose input and
 /// output are the descriptors the line chose.
+#[inline(never)]
 fn run_segment(ctx: &mut Context<'_>, line: &[u8]) -> bool {
     if line.is_empty() {
         return true;
     }
-    let mut aliased = [0u8; 128];
-    let mut expanded = [0u8; 128];
+    let mut aliased = vec![0u8; 128];
+    let mut expanded = vec![0u8; 128];
     let source = match crate::language::state().alias_expand(line, &mut aliased) {
         Some(length) => &aliased[..length],
         None => line,
@@ -649,8 +655,8 @@ fn run_segment(ctx: &mut Context<'_>, line: &[u8]) -> bool {
         }
     }
 
-    let mut words = [0u8; crate::line::WORDS_BYTES];
-    let mut path = [0u8; PATH_BYTES];
+    let mut words = vec![0u8; crate::line::WORDS_BYTES];
+    let mut path = vec![0u8; PATH_BYTES];
     let parsed = match crate::line::parse(line, &mut words, &mut path) {
         Ok(parsed) => parsed,
         Err(error) => {
@@ -667,7 +673,7 @@ fn run_segment(ctx: &mut Context<'_>, line: &[u8]) -> bool {
             return false;
         }
     };
-    let mut argv: [&[u8]; crate::line::MAX_ARGV] = [&[]; crate::line::MAX_ARGV];
+    let mut argv: alloc::vec::Vec<&[u8]> = vec![&[][..]; crate::line::MAX_ARGV];
     for index in 0..argc {
         argv[index] = &words[spans[index].clone()];
     }
@@ -722,6 +728,7 @@ fn run_segment(ctx: &mut Context<'_>, line: &[u8]) -> bool {
 /// Run a line that named one or more `|`s: each stage's output becomes the
 /// next stage's input, and records ride the context's structured channel
 /// beside the bytes when the next stage reads them.
+#[inline(never)]
 fn run_pipe(ctx: &mut Context<'_>, stages: &[&[u8]]) -> bool {
     ctx.records.begin_pipe();
     let output = ctx.output;
@@ -730,8 +737,8 @@ fn run_pipe(ctx: &mut Context<'_>, stages: &[&[u8]]) -> bool {
     for (index, stage) in stages.iter().enumerate() {
         let stage = *stage;
         let last = index + 1 == stages.len();
-        let mut words = [0u8; crate::line::WORDS_BYTES];
-        let mut path = [0u8; PATH_BYTES];
+        let mut words = vec![0u8; crate::line::WORDS_BYTES];
+        let mut path = vec![0u8; PATH_BYTES];
         let parsed = match crate::line::parse(stage, &mut words, &mut path) {
             Ok(parsed) => parsed,
             Err(error) => {
@@ -755,7 +762,7 @@ fn run_pipe(ctx: &mut Context<'_>, stages: &[&[u8]]) -> bool {
                 break;
             }
         };
-        let mut argv: [&[u8]; crate::line::MAX_ARGV] = [&[]; crate::line::MAX_ARGV];
+        let mut argv: alloc::vec::Vec<&[u8]> = vec![&[][..]; crate::line::MAX_ARGV];
         for at in 0..argc {
             argv[at] = &words[spans[at].clone()];
         }

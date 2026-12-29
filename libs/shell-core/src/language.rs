@@ -302,6 +302,9 @@ pub struct State {
     pub vars: Variables,
     pub aliases: Aliases,
     pub positional: Positional,
+    /// One saved positional set per nested `source`, kept here rather than on
+    /// the one-page shell stack.
+    saved_positional: [Positional; 4],
     pub last_status: bool,
     pub source_depth: u8,
 }
@@ -318,8 +321,16 @@ impl State {
             vars: Variables::new(),
             aliases: Aliases::new(),
             positional: Positional::new(),
+            saved_positional: [Positional::new(); 4],
             last_status: true,
             source_depth: 0,
+        }
+    }
+
+    /// Exchange the live positional set with the saved one at `depth`.
+    pub fn swap_saved_positional(&mut self, depth: usize) {
+        if let Some(saved) = self.saved_positional.get_mut(depth) {
+            core::mem::swap(saved, &mut self.positional);
         }
     }
 
