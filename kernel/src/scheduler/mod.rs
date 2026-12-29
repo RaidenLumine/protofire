@@ -819,7 +819,12 @@ pub fn advance_with_status(
         if crate::programs::boot_has_ended() {
             crate::programs::report_and_finish()
         }
+        // Run deferred device work (including device service polling moved out
+        // of the timer interrupt) in program context so a task parked only on
+        // a service completion wakes even when no other task is runnable.
+        crate::deferred::run();
         arch::wait_for_a_wakeup();
+        crate::deferred::run();
         idle_turns += 1;
         if idle_turns.is_multiple_of(IDLE_PINGS_BEFORE_A_PING) {
             wake_the_other_cpus();
@@ -2450,11 +2455,9 @@ pub fn idle_until_woken() {
         if crate::programs::boot_is_finished() {
             crate::programs::report_and_finish()
         }
-        // The deferred device work runs between waits: a boot whose last
-        // running task parked has no other reader for its device, and this is
-        // program context, so the work may take the locks it could not take
-        // in the interrupt.  The services' poller stays on the tick, because
-        // it is what wakes the task parked here.
+        // The deferred device work (including device service polling moved out
+        // of the timer interrupt) runs between waits in program context, where
+        // it may take locks the interrupt handler must not acquire.
         crate::deferred::run();
         arch::wait_for_a_wakeup();
     }

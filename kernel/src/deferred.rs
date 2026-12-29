@@ -138,17 +138,14 @@ pub fn run() {
     if PENDING.swap(false, Ordering::Acquire) {
         #[cfg(target_os = "none")]
         {
-            // The controller's event ring and the second input device.  Each
-            // takes a lock a process-context path also takes and each can
-            // allocate, which is why neither may run in the interrupt.  The
-            // services' poller is **not** here: it is what wakes a parked task,
-            // so it has to run on the tick -- see `interrupts::handle`.
+            // The controller's event ring, the second input device, the
+            // serial line and installed device services.  Each takes a
+            // lock a process-context path also takes and must not run
+            // inside the timer interrupt.
             crate::xhci::poll();
             crate::virtio_input::poll();
-            // The terminal's line.  A program that reads `ReadSerial` is what
-            // switched it on, and until then this is one atomic load: the
-            // poll's own module says why the receive interrupt is not enabled.
             crate::serial_input::poll();
+            crate::service::poll_all();
         }
     }
 }

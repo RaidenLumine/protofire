@@ -181,15 +181,11 @@ pub fn handle(frame: irq::Frame) -> bool {
         // landing in one of those would spin for ever on a lock the
         // interrupted code cannot release.  A hotplug also allocates.
         //
-        // The services' poller **stays here**, and the difference is what it
-        // does: it takes the table's lock, asks each service whether its
-        // device finished, and wakes what was waiting.  No allocation, no
-        // device register, and -- the part that matters -- it is what wakes a
-        // parked task.  Moving it to program context would be a deadlock of
-        // its own: a task parked on a completion is not calling anything, so
-        // nothing would poll, so the completion it waits for would never be
-        // taken and no program context would ever come back.
-        crate::service::poll_all();
+        // Device service polling runs in `deferred::run` on a program stack
+        // rather than here: `BlockService::poll` takes the virtio queue lock,
+        // and a tick landing while the interrupted code holds that lock would
+        // spin forever on the same CPU.  `deferred::request()` below ensures
+        // both syscall entry and `idle_until_woken` drain pending completions.
 
         // The two **device** polls are asked for and done elsewhere.  A
         // hotplug reaches `enumerate_port`, which allocates a device context
