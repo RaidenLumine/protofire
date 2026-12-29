@@ -220,7 +220,9 @@ Rules the shape encodes:
   holding slots).  The refusal is checked before a space is copied, an image
   is mapped or an id is taken, so it consumes no pid or tid and leaves no
   mapped space; a wait that reaps a zombie returns the slot.  RFC 0045 is the
-  decision.
+  decision.  A `Fork` from a multithreaded process answers `InvalidArgument`
+  (RFC 0053), and spawning a process's first thread resolves any pending
+  copy-on-write pages in its shared space first.
 
 - **No `unsafe`, and that is a testable claim.**  `kernel/src/syscall/mod.rs`
   contains no `unsafe` block.  A handler that needs one is a handler whose

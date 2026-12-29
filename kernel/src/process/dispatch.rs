@@ -224,7 +224,7 @@ pub(crate) trait Execution {
     fn current_ran_off_boot_cpu(&self) -> usize;
     fn note_program_ran_on(&mut self, cpu: usize);
     fn end_current(&mut self, status: usize) -> CallOutcome;
-    fn fork(&mut self) -> Option<u32>;
+    fn fork(&mut self) -> Result<u32, Error>;
     fn spawn_process(&mut self, path: &str, arguments: &str) -> Result<u32, Error>;
     fn exec_current(&mut self, path: &str, arguments: &str) -> Result<u32, Error>;
     fn current_parent(&self) -> Option<u32>;
@@ -294,7 +294,7 @@ impl Execution for KernelExecution<'_> {
         crate::scheduler::end_current(self.frame, status)
     }
 
-    fn fork(&mut self) -> Option<u32> {
+    fn fork(&mut self) -> Result<u32, Error> {
         crate::scheduler::fork_current(self.frame)
     }
 
@@ -853,8 +853,8 @@ mod tests {
         fn end_current(&mut self, _status: usize) -> CallOutcome {
             CallOutcome::Exit
         }
-        fn fork(&mut self) -> Option<u32> {
-            Some(12)
+        fn fork(&mut self) -> Result<u32, Error> {
+            Ok(12)
         }
         fn spawn_process(&mut self, path: &str, _arguments: &str) -> Result<u32, Error> {
             self.calls.push(alloc::format!("spawn:{path}"));

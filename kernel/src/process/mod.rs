@@ -460,15 +460,56 @@ fn bounce_buffer(length: usize, limit: usize) -> Result<alloc::vec::Vec<u8>, abi
     Ok(buffer)
 }
 
+/// Validate a user write buffer and eagerly resolve any copy-on-write pages
+/// inside it before a kernel store touches the range (RFC 0053).
+///
+/// On riscv64 a supervisor store to a read-only COW page raises an unhandled
+/// fault instead of invoking the user write-fault resolver.  Resolving here
+/// keeps kernel writes portable and lock-order safe.
+#[cfg(target_os = "none")]
+pub(crate) fn prepare_user_write(address: usize, length: usize) -> bool {
+    if length == 0 {
+        return true;
+    }
+    if !crate::address_space::user_range(address, length, true) {
+        return false;
+    }
+    let Some(root) = arch::installed_root_table() else {
+        return false;
+    };
+    let first = address & !(paging::PAGE_SIZE - 1);
+    let last = (address + length - 1) & !(paging::PAGE_SIZE - 1);
+    let mut page = first;
+    while page <= last {
+        let writable = crate::address_space::permissions_of(root, page)
+            .is_some_and(|perms| perms.is_some_and(|set| set.writable));
+        if !writable {
+            let resolved =
+                crate::scheduler::with_current_space(crate::per_cpu::current_slot(), |space| {
+                    crate::address_space::resolve_copy_on_write(space, page)
+                })
+                .unwrap_or(false);
+            if !resolved {
+                return false;
+            }
+        }
+        page += paging::PAGE_SIZE;
+    }
+    true
+}
+
 /// Move bytes the kernel holds into a range `user_range` admitted for writing.
 ///
-/// The caller holds no lock: the store may take a copy-on-write fault, and the
-/// resolver takes the scheduler's.
+/// The caller holds no lock: resolving a copy-on-write page takes the
+/// scheduler's lock before the store.
 #[cfg(target_os = "none")]
 fn copy_to_user(address: usize, bytes: &[u8]) {
-    // SAFETY: the caller validated the range with the write flag, so every
-    // page of it is writable in this task's root or is one a fork left
-    // copy-on-write, and `bytes` is kernel memory the range cannot overlap.
+    if !prepare_user_write(address, bytes.len()) {
+        return;
+    }
+    // SAFETY: `prepare_user_write` verified the range is inside the user window
+    // and resolved any COW page so every page touched is writable in this
+    // task's root; `bytes` is kernel memory the range cannot overlap.
     unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), address as *mut u8, bytes.len()) };
 }
 

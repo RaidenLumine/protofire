@@ -298,8 +298,7 @@ impl AddressSpace {
         physical: usize,
         permissions: Permissions,
     ) -> bool {
-        if virtual_address < USER_BASE
-            || virtual_address >= USER_LIMIT
+        if !(USER_BASE..USER_LIMIT).contains(&virtual_address)
             || !virtual_address.is_multiple_of(GRANULE)
         {
             return false;
@@ -1921,11 +1920,16 @@ pub(crate) fn resolve_copy_on_write(space: &mut AddressSpace, fault_address: usi
     let slot = index(Level::Leaf, fault_address);
     let word = leaf.entry(slot);
     let entry = arch::paging::decode(word, Level::Leaf);
-    // A fault on a page that is already writable, or on one the walk says is
-    // not a user page, is not a copy-on-write fault; the second is also the
-    // guard that keeps the resolver's hands off the kernel's own mappings.
-    if !entry.permissions.user || entry.permissions.writable {
+    // A fault on a non-user page is never a copy-on-write fault and keeps the
+    // resolver's hands off the kernel's own mappings.  A write fault on a user
+    // page whose PTE is already writable means this CPU held a stale read-only
+    // TLB entry: flush locally and retry instead of killing the task (RFC 0053).
+    if !entry.permissions.user {
         return false;
+    }
+    if entry.permissions.writable {
+        arch::flush_translation();
+        return true;
     }
     let frame = entry.address;
     if !tables.frames.is_cow(frame) {
@@ -2006,6 +2010,45 @@ pub(crate) fn resolve_copy_on_write(space: &mut AddressSpace, fault_address: usi
         arch::flush_translation();
     }
     resolved
+}
+
+/// Resolve every copy-on-write page in `space` before admitting the first
+/// thread of a process (RFC 0053).
+///
+/// The invariant is that every root containing a COW page is translated by a
+/// single task.  Resolving them all at the first `spawn_thread` lets every
+/// threaded space stay free of COW entries and lets `resolve_copy_on_write`
+/// keep its local flush.
+#[cfg(target_os = "none")]
+pub(crate) fn resolve_all_copy_on_write(space: &mut AddressSpace) -> bool {
+    let root = space.root();
+    if arch::installed_root_table() != Some(root) {
+        return false;
+    }
+    let mut pages = [MappedPage {
+        virtual_address: 0,
+        physical: 0,
+        writable: false,
+        executable: false,
+    }; MAX_FORK_PAGES];
+    let Some(count) = mapped_pages(space, &mut pages) else {
+        return false;
+    };
+    let mut cow_addresses = alloc::vec::Vec::new();
+    {
+        let guard = TABLES.lock();
+        for page in &pages[..count] {
+            if !page.writable && !page.executable && guard.frames.is_cow(page.physical) {
+                cow_addresses.push(page.virtual_address);
+            }
+        }
+    }
+    for address in cow_addresses {
+        if !resolve_copy_on_write(space, address) {
+            return false;
+        }
+    }
+    true
 }
 
 /// The most pages one `fork` shares.

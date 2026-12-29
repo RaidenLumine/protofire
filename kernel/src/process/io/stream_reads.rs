@@ -44,7 +44,7 @@ pub(super) fn serve_stream_reads(
         let buffer = call.arguments[2];
         let length = call.arguments[3];
         if offset != crate::syscall::READ_OFFSET_CURRENT
-            || !crate::address_space::user_range(buffer, length, true)
+            || !crate::process::prepare_user_write(buffer, length)
         {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,

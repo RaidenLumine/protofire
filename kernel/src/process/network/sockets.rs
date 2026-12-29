@@ -157,8 +157,8 @@ pub(super) fn serve_sockets(
         } else {
             abi::network::UDP_SENDER_RECORD_SIZE
         };
-        if !crate::address_space::user_range(buffer, length, true)
-            || !crate::address_space::user_range(sender_record, sender_len, true)
+        if !crate::process::prepare_user_write(buffer, length)
+            || !crate::process::prepare_user_write(sender_record, sender_len)
             || sender_len < record_size
         {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
@@ -247,8 +247,8 @@ pub(super) fn serve_sockets(
                 abi::Error::InvalidArgument,
             )));
         }
-        if !crate::address_space::user_range(buffer, length, true)
-            || !crate::address_space::user_range(sender_record, sender_len, true)
+        if !crate::process::prepare_user_write(buffer, length)
+            || !crate::process::prepare_user_write(sender_record, sender_len)
         {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,

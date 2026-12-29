@@ -128,7 +128,7 @@ pub(super) fn serve_registry(
         if length == 0 {
             return Some(CallOutcome::Return(0));
         }
-        if !crate::address_space::user_range(buffer, length, true) {
+        if !crate::process::prepare_user_write(buffer, length) {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));
@@ -150,73 +150,13 @@ pub(super) fn serve_registry(
         ));
     }
     if number == SyscallNumber::Close as usize {
-        // `Close(descriptor)`: the registry returns the slot, whether it named
-        // a file or a pipe's end.  Dropping the end is the pipe's own
-        // accounting moving, which is what makes a reader's end-of-file real.
-        //
-        // The end is recognised **before** the close: afterwards the descriptor
-        // is gone and no answer could tell a pipe's write end from a file's.
-        // A write end going away is the fact a blocked reader is parked waiting
-        // to learn, no bytes are ever coming, so the close wakes what a
-        // write would have woken.  Waking a reader whose pipe still has
-        // another write handle is harmless: it retries its read, sees a
-        // writer, and parks again.
-        // The key has to be taken **before** the close, for the reason the
-        // comment above gives about the end itself: afterwards the descriptor
-        // is gone and nothing can tell one pipe from a file.
-        // The keys have to be taken **before** the close, for the reason the
-        // comment above gives about the end itself: afterwards the descriptor
-        // is gone and nothing can tell one pipe from a file, or an event from
-        // nothing.  Three kinds carry a key, and a close of any of them is
-        // the fact a parked waiter on its key is waiting to learn.
-        let closing_end = crate::pipe::lookup_for(call.arguments[0], caller);
-        let closes_a_write_end = closing_end
-            .as_ref()
-            .is_some_and(|end| end.kind() == crate::pipe::Kind::Write);
-        let closing_keys = [
-            closing_end.as_ref().map(|end| end.pipe().key()),
-            crate::syscall::table::event_at(call.arguments[0], caller).map(|event| event.key()),
-            crate::syscall::table::timer_at(call.arguments[0], caller).map(|timer| timer.key()),
-        ];
+        // `Close(descriptor)`: `syscall::table::serve` captures pipe, event,
+        // timer, mq and local-listener side effects before dropping the
+        // descriptor, then releases local names, wakes waiters and reports the
+        // close line after releasing the registry lock.
         let mut context =
             crate::process::caller_context(number, [call.arguments[0], 0, 0, 0, 0, 0]);
-        let outcome = through_registry(&mut context, None, None, None);
-        if matches!(outcome, CallOutcome::Return(0)) {
-            // The keyed wake is now the fan-out too: the instances registered
-            // on what closed wake once, re-scan, and the one whose descriptor
-            // answers `POLL_ERR` drops its entry itself, which is the wake
-            // that means **gone**.  The write end keeps its broadcast, for
-            // the reader whose re-check is the EOF fact.
-            let woken = if closes_a_write_end {
-                crate::scheduler::wake_blocked()
-            } else {
-                0
-            };
-            let mut keyed = 0;
-            for key in closing_keys.into_iter().flatten() {
-                keyed += crate::epoll::notify(key);
-            }
-            // Reported whether or not anyone was blocked, for the reason the
-            // write's wake is: the count is the fact, and a zero means the
-            // reader was already awake.  A line printed only on the non-zero
-            // case would depend on an interleaving rather than on the close
-            // having happened.
-            if closes_a_write_end {
-                crate::process::diag::write_str("protofire: a close woke ");
-                crate::process::diag::write_u32(woken as u32);
-                crate::process::diag::write_str(" blocked and ");
-                crate::process::diag::write_u32(keyed as u32);
-                crate::process::diag::write_str(" keyed task(s)\n");
-            }
-            if woken + keyed > 0 {
-                // The task that woke may be held by another CPU parked in a
-                // wait, and only the IPI ends that wait.
-                // SAFETY: the boot's own IPI path, installed before any
-                // program ran.
-                unsafe { arch::send_ipi_to_others() };
-            }
-        }
-        return Some(outcome);
+        return Some(through_registry(&mut context, None, None, None));
     }
     if number == SyscallNumber::Dup as usize {
         // `Dup(descriptor)`: a second handle on the same thing, on the lowest
@@ -356,7 +296,7 @@ pub(super) fn serve_registry(
         }
         let destination = call.arguments[3];
         let length = call.arguments[4];
-        if !crate::address_space::user_range(destination, length, true) {
+        if !crate::process::prepare_user_write(destination, length) {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));
@@ -399,7 +339,7 @@ pub(super) fn serve_registry(
         };
         let buffer = call.arguments[1];
         let length = call.arguments[2];
-        if !crate::address_space::user_range(buffer, length, true) {
+        if !crate::process::prepare_user_write(buffer, length) {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));
@@ -459,7 +399,7 @@ pub(super) fn serve_registry(
             };
         let record = call.arguments[record_argument];
         let length = call.arguments[record_argument + 1];
-        if !crate::address_space::user_range(record, length, true) {
+        if !crate::process::prepare_user_write(record, length) {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));
@@ -514,7 +454,7 @@ pub(super) fn serve_registry(
         };
         let record = call.arguments[2];
         let length = call.arguments[3];
-        if !crate::address_space::user_range(record, length, true) {
+        if !crate::process::prepare_user_write(record, length) {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));
@@ -541,7 +481,7 @@ pub(super) fn serve_registry(
         };
         let record = call.arguments[record_argument];
         let length = call.arguments[record_argument + 1];
-        if !crate::address_space::user_range(record, length, true) {
+        if !crate::process::prepare_user_write(record, length) {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));
@@ -603,7 +543,7 @@ pub(super) fn serve_registry(
                 )));
             }
         };
-        if !crate::address_space::user_range(array, length, true) {
+        if !crate::process::prepare_user_write(array, length) {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));
@@ -660,7 +600,7 @@ pub(super) fn serve_registry(
         };
         let record = call.arguments[1];
         let length = call.arguments[2];
-        if !crate::address_space::user_range(record, length, true) {
+        if !crate::process::prepare_user_write(record, length) {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));

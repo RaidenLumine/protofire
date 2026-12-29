@@ -42,45 +42,49 @@ impl Scheduler {
     /// **after** the call.  So that is what a child inherits, and the live
     /// frame is also where the parent's answer is written.
     #[cfg(target_os = "none")]
-    pub fn fork_current(&mut self, cpu: usize, frame: &Context) -> Option<(usize, u32)> {
-        let parent = self.running.get(cpu).copied().flatten()?;
-        let parent_pid = self.tasks.get(parent)?.pid();
+    pub fn fork_current(
+        &mut self,
+        cpu: usize,
+        frame: &Context,
+    ) -> Result<(usize, u32), abi::Error> {
+        let parent = self
+            .running
+            .get(cpu)
+            .copied()
+            .flatten()
+            .ok_or(abi::Error::InvalidArgument)?;
+        let parent_pid = self
+            .tasks
+            .get(parent)
+            .ok_or(abi::Error::InvalidArgument)?
+            .pid();
         // A full table refuses before the parent's pages are copied and before
         // a pid is taken, so the refusal leaves no space, task or id behind.
         if !self.has_room() {
-            return None;
+            return Err(abi::Error::OutOfMemory);
         }
         let parent_context = *frame;
 
-        // The parent's **process** space, shared frame by frame.  Read through
-        // the pid rather than off this task: a spawned thread holds none of its
-        // own, and a fork from one has to fork the space its process runs in.
-        // A process with no space at all shares the kernel's, which a program
-        // never has, and a fork of it would be a fork of nothing.
-        //
-        // The child gets a space of its own -- a copy -- and therefore becomes
-        // a **new process** with one thread, which is what POSIX says a fork of
-        // a threaded process does.
-        //
-        // Borrowed, not copied: a space owns a growable frame list, and the
-        // fork reads it to decide what to share.  A copy would be a second
-        // ownership of the same frames, which the pool's co-owner count would
-        // then believe was two spaces when there was one.
         // A fork of a threaded process demotes a space other CPUs are still
         // translating through, and a local TLB flush cannot retract the
-        // writable entries they hold.  Refuse until the demotion can be
-        // broadcast without taking the scheduler's lock; the single-threaded
-        // fork is the shape this implementation keeps.
+        // writable entries they hold.  Refuse with `InvalidArgument` until a
+        // stop-the-world fork exists (RFC 0053).
         if self.tasks.iter().any(|task| {
             task.pid == parent_pid
                 && task.tid != parent_pid
                 && task.state != State::Finished
                 && !task.exiting
         }) {
-            return None;
+            return Err(abi::Error::InvalidArgument);
         }
-        let holder = self.space_holder(parent_pid)?;
-        let parent_space = self.tasks.get(holder)?.space.as_ref()?;
+        let holder = self
+            .space_holder(parent_pid)
+            .ok_or(abi::Error::OutOfMemory)?;
+        let parent_space = self
+            .tasks
+            .get(holder)
+            .and_then(|task| task.space.as_ref())
+            .ok_or(abi::Error::OutOfMemory)?;
 
         // The pages this fork is about, read back out of the **parent's** table
         // before it is demoted.
@@ -106,7 +110,8 @@ impl Scheduler {
         }
 
         // SAFETY: the parent's space is live and this boot is the only writer.
-        let child_space = unsafe { crate::address_space::fork_from(parent_space) }?;
+        let child_space = unsafe { crate::address_space::fork_from(parent_space) }
+            .ok_or(abi::Error::OutOfMemory)?;
 
         let pid = self.next_pid;
         self.next_pid += 1;
@@ -137,7 +142,7 @@ impl Scheduler {
         // resolves, the name it goes by, and the arguments it was started
         // with.  The thread's own and not the process's first task's, because
         // the program that asks next is the one that was running.
-        let template = self.tasks.get(parent)?;
+        let template = self.tasks.get(parent).ok_or(abi::Error::OutOfMemory)?;
         child.current_dir = template.current_dir;
         child.current_dir_len = template.current_dir_len;
         child.process_name = template.process_name;
@@ -167,7 +172,7 @@ impl Scheduler {
                 // space was built for it alone.
                 unsafe { space.release() };
             }
-            return None;
+            return Err(abi::Error::OutOfMemory);
         }
 
         // **The child starts with its parent's descriptors**, copied and owned
@@ -183,7 +188,7 @@ impl Scheduler {
         // registry's lock takes this one, so doing it here would be the same
         // two locks in opposite orders on two CPUs.  The pid travels back with
         // the parent so the caller has both numbers it needs.
-        Some((pid as usize, parent_pid))
+        Ok((pid as usize, parent_pid))
     }
 
     /// Make a forked child selectable once its inherited table is in place.
@@ -720,6 +725,25 @@ impl Scheduler {
         // A full table refuses before a thread id is taken and before a task
         // is built, so the refusal consumes no id and leaves no slot.
         if !self.has_room() {
+            return None;
+        }
+        // Before admitting the first sibling thread, resolve every COW page
+        // in the process's space so no shared root ever carries a COW entry
+        // (RFC 0053).
+        let has_sibling = self.tasks.iter().any(|task| {
+            task.pid == pid
+                && task.tid != self.tasks[caller].tid
+                && task.state != State::Finished
+                && !task.exiting
+        });
+        if !has_sibling
+            && let Some(holder) = self.space_holder(pid)
+            && let Some(space) = self
+                .tasks
+                .get_mut(holder)
+                .and_then(|task| task.space.as_mut())
+            && !crate::address_space::resolve_all_copy_on_write(space)
+        {
             return None;
         }
         // A thread of a process that already has one: the pid names the

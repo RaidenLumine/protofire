@@ -94,7 +94,7 @@ pub(crate) fn serve_memory(
                     abi::Error::InvalidArgument,
                 )));
             }
-            if !crate::address_space::user_range(record, length, true) {
+            if !crate::process::prepare_user_write(record, length) {
                 return Some(CallOutcome::Return(abi::syscall::encode_error(
                     abi::Error::InvalidArgument,
                 )));

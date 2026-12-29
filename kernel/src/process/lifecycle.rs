@@ -85,13 +85,13 @@ pub(crate) fn execute_lifecycle(
             env.end_current(*status)
         }
         Request::Fork => match env.fork() {
-            Some(pid) => {
+            Ok(pid) => {
                 diag.write_str("protofire: forked a process, child pid ");
                 diag.write_u32(pid);
                 diag.write_str("\n");
                 CallOutcome::Return(pid as usize)
             }
-            None => CallOutcome::Return(abi::syscall::encode_error(Error::OutOfMemory)),
+            Err(error) => CallOutcome::Return(abi::syscall::encode_error(error)),
         },
         Request::SpawnProcess { path, arguments } => match env.spawn_process(path, arguments) {
             Ok(pid) => {

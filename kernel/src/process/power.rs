@@ -193,7 +193,7 @@ fn audit_read_log(call: arch::CallFrame) -> CallOutcome {
     if length < record_size {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
-    if !crate::address_space::user_range(buffer, length, true) {
+    if !crate::process::prepare_user_write(buffer, length) {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
     let mut slot = AUDIT.lock();

@@ -89,7 +89,7 @@ pub(super) fn serve_paths(
         };
         let buffer = call.arguments[2];
         let length = call.arguments[3];
-        if !crate::address_space::user_range(buffer, length, true) {
+        if !crate::process::prepare_user_write(buffer, length) {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));
@@ -124,7 +124,7 @@ pub(super) fn serve_paths(
         } else {
             (call.arguments[2], call.arguments[3])
         };
-        if !crate::address_space::user_range(buffer, length, true) {
+        if !crate::process::prepare_user_write(buffer, length) {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));
@@ -203,7 +203,7 @@ pub(super) fn serve_paths(
         };
         let record = call.arguments[2];
         let length = call.arguments[3];
-        if !crate::address_space::user_range(record, length, true) {
+        if !crate::process::prepare_user_write(record, length) {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));

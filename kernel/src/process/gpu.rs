@@ -77,7 +77,7 @@ fn device_info(call: arch::CallFrame) -> CallOutcome {
     if length < needed {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
-    if !crate::address_space::user_range(buffer, needed, true) {
+    if !crate::process::prepare_user_write(buffer, needed) {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
     let Some(device) = crate::virtio_gpu::device() else {

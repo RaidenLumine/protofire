@@ -460,44 +460,14 @@ fn answer_byte_submit(
     record: crate::scheduler::task::ServiceSubmit,
     completion: Completion,
 ) -> CallOutcome {
-    if !crate::address_space::user_range(record.user_buffer, record.length, true) {
+    if !crate::process::prepare_user_write(record.user_buffer, record.length) {
+        arch::serial::write_str("protofire: a block read refused its buffer\n");
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
-    // The copy-back does not take a fault on purpose.  `user_range` admits a
-    // fork-demoted page as the logically writable thing it is, and the
-    // resolve that makes the write true runs **here**, page by page, as an
-    // explicit call rather than as a supervisor-mode fault the trap path has
-    // to classify -- measured on riscv64, where the faulting form killed the
-    // kernel and this form resolves the same page the same way.  A page that
-    // is neither writable nor copy-on-write is refused rather than written:
-    // the caller named it, and a buffer it does not own is not the device's
-    // to fill.
-    let Some(root) = arch::installed_root_table() else {
-        return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
-    };
-    let first = record.user_buffer & !(paging::PAGE_SIZE - 1);
-    let last = (record.user_buffer + record.length - 1) & !(paging::PAGE_SIZE - 1);
-    let mut page = first;
-    while page <= last {
-        let writable = crate::address_space::permissions_of(root, page)
-            .is_some_and(|perms| perms.is_some_and(|set| set.writable));
-        if !writable {
-            let resolved =
-                crate::scheduler::with_current_space(crate::per_cpu::current_slot(), |space| {
-                    crate::address_space::resolve_copy_on_write(space, page)
-                })
-                .unwrap_or(false);
-            if !resolved {
-                arch::serial::write_str("protofire: a block read refused its buffer\n");
-                return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
-            }
-        }
-        page += paging::PAGE_SIZE;
-    }
-    // SAFETY: the range was admitted by `user_range` above, for this task's
-    // own buffer, and every page it touches was made writable by the walk
-    // above; the bounce holds exactly `length` bytes the device finished
-    // writing, which the completion's token matches.
+    // SAFETY: `prepare_user_write` verified the range is inside the user window
+    // and resolved any COW page so every page touched is writable in this
+    // task's own root; the bounce holds exactly `length` bytes the device
+    // finished writing, which the completion's token matches.
     unsafe {
         core::ptr::copy_nonoverlapping(
             record.bounce.as_ptr(),

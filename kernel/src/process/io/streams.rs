@@ -132,7 +132,7 @@ pub(super) fn serve_streams(
         // so the range is checked before the registry sees it.
         let buffer = call.arguments[1];
         let length = call.arguments[2];
-        if length == 0 || !crate::address_space::user_range(buffer, length, true) {
+        if length == 0 || !crate::process::prepare_user_write(buffer, length) {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));
@@ -187,7 +187,7 @@ pub(super) fn serve_streams(
         if length == 0 {
             return Some(CallOutcome::Return(0));
         }
-        if !crate::address_space::user_range(buffer, length, true) {
+        if !crate::process::prepare_user_write(buffer, length) {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));
@@ -219,7 +219,7 @@ pub(super) fn serve_streams(
         if length == 0 {
             return Some(CallOutcome::Return(0));
         }
-        if !crate::address_space::user_range(buffer, length, true) {
+        if !crate::process::prepare_user_write(buffer, length) {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));

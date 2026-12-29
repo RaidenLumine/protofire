@@ -130,7 +130,7 @@ fn image_path(call: arch::CallFrame) -> CallOutcome {
     if length == 0 || length > IMAGE_PATH_MAX {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
-    if !crate::address_space::user_range(buffer, length, true) {
+    if !crate::process::prepare_user_write(buffer, length) {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
     let Some(path) = crate::scheduler::current_image_path() else {
@@ -182,7 +182,7 @@ fn argument_value(call: arch::CallFrame) -> CallOutcome {
     if length < arguments.len() + 1 {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
-    if !crate::address_space::user_range(buffer, length, true) {
+    if !crate::process::prepare_user_write(buffer, length) {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
     // SAFETY: the range was admitted writable above, and the arguments plus
@@ -222,7 +222,7 @@ fn environment_value(call: arch::CallFrame) -> CallOutcome {
     if length < wanted.len() + 1 {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
-    if !crate::address_space::user_range(buffer, length, true) {
+    if !crate::process::prepare_user_write(buffer, length) {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
     // SAFETY: the range was admitted writable above, and the record plus its
@@ -245,7 +245,7 @@ fn current_dir(call: arch::CallFrame) -> CallOutcome {
     if length < dir.len() {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
-    if !crate::address_space::user_range(buffer, length, true) {
+    if !crate::process::prepare_user_write(buffer, length) {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
     // SAFETY: the range was admitted writable above and `dir.len()` is at most

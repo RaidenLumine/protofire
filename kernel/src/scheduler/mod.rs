@@ -1760,10 +1760,10 @@ pub(crate) fn reclaim_current(cpu: usize, target: usize) -> Option<usize> {
 ///
 /// Answers the child's pid, or `None` when the share could not be made.
 #[cfg(target_os = "none")]
-pub fn fork_current(frame: &arch::Context) -> Option<u32> {
+pub fn fork_current(frame: &arch::Context) -> Result<u32, abi::Error> {
     let cpu = this_cpu();
     let (pid, parent) = with_scheduler(|scheduler| {
-        let scheduler = scheduler.as_mut()?;
+        let scheduler = scheduler.as_mut().ok_or(abi::Error::NotImplemented)?;
         scheduler.fork_current(cpu, frame)
     })?;
 
@@ -1793,14 +1793,14 @@ pub fn fork_current(frame: &arch::Context) -> Option<u32> {
     });
     // SAFETY: the boot's own IPI path, installed before any program ran.
     unsafe { arch::send_ipi_to_others() };
-    Some(pid as u32)
+    Ok(pid as u32)
 }
 
 /// A host has no address space to copy, so a fork is a call the machine
 /// cannot serve, reported as such rather than as a pid nobody can use.
 #[cfg(not(target_os = "none"))]
-pub fn fork_current(_frame: &arch::Context) -> Option<u32> {
-    None
+pub fn fork_current(_frame: &arch::Context) -> Result<u32, abi::Error> {
+    Err(abi::Error::NotImplemented)
 }
 
 /// A program image, built and ready to become a task: its space, the entry

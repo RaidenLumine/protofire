@@ -575,6 +575,8 @@ pub mod space;
 pub mod table;
 
 #[cfg(target_os = "none")]
+pub(crate) use space::resolve_all_copy_on_write;
+#[cfg(target_os = "none")]
 pub(crate) use space::resolve_copy_on_write;
 #[cfg(target_os = "none")]
 use table::TABLES;

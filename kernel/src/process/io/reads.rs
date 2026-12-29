@@ -39,7 +39,7 @@ pub(super) fn serve_reads(
         if length == 0 {
             return Some(CallOutcome::Return(0));
         }
-        if !crate::address_space::user_range(buffer, length, true) {
+        if !crate::process::prepare_user_write(buffer, length) {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));
@@ -112,7 +112,7 @@ pub(super) fn serve_reads(
         // is.
         let buffer = call.arguments[2];
         let length = call.arguments[3];
-        if !crate::address_space::user_range(buffer, length, true) {
+        if !crate::process::prepare_user_write(buffer, length) {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));
@@ -290,7 +290,7 @@ pub(super) fn serve_reads(
                 abi::Error::InvalidArgument,
             )));
         }
-        if !buffer.is_multiple_of(8) || !crate::address_space::user_range(buffer, 8, true) {
+        if !buffer.is_multiple_of(8) || !crate::process::prepare_user_write(buffer, 8) {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));
@@ -432,7 +432,7 @@ pub(super) fn serve_reads(
                 abi::Error::InvalidArgument,
             )));
         }
-        if !buffer.is_multiple_of(8) || !crate::address_space::user_range(buffer, 8, true) {
+        if !buffer.is_multiple_of(8) || !crate::process::prepare_user_write(buffer, 8) {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));
@@ -517,7 +517,7 @@ pub(super) fn serve_reads(
                 abi::Error::InvalidArgument,
             )));
         }
-        if !crate::address_space::user_range(buffer, length, true) {
+        if !crate::process::prepare_user_write(buffer, length) {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
             )));

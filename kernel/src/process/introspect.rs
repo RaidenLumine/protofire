@@ -137,7 +137,7 @@ fn prctl(call: arch::CallFrame) -> CallOutcome {
             return CallOutcome::Return(abi::syscall::encode_error(Error::NotImplemented));
         };
         let length = name.len();
-        if !crate::address_space::user_range(address, length, true) {
+        if !crate::process::prepare_user_write(address, length) {
             return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
         }
         // SAFETY: the range was admitted writable above.
@@ -233,7 +233,7 @@ fn list_processes(call: arch::CallFrame) -> CallOutcome {
     if length < introspect_abi::PROCESS_RECORD_SIZE {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
-    if !crate::address_space::user_range(record, length, true) {
+    if !crate::process::prepare_user_write(record, length) {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
     let snapshot = crate::scheduler::process_listing_processes();
@@ -274,7 +274,7 @@ fn list_threads(call: arch::CallFrame) -> CallOutcome {
     if length < introspect_abi::PROCESS_RECORD_SIZE {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
-    if !crate::address_space::user_range(record, length, true) {
+    if !crate::process::prepare_user_write(record, length) {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
     let snapshot = crate::scheduler::process_listing();
@@ -312,7 +312,7 @@ fn list_faults(call: arch::CallFrame) -> CallOutcome {
     if length < introspect_abi::FAULT_RECORD_SIZE {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
-    if !crate::address_space::user_range(record, length, true) {
+    if !crate::process::prepare_user_write(record, length) {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
     let facts = crate::scheduler::fault_listing();
@@ -350,7 +350,7 @@ pub(crate) fn query_process_from_ring3(
     if length < introspect_abi::PROCESS_DETAIL_RECORD_SIZE {
         return Err(Error::InvalidArgument);
     }
-    if !crate::address_space::user_range(record, length, true) {
+    if !crate::process::prepare_user_write(record, length) {
         return Err(Error::InvalidArgument);
     }
     let Some(detail) = crate::scheduler::process_detail(pid) else {
@@ -478,7 +478,7 @@ fn kernel_log(call: arch::CallFrame) -> CallOutcome {
     if length > crate::log_ring::RING_BYTES {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
-    if !crate::address_space::user_range(buffer, length, true) {
+    if !crate::process::prepare_user_write(buffer, length) {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
     if let Some(root) = arch::installed_root_table() {

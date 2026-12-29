@@ -224,7 +224,7 @@ fn wait(call: arch::CallFrame, frame: &mut arch::Context, caller: Option<u32>) -
         return CallOutcome::Return(encode_error(Error::InvalidArgument));
     }
     let answer_bytes = max_events * epoll_abi::EPOLL_EVENT_BYTES;
-    if !crate::address_space::user_range(buffer, answer_bytes, true) {
+    if !crate::process::prepare_user_write(buffer, answer_bytes) {
         return CallOutcome::Return(encode_error(Error::InvalidArgument));
     }
     // `usize::MAX` is for ever, the shape a caller that passed `-1` sends.

@@ -227,7 +227,7 @@ fn receive(call: arch::CallFrame, frame: &mut arch::Context, caller: Option<u32>
     let Some(queue) = crate::syscall::table::mq_at(descriptor, caller) else {
         return CallOutcome::Return(encode_error(Error::InvalidArgument));
     };
-    if length == 0 || !crate::address_space::user_range(buffer, length, true) {
+    if length == 0 || !crate::process::prepare_user_write(buffer, length) {
         return CallOutcome::Return(encode_error(Error::InvalidArgument));
     }
     // The take runs under the scheduler's lock, so it fills a kernel buffer:
