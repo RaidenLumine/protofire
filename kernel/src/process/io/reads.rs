@@ -112,6 +112,9 @@ pub(super) fn serve_reads(
         // is.
         let buffer = call.arguments[2];
         let length = call.arguments[3];
+        if length == 0 {
+            return Some(CallOutcome::Return(0));
+        }
         if !crate::process::prepare_user_write(buffer, length) {
             return Some(CallOutcome::Return(abi::syscall::encode_error(
                 abi::Error::InvalidArgument,
@@ -469,7 +472,7 @@ pub(super) fn serve_reads(
         };
         let Some(count) = count else {
             crate::process::diag::write_str("protofire: timer parked one reader until counter ");
-            crate::process::diag::write_u32(deadline as u32);
+            crate::process::diag::write_hex(deadline);
             crate::process::diag::write_str("\n");
             // The pipe's shape from here: **switch without saving**.  The
             // rewound copy `block_on_object` made is the only resume the wake
