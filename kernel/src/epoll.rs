@@ -139,13 +139,13 @@ impl Epoll {
         crate::scheduler::wake_object(self.key(), usize::MAX)
     }
 
-    /// Add one interest, or answer `false` when the descriptor is already in
-    /// the list.
+    /// Add one interest, or answer `false` when `(caller, descriptor)` is
+    /// already in the list.
     pub fn add(&self, interest: Interest) -> bool {
         let mut list = self.interest.lock();
         if list
             .iter()
-            .any(|held| held.descriptor == interest.descriptor)
+            .any(|held| held.descriptor == interest.descriptor && held.caller == interest.caller)
         {
             return false;
         }
@@ -153,32 +153,32 @@ impl Epoll {
         true
     }
 
-    /// Change one interest's events and data, or answer `false` when the
-    /// descriptor is not in the list.
-    pub fn modify(&self, interest: Interest) -> bool {
+    /// Change one interest's events, data and object key, returning the
+    /// previous object key (`Some(old_object)`) when found or `None` when
+    /// `(caller, descriptor)` is not in the list.
+    pub fn modify(&self, interest: Interest) -> Option<Option<WaitKey>> {
         let mut list = self.interest.lock();
-        let held = match list
-            .iter_mut()
-            .find(|held| held.descriptor == interest.descriptor)
-        {
-            Some(held) => held,
-            None => return false,
-        };
-        held.caller = interest.caller;
+        let held = list.iter_mut().find(|held| {
+            held.descriptor == interest.descriptor && held.caller == interest.caller
+        })?;
+        let previous_object = held.object;
         held.events = interest.events;
         held.data = interest.data;
         held.object = interest.object;
-        true
+        Some(previous_object)
     }
 
-    /// Take one interest out, answering the entry that went.
+    /// Take one interest out for `(caller, descriptor)`, answering the entry
+    /// that went.
     ///
     /// The whole entry, and not a `bool`, because the caller that removes
     /// it owes the registration table the same removal, and the object key
     /// the registration is filed under travels with the entry.
-    pub fn remove(&self, descriptor: usize) -> Option<Interest> {
+    pub fn remove(&self, descriptor: usize, caller: Option<u32>) -> Option<Interest> {
         let mut list = self.interest.lock();
-        let position = list.iter().position(|held| held.descriptor == descriptor)?;
+        let position = list
+            .iter()
+            .position(|held| held.descriptor == descriptor && held.caller == caller)?;
         Some(list.remove(position))
     }
 
@@ -428,26 +428,63 @@ mod tests {
             data: 0x43,
             object: None,
         };
-        assert!(instance.modify(changed));
-        assert!(instance.modify(first), "a modify names the descriptor");
+        assert_eq!(instance.modify(changed), Some(None));
+        assert_eq!(
+            instance.modify(first),
+            Some(None),
+            "a modify names the descriptor"
+        );
         assert_eq!(instance.interest(), vec![first, second]);
         assert!(
-            !instance.modify(Interest {
-                descriptor: 9,
-                caller: None,
-                events: 1,
-                data: 0,
-                object: None,
-            }),
+            instance
+                .modify(Interest {
+                    descriptor: 9,
+                    caller: None,
+                    events: 1,
+                    data: 0,
+                    object: None,
+                })
+                .is_none(),
             "a modify of a descriptor the list does not hold refuses"
         );
 
-        assert!(instance.remove(3).is_some());
+        assert!(instance.remove(3, None).is_some());
         assert!(
-            instance.remove(3).is_none(),
+            instance.remove(3, None).is_none(),
             "a second remove finds nothing"
         );
         assert_eq!(instance.interest(), vec![second]);
+    }
+
+    #[test]
+    fn interests_are_scoped_by_caller_and_modify_reports_replaced_object() {
+        let pipe_a = crate::pipe::Pipe::new(64);
+        let pipe_b = crate::pipe::Pipe::new(64);
+        let instance = Epoll::new();
+        let parent_entry = Interest {
+            descriptor: 3,
+            caller: Some(10),
+            events: 1,
+            data: 100,
+            object: Some(pipe_a.key()),
+        };
+        let child_entry = Interest {
+            descriptor: 3,
+            caller: Some(11),
+            events: 1,
+            data: 200,
+            object: Some(pipe_b.key()),
+        };
+        assert!(instance.add(parent_entry));
+        assert!(instance.add(child_entry));
+
+        let updated_parent = Interest {
+            object: Some(pipe_b.key()),
+            ..parent_entry
+        };
+        assert_eq!(instance.modify(updated_parent), Some(Some(pipe_a.key())));
+        assert_eq!(instance.remove(3, Some(11)), Some(child_entry));
+        assert_eq!(instance.interest(), vec![updated_parent]);
     }
 
     /// `notify` is the keyed wake and the fan-out in one call, and its

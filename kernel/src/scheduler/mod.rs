@@ -90,7 +90,7 @@ static SCHEDULER: sync::Mutex<Option<Scheduler>> = sync::Mutex::new(None);
 ///
 /// ## The lock order
 ///
-/// **The scheduler's lock is taken before the registry's, and never the other
+/// **The registry's lock is taken before the scheduler's, and never the other
 /// way.**  Both are `sync::Mutex`, which masks interrupts and is not
 /// reentrant, so one task taking them in one order and then the other spins
 /// for ever on one CPU, and two CPUs doing it wait for each other -- on a

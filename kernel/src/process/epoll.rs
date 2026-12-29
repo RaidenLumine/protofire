@@ -121,7 +121,7 @@ fn ctl(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
         // A removal takes the interest out and its registration with it,
         // and wakes the instance, because a waiter parked on a list this
         // call just shortened is a waiter whose answer may have changed.
-        if let Some(removed) = epoll.remove(fd) {
+        if let Some(removed) = epoll.remove(fd, caller) {
             if let Some(object) = removed.object {
                 crate::epoll::unregister(object, epoll.key());
             }
@@ -160,24 +160,25 @@ fn ctl(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
         data,
         object,
     };
-    let added = match operation {
-        epoll_abi::EPOLL_CTL_ADD => epoll.add(interest),
+    let replaced_object = match operation {
+        epoll_abi::EPOLL_CTL_ADD => {
+            if !epoll.add(interest) {
+                return CallOutcome::Return(encode_error(Error::AlreadyExists));
+            }
+            None
+        }
         // The only other operation here is MOD: the dispatch checked the
         // operation and DEL went above, so a third arm is unreachable and
         // the list change below is the modify.
-        _ => epoll.modify(interest),
+        _ => match epoll.modify(interest) {
+            Some(previous) => previous,
+            None => return CallOutcome::Return(encode_error(Error::NotFound)),
+        },
     };
-    if !added {
-        // ADD of a descriptor already in the list, or MOD of one that is
-        // not: both are the caller describing a list other than the one
-        // this instance holds, and `AlreadyExists` names the first and
-        // `NotFound` the second.
-        let error = if operation == epoll_abi::EPOLL_CTL_ADD {
-            Error::AlreadyExists
-        } else {
-            Error::NotFound
-        };
-        return CallOutcome::Return(encode_error(error));
+    if let Some(previous) = replaced_object
+        && Some(previous) != object
+    {
+        crate::epoll::unregister(previous, epoll.key());
     }
     // A file's interest is registered under no key, because its readiness
     // never changes and there is nothing to fan out to; every other kind
@@ -279,7 +280,11 @@ fn wait(call: arch::CallFrame, frame: &mut arch::Context, caller: Option<u32>) -
         if found > 0 || timeout == 0 {
             break Some(found);
         }
-        let timer_deadline = earliest_timer_deadline(&epoll);
+        // Snapshot timer handles outside `SCHEDULER.lock()` so the recheck
+        // closure only reads atomic deadlines and never acquires
+        // `REGISTRY.lock()` under `SCHEDULER.lock()`.
+        let timers = registered_timers(&epoll);
+        let timer_deadline = earliest_timer_deadline(&timers);
         let park_deadline = match (deadline, timer_deadline) {
             (Some(user), Some(timer)) => Some(user.min(timer)),
             (Some(user), None) => Some(user),
@@ -287,7 +292,7 @@ fn wait(call: arch::CallFrame, frame: &mut arch::Context, caller: Option<u32>) -
             (None, None) => None,
         };
         let moved = crate::scheduler::block_on_object(key, park_deadline, frame, || {
-            (epoll.wakes() != seen || earliest_timer_deadline(&epoll) != timer_deadline)
+            (epoll.wakes() != seen || earliest_timer_deadline(&timers) != timer_deadline)
                 .then_some(())
         });
         if moved.is_none() {
@@ -334,14 +339,23 @@ fn wait(call: arch::CallFrame, frame: &mut arch::Context, caller: Option<u32>) -
     CallOutcome::Return(count)
 }
 
-/// Earliest armed timer deadline among the instance's interests, if any.
-fn earliest_timer_deadline(epoll: &crate::epoll::Epoll) -> Option<u64> {
-    let mut earliest: Option<u64> = None;
+/// Collect the live timer objects referenced by `epoll`'s interests.
+fn registered_timers(
+    epoll: &crate::epoll::Epoll,
+) -> alloc::vec::Vec<alloc::sync::Arc<crate::timer::Timer>> {
+    let mut timers = alloc::vec::Vec::new();
     for interest in epoll.interest() {
-        let Some(timer) = crate::syscall::table::timer_at(interest.descriptor, interest.caller)
-        else {
-            continue;
-        };
+        if let Some(timer) = crate::syscall::table::timer_at(interest.descriptor, interest.caller) {
+            timers.push(timer);
+        }
+    }
+    timers
+}
+
+/// Earliest armed timer deadline among the snapshotted timers, if any.
+fn earliest_timer_deadline(timers: &[alloc::sync::Arc<crate::timer::Timer>]) -> Option<u64> {
+    let mut earliest: Option<u64> = None;
+    for timer in timers {
         let deadline = timer.deadline();
         if deadline == 0 {
             continue;
@@ -372,7 +386,7 @@ fn scan(epoll: &crate::epoll::Epoll, ready: &mut [Ready]) -> usize {
             interest.object,
             interest.caller,
         ) else {
-            let removed = epoll.remove(interest.descriptor);
+            let removed = epoll.remove(interest.descriptor, interest.caller);
             if let (Some(_), Some(object)) = (removed, interest.object) {
                 crate::epoll::unregister(object, epoll.key());
             }
@@ -387,6 +401,9 @@ fn scan(epoll: &crate::epoll::Epoll, ready: &mut [Ready]) -> usize {
         }
         if readiness & abi::fs::POLL_OUT != 0 && interest.events & epoll_abi::EPOLL_OUT != 0 {
             reported |= epoll_abi::EPOLL_OUT;
+        }
+        if readiness & abi::fs::POLL_HUP != 0 {
+            reported |= epoll_abi::EPOLL_HUP;
         }
         if readiness & abi::fs::POLL_ERR != 0 {
             reported |= epoll_abi::EPOLL_ERR;
