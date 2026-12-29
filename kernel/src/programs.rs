@@ -613,6 +613,8 @@ pub fn report_and_finish() -> ! {
     // is cumulative rather than the number found by this sweep.
     let reaped = crate::scheduler::reap_address_spaces();
 
+    crate::volume::read_the_uptime();
+
     let (switches, exited, delivered) = crate::scheduler::statistics();
     let ticks = crate::tick::TIMER_TICKS.load(core::sync::atomic::Ordering::Acquire) as u32;
     arch::serial::write_str("protofire: every program exited, ");

@@ -257,6 +257,27 @@ pub fn read_the_service() {
     }
 }
 
+/// Read `/proc/uptime` after the boot CPU's timer has run.
+///
+/// Since `TIMER_TICKS` counts boot-CPU ticks only, the mount-time read before
+/// the boot CPU arms its timer sees `0`.  Reading here keeps
+/// `is_a_tick_count` strictly positive and proves `procfs` serves live
+/// ticks from the boot CPU.
+pub fn read_the_uptime() {
+    let Some(namespace) = crate::syscall::table::mounted_table() else {
+        return;
+    };
+    let mut buffer = [0u8; 64];
+    arch::serial::write_str("protofire: /proc/uptime ");
+    match node_text(&namespace, "/proc/uptime", &mut buffer) {
+        Some(count) if is_a_tick_count(&buffer[..count]) => {
+            arch::serial::write_str("reads a tick count\n")
+        }
+        Some(_) => arch::serial::write_str("reads other bytes than a tick count\n"),
+        None => arch::serial::write_str("FAILED to read\n"),
+    }
+}
+
 /// The outcome line for the service state, named after the state it read.
 ///
 /// The boot freezes the table after installing its services, so `installed`
@@ -413,15 +434,6 @@ fn read_the_virtual(namespace: &fs::MountTable) {
     }
 
     let mut buffer = [0u8; 64];
-    arch::serial::write_str("protofire: /proc/uptime ");
-    match node_text(namespace, "/proc/uptime", &mut buffer) {
-        Some(count) if is_a_tick_count(&buffer[..count]) => {
-            arch::serial::write_str("reads a tick count\n")
-        }
-        Some(_) => arch::serial::write_str("reads other bytes than a tick count\n"),
-        None => arch::serial::write_str("FAILED to read\n"),
-    }
-
     arch::serial::write_str("protofire: /proc/processes ");
     let expected_processes = alloc::format!("{}\n", crate::scheduler::process_listing().len());
     match node_text(namespace, "/proc/processes", &mut buffer) {
