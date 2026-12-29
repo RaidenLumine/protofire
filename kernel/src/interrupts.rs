@@ -116,7 +116,9 @@ pub fn handle(frame: irq::Frame) -> bool {
         // says the same thing about this CPU, and a sender is not left to time
         // out when its interrupt was folded into one already pending.
         crate::shootdown::acknowledge();
-        crate::tick::TIMER_TICKS.fetch_add(1, core::sync::atomic::Ordering::Release);
+        if crate::per_cpu::on_boot_cpu() {
+            crate::tick::TIMER_TICKS.fetch_add(1, core::sync::atomic::Ordering::Release);
+        }
         // The boot's self-check reads this, and so does nothing else: it is the
         // record that *this* vector reached a handler, which is the one claim
         // the boot makes before any program runs.

@@ -76,6 +76,10 @@ pub const AP_READ_ONLY: u64 = 1 << 7;
 /// and this tree does not implement that fault, so it is always set.
 pub const AF_ACCESSED: u64 = 1 << 10;
 
+/// Bits 9..8: shareability.  Inner shareable keeps SMP caches coherent for
+/// normal memory; leaving it zero maps every page non-shareable.
+pub const SH_INNER: u64 = 0b11 << 8;
+
 /// Bit 54: the unprivileged execute-never bit for EL0.
 pub const UXN: u64 = 1 << 54;
 /// Bit 53: the privileged execute-never bit for EL1.
@@ -120,7 +124,7 @@ pub fn encode_at(entry: Entry, level: Level) -> u64 {
     // A leaf: a block where the level has one, a page at the last level.
     let is_block = matches!(level, Level::Second | Level::Third);
     let attribute = match entry.permissions.cache {
-        paging::Cache::Normal => ATTR_NORMAL,
+        paging::Cache::Normal => ATTR_NORMAL | SH_INNER,
         paging::Cache::Device => ATTR_DEVICE,
     };
     let kind = if is_block {

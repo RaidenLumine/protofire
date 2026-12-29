@@ -340,13 +340,11 @@ pub unsafe fn start_secondary_harts(timer_slice_us: u64) -> usize {
         while !ONLINE[slot].load(Ordering::Acquire) && spins < 5_000_000 {
             spins += 1;
         }
-        if !ONLINE[slot].load(Ordering::Acquire) {
-            //
-            // SAFETY: as above.
-            unsafe {
-                apic.send_startup(apic_id, TRAMPOLINE_VECTOR);
-            }
-        }
+        // A second start-up interrupt is not sent: the controller applies a
+        // start-up to a CPU that has already come online rather than ignoring
+        // it, and the race between checking `ONLINE` and sending it could
+        // reset the CPU mid-boot.  The bounded wait below allows a slow AP
+        // more time without putting a running one at risk.
 
         // Bounded: a CPU that never records is reported by the boot's own
         // loop, and waiting here forever for it would hang the boot on a CPU

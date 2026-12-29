@@ -1068,8 +1068,15 @@ pub fn pump() -> usize {
 pub(crate) fn micros_since_boot() -> u64 {
     #[cfg(target_os = "none")]
     {
-        let ticks = crate::tick::TIMER_TICKS.load(core::sync::atomic::Ordering::Relaxed) as u64;
-        micros_of_ticks(ticks)
+        // The monotonic counter, not a per-CPU interrupt count: the counter
+        // advances while interrupts are masked and is one clock across CPUs.
+        // SAFETY: read-only system register or memory-mapped counter.
+        let Some(frequency) = (unsafe { arch::clock_frequency() }) else {
+            return 0;
+        };
+        // SAFETY: as above.
+        let now = unsafe { arch::timer_counter() };
+        now.saturating_mul(1_000_000) / frequency
     }
     // A host test has no timer, and a connection that is never told the time
     // never retransmits, which is what a loopback wire wants.
@@ -1089,7 +1096,7 @@ pub(crate) fn micros_since_boot() -> u64 {
 /// cache raw ticks and the cache's constant was a duration, and no test could
 /// see the join because the cache's tests measured against a clock they
 /// supplied.  This is the join.
-#[cfg(any(test, target_os = "none"))]
+#[cfg(test)]
 pub(crate) fn micros_of_ticks(ticks: u64) -> u64 {
     ticks.saturating_mul(MICROS_PER_TICK)
 }
@@ -1099,7 +1106,7 @@ pub(crate) fn micros_of_ticks(ticks: u64) -> u64 {
 /// The same value [`crate::tick::TIME_SLICE_US`] carries on a machine, and
 /// deliberately a second name: a host test compiles `tick` with no timer and
 /// no slice, so the assertion that the two agree is a test's.
-#[cfg(any(test, target_os = "none"))]
+#[cfg(test)]
 pub(crate) const MICROS_PER_TICK: u64 = 100;
 
 /// How many microseconds a second is, which is the scale a lease's seconds

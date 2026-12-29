@@ -203,8 +203,18 @@ pub fn boot_cpu_owns_this_trap() -> bool {
 pub unsafe fn send_ipi_to_others() -> bool {
     // SBI extension "IPI", function 0: send_ipi.
     const SBI_EXT_IPI: u64 = 0x0073_5049;
-    // `hart_mask_base` of zero means "bit N of the mask names hart N".
-    let mask = smp::started_harts_mask();
+    // `hart_mask_base` of zero means "bit N of the mask names hart N".  The
+    // started mask carries the secondary harts; the boot hart is online too
+    // and a secondary sender must reach it, while the sender itself is cleared.
+    let mut mask = smp::started_harts_mask();
+    let boot = smp::boot_hart();
+    if boot < 64 {
+        mask |= 1u64 << boot;
+    }
+    let me = current_cpu_id();
+    if me < 64 {
+        mask &= !(1u64 << me);
+    }
     if mask == 0 {
         return false;
     }

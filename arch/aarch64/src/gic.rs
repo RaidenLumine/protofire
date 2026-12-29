@@ -592,11 +592,11 @@ impl Gic {
 
     /// Raise a software interrupt on **every** core but this one.
     ///
-    /// Bits 23..16 of `GICD_SGIR` are a bit per target core, and bit 0 is this
-    /// one.  The value here is `0xFE`: every core from one up, which is the set
-    /// a boot wants when it has something to tell the cores it started and
-    /// nothing to say to itself: a self-directed SGI would arrive as an
-    /// interrupt the kernel has to acknowledge for a reason it cannot name.
+    /// `GICD_SGIR`'s target-list filter selects all cores but the sender, so
+    /// the set is the one a boot wants when it has something to tell the cores
+    /// it started and nothing to say to itself: a self-directed SGI would
+    /// arrive as an interrupt the kernel has to acknowledge for a reason it
+    /// cannot name.
     ///
     /// # Safety
     ///
@@ -609,7 +609,10 @@ impl Gic {
         }
         // SAFETY: the caller promises the window is the GIC's.
         unsafe {
-            let request = (number as u32 & 0xFFFF) | (0xFE << 16);
+            // TargetListFilter = 0b01 means every core except the sender; a
+            // target list of 0xFE from a secondary core would name CPUs 1..7
+            // and omit CPU 0.
+            let request = (number as u32 & 0xFFFF) | (1 << 24);
             write(self.distributor.base + DIST_SGIR, request);
             core::arch::asm!("dsb sy", options(nostack));
         }
