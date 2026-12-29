@@ -167,7 +167,7 @@ follow-up.
    [`kernel/src/process/dispatch.rs`](../../kernel/src/process/dispatch.rs):
    the table maps every variant to a decode/execute pair, a family function,
    or a deliberate `NotImplemented` with its reason.  A new call is born with
-   a decode function and an executor that host tests call directly (RFC 0047);
+   a decode function and an executor that host tests call directly;
    a handler in `syscall/handlers/` alone is not reachable from ring 3, which
    is how `FileTimestamps` (207) answered `NotImplemented` while its own
    handler tests passed.
@@ -219,9 +219,9 @@ Rules the shape encodes:
   (`MAX_TASKS`, 64, processes and threads together with unreported zombies
   holding slots).  The refusal is checked before a space is copied, an image
   is mapped or an id is taken, so it consumes no pid or tid and leaves no
-  mapped space; a wait that reaps a zombie returns the slot.  RFC 0045 is the
-  decision.  A `Fork` from a multithreaded process answers `InvalidArgument`
-  (RFC 0053), and spawning a process's first thread resolves any pending
+  mapped space; a wait that reaps a zombie returns the slot.  A `Fork` from a
+  multithreaded process answers `InvalidArgument`, and spawning a process's
+  first thread resolves any pending
   copy-on-write pages in its shared space first.
 
 - **No `unsafe`, and that is a testable claim.**  `kernel/src/syscall/mod.rs`
@@ -326,7 +326,7 @@ The calls a ring-3 program can make today, and the slots each carries:
   `FileTimestampsRecord` filled: three little-endian `u64` epoch seconds at
   offsets 0, 8 and 16 for created, modified and accessed.  A zero field means
   the backend stored no such time, not a date in 1970.  This is a sibling of
-  `Stat`, not a widening of its sixteen-byte record; RFC 0042 is the decision.
+  `Stat`, not a widening of its sixteen-byte record.
 - **`StatFd`**, `a0` the descriptor; `a1` the record; `a2` its length, at
   least `FILE_STAT_SIZE`; `a3`-`a5` reserved zero.  Answers zero, with the same
   record `Stat` fills, for the file the descriptor holds.
@@ -361,7 +361,7 @@ The calls a ring-3 program can make today, and the slots each carries:
   payload; `a3` the flags; `a4`-`a5` reserved zero.  Answers zero,
   `NotFound` for a pid with no unfinished task, `PermissionDenied` when the
   sender is neither root nor the target's uid or when MAC refuses
-  `MAC_PERM_SIGNAL` (RFC 0052), and `Busy` for a full ring.  The signal ring,
+  `MAC_PERM_SIGNAL`, and `Busy` for a full ring.  The signal ring,
   handler table, delivery slot and bounded displaced-context stack belong to
   the process record, so every thread observes them through its pid.
   `SIGKILL` (9) uses the same authorization check, then marks every unfinished
@@ -381,7 +381,7 @@ The calls a ring-3 program can make today, and the slots each carries:
   death).  A second wait, another process's thread, or an unknown tid is
   `NotFound`; the caller's own pid or tid is `InvalidArgument`.  Consuming the
   status returns the thread's task slot, and a process's last exit releases
-  its finished unwaited threads (RFC 0048).
+  its finished unwaited threads.
 - **`QueryProcess`**, `a0` the pid; `a1` the record; `a2` its length, at least
   `PROCESS_DETAIL_RECORD_SIZE`; `a3`-`a5` reserved zero.  Answers zero with
   the fixed `ProcessDetailRecord` filled: state, wait reason and detail,
@@ -389,15 +389,15 @@ The calls a ring-3 program can make today, and the slots each carries:
   process name.  A pid that is not a process's main thread is `NotFound`; a
   short record or a bad pointer is `InvalidArgument`.  `ListProcesses` now
   lists one record per process (main threads only, with `thread_id = pid`) and
-  leaves spawned threads to `ListThreads` (RFC 0049).
+  leaves spawned threads to `ListThreads`.
 - **`SetUid`**, `a0` the uid; `a1`-`a5` reserved zero.  Answers zero and
   lowers the calling process and all its threads to that uid.  Only a
   registered uid is accepted (`NotFound` otherwise); a non-root caller may
   pass its current uid as a no-op and gets `PermissionDenied` for anything
   else; lowering is one-way because the privilege test stays `uid == 0`.
 - **`SetGid`**, `a0` the gid; `a1`-`a5` reserved zero.  The same contract for
-  the process's primary group, requiring a gid some registered account carries
-  (RFC 0050).  After lowering, the caller's token carries its real uid and
+  the process's primary group, requiring a gid some registered account carries.
+  After lowering, the caller's token carries its real uid and
   gid, `open` checks an existing file's mode bits against them, and `spawn`
   and `fork` children inherit the identity.
 - **`SetSignalMask`**, `a0` the mask, one bit per signal; `a1` the flags;
@@ -408,7 +408,7 @@ The calls a ring-3 program can make today, and the slots each carries:
   signal answers, fills the record, and puts the caller's own mask back.  When
   interrupted by a delivered handler, `SigReturn` restores the caller's
   original mask and `SigSuspend` answers zero with a zeroed record instead of
-  re-entering the park (RFC 0052).  A mask naming `SIGKILL` is
+  re-entering the park.  A mask naming `SIGKILL` is
   `InvalidArgument`, for the reason `SetSignalMask` refuses it.
 - **`SetSignalHandler`**, `a0` the signal; `a1` the action (`1` install,
   `0` withdraw); `a2` the handler's address; `a3`-`a5` reserved zero.
@@ -417,7 +417,7 @@ The calls a ring-3 program can make today, and the slots each carries:
   the user window.
 - **`SigReturn`**, `a0` the resume; `a1`-`a5` reserved zero.  The delivered
   handler's only exit: the kernel pops one saved context from the process's
-  bounded delivery stack (RFC 0052) and the interrupted flow resumes.  Control
+  bounded delivery stack and the interrupted flow resumes.  Control
   does not come back.  An address outside the user window or an empty stack
   is `InvalidArgument`.
 - **`GetTimeOfDay`**, `a0` the clock, `0` for `CLOCK_MONOTONIC` and `1` for
@@ -534,7 +534,7 @@ handler's `SigReturn`.  The delivery is transparent or it is a corruption;
 the whole context is the difference.  `SIGKILL` is never delivered or queued:
 it is a termination request recorded on every unfinished task of the target
 process, and the scheduler finishes a task carrying it instead of resuming
-its context (RFC 0046).  Termination is observed at the target's next
+its context.  Termination is observed at the target's next
 scheduler entry, on the next tick or interrupt for a task spinning in ring 3.
 
 The `*At` anchor readings, once, because all five share them: an **absolute**

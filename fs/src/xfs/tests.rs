@@ -315,7 +315,7 @@ fn an_extent_s_flag_bits_carry_the_high_block_bits() {
     assert_eq!(extents[0].block_count, 1);
 }
 
-// RFC 0011's write path: bytes inside the extents a file already has.
+// The write path: bytes inside the extents a file already has.
 
 mod write_tests {
     use super::BLOCK_SIZE;

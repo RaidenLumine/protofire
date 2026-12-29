@@ -12,7 +12,7 @@
 //! key when the queue is full or empty; `MqNotify` registers the
 //! signal a send from empty queues for its owner; `MqUnlink` marks the
 //! name.  The object and its table are `crate::mq`'s, and the notification
-//! decision is the one `docs/rfcs/0004` left open, answered in the queue.
+//! Notification is answered directly in the queue.
 
 use abi::Error;
 use syscall::SyscallNumber;

@@ -50,7 +50,7 @@ pub(super) fn serve_writes(
                     // key where it cannot, and a pipe's reader can be
                     // either. The one call: the keyed wake and the fan-out
                     // to the instances registered on this pipe together,
-                    // the fold RFC 0004 states, because either half alone
+                    // the fold the wake fan-out requires, because either half alone
                     // would leave a reader or a waiter asleep through the
                     // write.
                     let keyed = crate::epoll::notify(pipe.key());

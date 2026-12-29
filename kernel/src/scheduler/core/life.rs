@@ -68,7 +68,7 @@ impl Scheduler {
         // A fork of a threaded process demotes a space other CPUs are still
         // translating through, and a local TLB flush cannot retract the
         // writable entries they hold.  Refuse with `InvalidArgument` until a
-        // stop-the-world fork exists (RFC 0053).
+        // stop-the-world fork exists.
         if self.tasks.iter().any(|task| {
             task.pid == parent_pid
                 && task.tid != parent_pid
@@ -690,7 +690,7 @@ impl Scheduler {
 
     /// Start a second thread in the calling task's process.
     ///
-    /// The design RFC 0018 chose, in its smallest form: **the space does not
+    /// The design chosen, in its smallest form: **the space does not
     /// move.**  It stays in the task that already holds it and the new task
     /// runs in the same one, which is why nothing here touches `exec` or the
     /// page tables.  The two tasks are the same process -- same pid, same
@@ -729,7 +729,7 @@ impl Scheduler {
         }
         // Before admitting the first sibling thread, resolve every COW page
         // in the process's space so no shared root ever carries a COW entry
-        // (RFC 0053).
+        // so no shared root ever carries a COW entry.
         let has_sibling = self.tasks.iter().any(|task| {
             task.pid == pid
                 && task.tid != self.tasks[caller].tid

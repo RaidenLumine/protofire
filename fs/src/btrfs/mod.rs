@@ -30,10 +30,10 @@
 //! Btrfs checksums every data block in a `KEY_EXTENT_CSUM` item, and for a
 //! while this driver parsed no such tree: it verified B-tree **nodes** and
 //! never file data, so a write here read back here and failed a scrub there.
-//! That is why RFC 0012 gave the write its own name, `write_unverified`, and
-//! kept `write` refused.  The tree is built now, and RFC 0015 made `write`
-//! serve the write and keep the checksums current; `write_unverified` stays
-//! as the narrower call it always was, still named for the cost it carries.
+//! That is why `write_unverified` was given its own name while `write` stayed
+//! refused.  The tree is built now, so `write` serves the write and keeps the
+//! checksums current; `write_unverified` stays as the narrower call it always
+//! was, still named for the cost it carries.
 //!
 //! ## Why there is a formatter
 //!
@@ -41,9 +41,9 @@
 //! the host made, which is the right judge and not a boot: a machine has no
 //! `mkfs.btrfs`, and `kernel/src/volume.rs` says a volume shipped in the tree
 //! is one nobody rebuilt.  So `format.rs` writes the volume a boot mounts,
-//! the way `pyrofs::PyroFS::build_image` writes the boot's own.  RFC 0016 is
-//! the decision, and the volume it writes carries no free space tree -- it
-//! reads, and what it would take to be written is RFC 0014's allocator.
+//! the way `pyrofs::PyroFS::build_image` writes the boot's own.  The volume it
+//! writes carries no free space tree -- it reads, and what it would take to be
+//! written is the allocator.
 
 pub(crate) mod format;
 pub(crate) mod fs;

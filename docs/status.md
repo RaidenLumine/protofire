@@ -203,14 +203,12 @@ a pid or tid, and answer `OutOfMemory` when the table is full and no slot is
 reusable; the refusal consumes no id, maps no space and takes no slot.
 Waiting for a zombie returns its slot.  The measured peaks at the cap's
 introduction are 6 tasks for the normal x86_64 boot and 7 for the four-CPU
-load boot.  [RFC 0045](rfcs/0045-bound-the-task-table-with-admission-control.md)
-is the decision; the full system suite's `process-table-limit` case fills the
+load boot.  The full system suite's `process-table-limit` case fills the
 table, sees the refusal for both fork and spawn, drains the zombies and
 creates again.
 
 **Termination.**  `SendSignal(pid, SIGKILL, payload)` ends the target process
-and all its threads with status `PROCESS_TERMINATED_STATUS = 137` ([RFC
-0046](rfcs/0046-let-a-signal-terminate-a-process.md)).  The request is a
+and all its threads with status `PROCESS_TERMINATED_STATUS = 137`.  The request is a
 field on every unfinished task of the target, not a signal record: a full
 ring, a mask bit or an installed handler cannot delay it, `SetSignalMask`,
 `SigSuspend` and `SetSignalHandler` refuse `SIGKILL` with `InvalidArgument`,
@@ -475,10 +473,9 @@ the write.  It was in the **table**.  `fork` copied each descriptor into a
 free slot, so the copy was not at the number the parent held; a child that
 named the descriptor by that number was refused by a rule that only accepted
 the owner.  The first fix widened `check_owner` to accept an **ancestor**, so
-a child could use what its parent opened and a sibling still could not.  RFC
-0022 then replaced that answer: a number belongs to a process now, `fork`
-  copies the parent's numbers, and the ancestor rule is gone.  RFC 0022
-records the rate and the proof.
+a child could use what its parent opened and a sibling still could not.  That
+answer was then replaced: a number belongs to a process now, `fork`
+copies the parent's numbers, and the ancestor rule is gone.
 
 Three defects were found on the way, each by a boot that failed rather
 than by reading:
@@ -500,8 +497,8 @@ than by reading:
   is zero and whose parent is zero satisfied the first comparison.  The
   equality is now refused before the walk.
 
-The read that parks is the **rewinding** kind, and that distinction is the one
-RFC 0002 drew for the other direction.  A futex word is user memory, so the
+The read that parks is the **rewinding** kind, in contrast to the futex
+wait in the other direction.  A futex word is user memory, so the
 kernel may not re-read it, the task resumes after the call, and the program's
 own loop is the authority.  An event's counter is kernel memory, so the wake
 can **retry the call**: the task parks as `Waiting { key }` with the frame
@@ -601,7 +598,7 @@ and the retried call is the scan that answers what is ready, level
 triggered, `EPOLLET` refused by flag.  The scan holds no lock.  It asks
 the registry once per interest, and the registry's lock comes before the
 scheduler's everywhere, so asking from inside the park's recheck was the one
-path that took them the other way: RFC 0004 placed it there on the premise
+path that took them the other way: it was placed there on the premise
 that no path holding the registry's takes the scheduler's, and several do.
 What the recheck compares instead is the instance's count of wakes, read
 before the scan; a wake moves it before it takes the lock, so a wake that
@@ -635,8 +632,7 @@ is empty, both the rewinding way on the queue's one key, and the retried
 try is the one that lands.  A message longer than the bound is refused
 before fullness matters, and a buffer smaller than the message leaves it
 where it was, because a take that truncated would consume a message and
-deliver part of it.  The notification is the question
-`docs/rfcs/0004` left open, answered in the queue: one per queue, its
+deliver part of it.  The notification question was originally left open and is now answered in the queue: one per queue, its
 subscriber a process rather than a parked task, so a send that moves the
 queue from empty to not-empty queues the registered signal for the
 registered process and the registration is taken when it fires, because
@@ -658,7 +654,7 @@ protofire: mq told its owner by signal
 **Identity.**  `GetUid` and `GetGid` answer the running process's user and
 group, inherited by fork and spawn; `SetUid` and `SetGid` (210 and 211) lower
 the calling process and every thread of it to a registered account, one way,
-because the privilege test stays `uid == 0` (RFC 0050).  A registered uid
+because the privilege test stays `uid == 0`.  A registered uid
 comes from the user table and a registered gid from any account's primary
 group; an unregistered target is `NotFound`, and a lowered caller may pass its
 current ids as a no-op and gets `PermissionDenied` for anything else.  The
@@ -710,8 +706,7 @@ short buffer is filled to its limit and the caller asks again, which is what
 makes the call safe on a machine whose process count grows between two
 calls.  `ListProcesses` returns one record per process (main threads only,
 with `thread_id = pid`); `ListThreads` returns one per task with each task's
-real tid ([RFC
-0018](rfcs/0018-let-a-process-have-a-second-thread.md)).  `QueryProcess(pid)`
+real tid.  `QueryProcess(pid)`
 (209) answers the fixed `ProcessDetailRecord` for one pid: state, wait kind
 and detail, live thread count, parent, uid/gid, status and reported bit, last
 CPU, and the name `Prctl` set; a pid that is not a main thread is `NotFound`.
@@ -740,13 +735,13 @@ protofire: listed the machine's own processes
 now has are the whole of the distinction: the **process** owns the address
 space, the signal ring, the fault handler and the status a parent waits on,
 and a **thread** owns a context, a state, a stack and a place in the run
-queue ([RFC 0018](rfcs/0018-let-a-process-have-a-second-thread.md)).
+queue.
 `ThreadSpawn(entry, argument, stack)` starts one in the caller's process
 with the stack the caller chose, and answers its id; `GetPid` still answers
 the process.  **The space does not move**: it stays in the one task that
 holds it and every lookup resolves through the pid, so a spawned thread
 reaches its process's pages without a second owner and the `exec` path is
-untouched.  That is a correction to the attempt RFC 0018 records, which moved
+untouched.  That is a correction to the earlier attempt, which moved
 the space into a per-process slot table and broke aarch64's `init`; keeping it
 in the task is what made the change land on all three machines.  When the
 thread holding the space exits, the space passes to a surviving sibling, and
@@ -769,8 +764,7 @@ every `ThreadSpawn` used to consume a slot forever.  The quick suite's
 `thread-lifecycle` case spawns a thread on a mapped stack, joins it, checks
 the status and a shared page byte, checks the second join and another
 process's join, and the full suite's `thread-churn` spawns and joins more
-threads than `MAX_TASKS` in sequence.  [RFC
-0048](rfcs/0048-let-a-program-wait-for-a-thread.md) is the decision.
+threads than `MAX_TASKS` in sequence.
 
 **The kernel's log, read back by a program.**  Every line the kernel prints is
 now also kept: a fixed ring in `kernel/src/log_ring.rs`, filled by a sink the
@@ -833,7 +827,7 @@ took a word and stored nothing.  A program told its request landed when
 nothing acted on it has been lied to, and this tree refuses that shape.
 `Ptrace` and `Seccomp` stay refused for their own reasons, written where the
 calls are served; `KernelLog` serves now, and the reason it was refused -- no
-ring in memory -- is the mechanism RFC 0007 built.  The boot sets a name, reads it back and
+ring in memory -- is the log-ring mechanism.  The boot sets a name, reads it back and
 compares it byte for byte, then asserts that an option this build does not
 serve is an error.  Required on all four machines:
 
@@ -916,7 +910,7 @@ asserts an unknown label is refused.  Required on all four machines:
 protofire: answered the clock, drained the audit ring and labelled a path
 ```
 
-**The audit log.**  RFC 0021 added the half `libs/audit` deliberately left
+**The audit log.**  Added the half `libs/audit` deliberately left
 out: `kernel/src/audit_persist.rs` polls the ring from `deferred::run`, on
 the program-context path the write-back job uses, and appends records whose
 `sequence` is newer than the last one written to `/btrfs/audit.log`.  It
@@ -961,7 +955,7 @@ The user stack is **one page**, and that is what the listing buffer's size
 is decided by: four records, not the twenty the machine has, because a
 buffer large enough to hold everything overflowed the stack, measured as an
 init that faulted at a stack address with a garbage resume address.  The page
-below it is an unmapped guard page (RFC 0051).
+below it is an unmapped guard page.
 
 ### Faults and devices
 
@@ -1173,7 +1167,7 @@ that could not be given one says so rather than mounting invisibly.
 `MountTable::read_dir` merges the mounts under a path into that path's listing,
 so `ls /` names `/dev`, `/proc`, `/service` and `/tmp` beside the boot volume's
 own files, and the line `protofire: the root's listing carries its mounts` is
-required on all four machine builds.  [RFC 0020](rfcs/0020-mount-a-volume-the-machine-found-after-it-booted.md)
+required on all four machine builds.
 is the decision about who mounts and where.  What is still open is the CorePC
 layout the mount points would belong to.
 
@@ -1557,7 +1551,7 @@ with the evidence for each.
   `ReceiveHandle` over a per-process mailbox, narrowed by a rights mask at the
   move.  Evidence: `protofire: a handle moved to process N with rights 1`.
 
-The last one was the one that mattered, and it is the one RFC 0005 served: a
+The last one was the one that mattered: a
 service handle is a `Descriptor` variant carrying the rights it was granted,
 and passing one between processes is what makes the service table a thing
 programs use rather than a thing the boot fills.
@@ -1608,8 +1602,7 @@ and `grep` and `df` pushed the stack into the `.bss` page below it and
 overwrote the heap's bump state.  The next allocation asked `Brk` for a text
 value, the shell spun in its panic loop, and `df` printed its header with
 nothing after it.  `8e4f5ef9` moved that buffer to the `brk` heap.  The
-one-page stack remains the layout, and [RFC
-0051](rfcs/0051-guard-the-user-stack-with-an-unmapped-page.md) now leaves an
+one-page stack remains the layout, and the kernel now leaves an
 unmapped guard page between the image and the stack: `user_stack_layout`
 moves the stack page, stack top and break base up one page, the guard owns no
 frame, and a stack overflow faults instead of writing into the image.  The
@@ -1639,7 +1632,7 @@ it is not, because its list is of every page the space maps, so a program whose
 
 **Shared memory.**  Two processes can map one region and both see each other's
 writes.  `ShmGet`, `ShmAt`, `ShmDt` and `ShmCtl` are served, four frozen numbers
-that had no mechanism behind them, and `docs/rfcs/0001` is the decision:
+that had no mechanism behind them:
 a table from a key to a run of frames that no address space owns, an attach
 that maps the region **writable with nothing marked copy-on-write**, and a
 detach that frees only when the pool says it was the last owner.
@@ -1917,10 +1910,10 @@ service_manager: the service exited with status 23, 2 run(s) done
 ```
 
 The boot's reaped count rises from 21 to 25 with the supervisor and its two
-runs, and to 26 once the transfer and the RFC 0008 narrowing each fork a
+runs, and to 26 once the transfer and rights-narrowing checks each fork a
 receiver as well.  The frame total beside it is unchanged.
 
-**A handle moves between processes, and the move is the RFC's own.**  `init`
+**A handle moves between processes.**  `init`
 opens the clock by name, submits, forks a child that parks in `ReceiveHandle`,
 and sends: the donor's slot goes, the child's mailbox gains the handle, and
 the child's own two readings must not go backwards against the donor's.  The
@@ -1934,7 +1927,7 @@ protofire: a handle received from process 1
 protofire: a handle gave its service away
 ```
 
-**A handle carries rights, and a donor narrows them.**  RFC 0008's mask: each
+**A handle carries rights, and a donor narrows them.**  Each
 descriptor's rights live in a parallel array beside its slot, derived at
 insert from what the variant means -- a file's from the two booleans its open
 recorded, a service's `READ`, everything else the full set -- and narrowed
@@ -2193,8 +2186,8 @@ again from scratch.
 
 The two hot paths measured above came from a two-CPU boot with three programs.
 That is not the shape of a full compile, so the five paths from the later
-review were re-measured with the constants the kernel actually uses. RFC 0030
-also decided that this tree does not run glibc rustc/cargo, so the workload
+review were re-measured with the constants the kernel actually uses. This tree
+also decided that it does not run glibc rustc/cargo, so the workload
 cannot be booted here. The measurement is therefore a host proxy, not a
 Protofire boot: eight threads pinned to CPUs 0 through 7, 512 cache slots,
 512 tasks, 512 path names, 20,000 operations per thread, three runs, using the
@@ -2279,7 +2272,7 @@ the same bytes, so the argument does not depend on a file outside the tree.
 
 ## The load boot's four cases
 
-RFCs 0031 and 0032 put a bounded native load in the boot tier: one program forks and
+The boot tier includes a bounded native load: one program forks and
 waits, round-trips a file, walks a directory of files and churns mapped pages,
 each with a begin line, one terminal line and its own monotonic budget. One
 boot per image, four CPUs, `check-load --machine <m>`:
@@ -2299,7 +2292,7 @@ not a number carried across runs. A fixture test removes one case's terminal
 line and the matcher names that case, so a wall of green text cannot stand in
 for a verdict.
 
-RFC 0034 adds the first line above. The load program prints the kernel's own
+The load program prints the kernel's own
 online CPU count, and the gate compares it with the four CPUs QEMU started.
 A kernel that came up on one CPU can no longer pass as a four-CPU load by
 running the cases one after another. The comparison is an equality against a
@@ -2348,8 +2341,8 @@ unaligned cases and lets an honest size through.
 
 ## The system-test boot
 
-RFC 0043 adds a sequential case list beside the load: `systest` runs at the
-first-program path, speaks the same begin/pass/fail lines RFC 0032 fixes, and
+A sequential case list sits beside the load: `systest` runs at the
+first-program path, speaks the same begin/pass/fail lines, and
 keeps its cases in their own paths. The quick suite is one boot per machine:
 
 ```
@@ -2371,11 +2364,10 @@ system-test case: query-name pass
 system-test passed: <machine> 15 of 15 cases passed
 ```
 
-RFC 0044 adds the three wait cases to the quick list: scope by parenthood,
-exit order for the anonymous wait, and orphan reaping.  RFC 0046 adds
-`signal-terminates` and `kill-releases-a-writer`, RFC 0048 adds
-`thread-lifecycle`, and RFC 0049 adds `query-wait-reason`,
-`query-zombie-and-threads` and `query-name`.  `cargo xtask system-test
+The quick list also covers the three wait cases (scope by parenthood,
+exit order for the anonymous wait, and orphan reaping),
+`signal-terminates`, `kill-releases-a-writer`, `thread-lifecycle`,
+`query-wait-reason`, `query-zombie-and-threads` and `query-name`.  `cargo xtask system-test
 --machine <m> --suite full` adds `process-table-limit`, `many-files`,
 `large-write`, `thread-churn` and `identity-drop` for p3. The first quick boot found `FileTimestamps` missing from
 the ring-3 argument decoder in `kernel/src/process/io/registry.rs`: the handler
@@ -2398,8 +2390,7 @@ ring-3 decoder are explicit `NotImplemented` entries carrying the reason.  The
 `FileTimestamps` (207) path is a typed entry too, with a host test that decodes
 a valid call, rejects a short record and a bad pointer, and carries the
 recorded timestamp request through the executor; removing its table entry or
-decoder fails that test instead of a boot.  [RFC
-0047](rfcs/0047-split-ring-3-decoding-from-execution.md) is the decision.
+decoder fails that test instead of a boot.
 
 ## The interactive shell boot
 
@@ -2415,9 +2406,9 @@ The resident shell sleeps two hundred milliseconds so the boot's last two
 lines land above the prompt, and then writes its prompt with
 `WriteConsole`: a line of its own, not the kernel log's line, so the `$ ` and
 each echoed byte appear as they are typed rather than with the Enter that ends
-the line (RFC 0038).  The log file keeps every boot line, and
+the line.  The log file keeps every boot line, and
 `just run-<machine>` shows them without a terminal.  A session looks like a
-terminal, because the program owns the echo and the editing (RFC 0037):
+terminal, because the program owns the echo and the editing:
 
 ```
 protofire: interactive shell ready
@@ -2474,7 +2465,7 @@ of `uname -a`'s columns wait for a session model this tree does not serve yet.
 `tree [-D] [path]` walks a directory eight levels deep and prints ASCII elbows
 (`|-- `, `` `-- ``) with a slash on directories and a `directories, files`
 count at the end; `-D` adds each entry's modification time.  The elbows are ASCII because the kernel does not decode a
-program's bytes (RFC 0038): `WriteConsole` passes them as given and the screen
+program's bytes: `WriteConsole` passes them as given and the screen
 draws one glyph per byte, its font covering `0x20` to `0x7e` only.  UTF-8 box
 characters would reach the screen as three bytes and draw three fallback
 boxes, so drawing plain text is the caller's decision, not the kernel's.
@@ -2488,7 +2479,7 @@ take the same shape: `FileTimestamps` (#207) returns `created`, `modified` and
 `accessed` as three epoch seconds in their own record, which the shell reads
 through `Sys::file_timestamps`.  `stat` prints all three, `ls -l` prints
 modification time, and `tree -D` adds it to each row; a zero means the backend
-stored no such time, not a 1970 date (RFC 0042).  ext4, FAT32, exFAT and a
+stored no such time, not a 1970 date.  ext4, FAT32, exFAT and a
 clocked tmpfs fill these values; the other backends report zero.
 `if`/`then`/`elif`/`else`/`fi`, `for`/`in`/`do`/`done` and
 `while`/`until`/`do`/`done` are syntax, listed after the commands; a block
@@ -2497,7 +2488,7 @@ spans lines with a `> ` continuation prompt, expands `$NAME`, `$?`, `$#`,
 words expand (`*`, `?`, `[...]`) against their directory.  `libs/shell-core`
 holds the whole host-testable shell: line syntax, history, language state,
 catalog, glob matching, the command table and the evaluator, written against
-the `Sys` trait and `Context` (RFC 0039).  A host test drives every builtin
+the `Sys` trait and `Context`.  A host test drives every builtin
 and a workflow against an in-memory fake filesystem; `apps/shell` owns the
 line editor's byte source, the terminal, the `user_abi` implementation of
 `Sys`, the heap and the loop.  The heap is a bump allocator over `brk` pages,
@@ -2510,7 +2501,7 @@ four lines: it makes a directory, writes the token into a file with a
 redirection, reads it back with `cat`, `ls`, `grep` and `wc`, answers `stat`,
 `df`, `uname`, `ps`, `find` and a glob, exercises `export`, `alias`, `if`,
 `for`, a multi-line `if` and `source`, removes it, and exits.  The shell sets
-`SetDiagnosticQuiet` for its own pid (RFC 0040), so the kernel's per-call
+`SetDiagnosticQuiet` for its own pid, so the kernel's per-call
 lines stay out of the session.
 
 Every machine with an image offers it, because every machine has a UART. QEMU

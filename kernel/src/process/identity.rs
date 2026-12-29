@@ -7,7 +7,7 @@
 //!
 //! Six numbers here, and `SetUid` and `SetGid` are typed dispatch entries:
 //! `GetUid` and `GetGid` answer the running process's identity; `SetUid` and
-//! `SetGid` lower it one way to a registered account (RFC 0050); `AddUser`,
+//! `SetGid` lower it one way to a registered account; `AddUser`,
 //! `RemoveUser` and `SetUserPassword` are the table's writes, and
 //! `SetSecurityDescriptor` is the file-owner call the descriptors in `fs`
 //! already model.

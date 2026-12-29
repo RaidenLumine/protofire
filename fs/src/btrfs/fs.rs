@@ -492,7 +492,7 @@ pub fn read_extents(
 /// dev_uuid}` per stripe.
 ///
 /// This lives here rather than in `format.rs` because two callers need it: the
-/// formatter builds a chunk item for a volume it is making, and RFC 0019's
+/// formatter builds a chunk item for a volume it is making, and chunk
 /// allocation builds one for a volume it is growing.  One body means the
 /// stripe arithmetic cannot drift between them.
 pub fn chunk_item_data(
@@ -521,7 +521,7 @@ pub fn chunk_item_data(
     out
 }
 
-// Block groups and free space.  RFC 0014's allocator reads these; nothing in
+// Block groups and free space.  The allocator reads these; nothing in
 // this driver read them before it.
 
 /// A block group's used count, from its `BLOCK_GROUP_ITEM` in the extent tree.
@@ -847,7 +847,7 @@ impl FreeSpaceBitmap {
 /// This is the allocator's decision half, and it is separate from the writing
 /// on purpose: choosing a block is a computation over what the trees say, so
 /// it can be proven on a host, while writing one updates three trees and is
-/// RFC 0013's transaction.
+/// the checksum transaction.
 ///
 /// The rule is first fit within the first block group whose type is metadata,
 /// and the alignment is measured: every `METADATA_ITEM` on a volume
@@ -2025,9 +2025,7 @@ pub fn apply_release_to_free_space(
 /// Recompute the checksums of the sectors a write touched, and put them in
 /// the `EXTENT_CSUM` item that holds them.
 ///
-/// This is what makes [RFC
-/// 0012](../../../docs/rfcs/0012-let-btrfs-write-into-an-uncompressed-extent.
-/// md)'s write honest: the bytes land, and the checksum tree says so
+/// This is what makes the uncompressed-extent write honest: the bytes land, and the checksum tree says so
 /// afterwards. Measured on a volume `mkfs.btrfs` made, the item is keyed by the
 /// data's logical address at objectid `EXTENT_CSUM_OBJECTID` and type 128, its
 /// payload is one 4-byte CRC32C per sector, and a CRC32C over the sector's
@@ -2248,7 +2246,7 @@ impl MovingLeaf {
 
 /// What a chunk allocation decided, as item lists rather than writes.
 ///
-/// The planning half of RFC 0019, split from the writing the way
+/// The planning half of chunk allocation, split from the writing the way
 /// [`plan_claim`] is split from `commit_claim`: choosing where a chunk goes
 /// and what items record it is arithmetic over what the trees say, so it can
 /// be proven on a host, while writing six leaves and a superblock is one
@@ -2324,8 +2322,8 @@ pub fn plan_chunk_allocation(
         return Err(Error::InvalidArgument);
     }
 
-    // The new group is `single`, one stripe, `METADATA`: RFC 0019's decision,
-    // and the room argument for it is the document's.
+    // The new group is `single`, one stripe, `METADATA`, by design,
+    // to keep the room argument simple.
     let chunk_type = BLOCK_GROUP_METADATA;
     let mut chunks: Vec<LeafItem> = chunk_items.to_vec();
     chunks.push(LeafItem {
@@ -2801,7 +2799,7 @@ fn read_device_bytes(
     Ok(())
 }
 
-// The write path.  RFC 0012's scope, and it is the narrowest of the four:
+// The write path.  Its scope is narrow:
 // the address is reachable through the chunk map, and this function moves
 // only the bytes.  Keeping the checksum current is a separate step -- see
 // [`apply_csum_update`] and the transaction in `volume.rs` -- and a caller

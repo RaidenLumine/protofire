@@ -297,8 +297,7 @@ greppable text a commit message is.
 ## 8. Amend, fixup, autosquash, and merges
 
 A pull request lands by fast-forward when git can and by a merge commit when it
-cannot, as [RFC 0033](../rfcs/0033-allow-merges-in-the-history.md)
-decided.  **Nothing is squashed at merge**: a `fixup!` commit that reaches a
+cannot, under the merge history policy.  **Nothing is squashed at merge**: a `fixup!` commit that reaches a
 pull request reaches `master`.  `git commit --fixup=<sha> -s` is still how a
 review round is answered, and `git rebase --autosquash` before asking for the
 next round folds it in.  The `-s` matters: the generated `fixup! <subject>`

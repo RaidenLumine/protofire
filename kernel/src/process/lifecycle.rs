@@ -3,7 +3,7 @@
 //! A program's life: exit, fork, spawn, exec, wait, threads, the two calls
 //! that name a process, and sleep.
 //!
-//! Decoding and execution are separate functions here (RFC 0047): the decoder
+//! Decoding and execution are separate functions here: the decoder
 //! validates the six words against a [`UserMemory`] view and answers a
 //! [`Request`], and the executor runs that request against an [`Execution`]
 //! and a [`Diagnostics`] sink.  Ring 3 and the host tests call the same two

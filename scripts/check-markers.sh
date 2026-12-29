@@ -4,7 +4,7 @@
 #
 # ## The rule this enforces
 #
-# RFC 0027 separates a debug aid from an ordinary word. `probe` is a verb the
+# Separates a debug aid from an ordinary word. `probe` is a verb the
 # drivers and the logger use for real work, so a gate that banned the word
 # would refuse code that is not a debug aid. This script refuses the marker
 # forms the style document names: `FIXME`, `XXX`, `HACK`, `WARNING` and
@@ -19,8 +19,8 @@
 #
 # ## Why code spans are stripped
 #
-# The document that names the forbidden markers has to quote them, and so does
-# the RFC that defines this gate. Inline code spans are removed before a line
+# The document that names the forbidden markers has to quote them, and so do
+# the notes that define this gate. Inline code spans are removed before a line
 # is matched, so a quoted marker in prose is documentation while an unquoted
 # one in a comment or a document is a marker. This is also why the script needs
 # no exemption list that a new file could quietly join.

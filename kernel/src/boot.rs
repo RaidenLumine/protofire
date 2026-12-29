@@ -627,10 +627,8 @@ fn install_registry(namespace: alloc::sync::Arc<fs::MountTable>) {
         crate::syscall::reclaim_pages,
     );
     // Shared memory.  The four numbers have been frozen since the range was and
-    // were served by nothing at all; `docs/rfcs/0001-name-a-memory-region-two-
-    // processes-both-map.md` is the decision behind them and these are its four
-    // calls.  They are registered beside the memory calls because they are the
-    // same subject, and a program reaches them the same way.
+    // are registered beside the memory calls because they are the same subject,
+    // and a program reaches them the same way.
     table.register(::syscall::SyscallNumber::ShmGet, crate::syscall::shm_get);
     table.register(::syscall::SyscallNumber::ShmAt, crate::syscall::shm_at);
     table.register(::syscall::SyscallNumber::ShmDt, crate::syscall::shm_dt);

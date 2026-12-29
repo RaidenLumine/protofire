@@ -4,7 +4,7 @@
 #
 # ## The rule this enforces
 #
-# RFC 0028 settles the fourth gate proposed by Issue 5 after RFC 0024 fixed
+# The fourth gate for MAINTAINERS after separating new-area ownership from
 # what a MAINTAINERS entry means. An entry with no maintainer in AUTHORS or
 # no path in the tree reads as coverage and answers nothing. This script
 # checks those two facts and leaves review routing to people.

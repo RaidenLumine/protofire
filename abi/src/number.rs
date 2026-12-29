@@ -395,21 +395,21 @@ syscall_numbers! {
     /// service_open, a handle to the service a name names (#198).
     ///
     /// The handle names the boot-frozen table's entry, the caller submits
-    /// through it, and nothing here opens the table to runtime declaration.
-    /// RFC 0005 in `docs/rfcs/` is the decision, and it is why the two
-    /// runtime-declaration calls beside these stay refused.
+    /// through it, and nothing here opens the table to runtime declaration,
+    /// which is why the two runtime-declaration calls beside these stay
+    /// refused.
     ServiceOpen = 198,
     /// service_submit, one request through a service handle (#199).
     ///
     /// The two words are the request's own `argument` and `length`, and the
     /// answer is the completion's value.  A service that leaves the request
-    /// pending is the device-backed case RFC 0005 names as open.
+    /// pending is the device-backed case that remains deferred.
     ServiceSubmit = 199,
     /// send_handle, move a handle to another process (#200).
     ///
     /// A move and not a copy, because `Dup` is the copy; the donor's slot
-    /// goes, and the peer's mailbox gains what it held.  RFC 0005 is the
-    /// decision, and the transfer is the part of it that crosses a process.
+    /// goes, and the peer's mailbox gains what it held.  The transfer is the
+    /// part of the handle model that crosses a process.
     SendHandle = 200,
     /// receive_handle, take the oldest handle the mailbox holds (#201).
     ///
@@ -421,10 +421,10 @@ syscall_numbers! {
     ///
     /// Five words: the descriptor, the direction, the first sector, the
     /// caller's buffer and its length.  The kernel builds the request from
-    /// them, which is where RFC 0006's borrowing discipline lives: the bytes
+    /// them, keeping the service borrowing discipline: the bytes
     /// travel in kernel memory the submit path owns, copied back at the
     /// completion, and a user pointer never enters a request.  Reads serve;
-    /// a write is refused until the narrowing decision RFC 0005 holds open.
+    /// a write is refused until the narrowing decision is settled.
     ServiceSubmitBytes = 202,
     /// thread_spawn, start a second thread in the caller's process (#203).
     ///
@@ -435,8 +435,8 @@ syscall_numbers! {
     /// rather than left as whatever the context builder left there, which was
     /// zero and faulted a thread at its first instruction.
     ///
-    /// The answer is the thread's own id, not the process's: RFC 0018 splits
-    /// the two, `GetPid` keeps answering the process, and this number is what
+    /// The answer is the thread's own id, not the process's: splitting
+    /// the two lets `GetPid` keep answering the process, and this number is what
     /// a listing reports and a join will name.
     ThreadSpawn = 203,
     /// read_serial, the bytes a terminal sent on the serial line (#204).
@@ -445,45 +445,42 @@ syscall_numbers! {
     /// deadline in microseconds, zero meaning wait for ever.  What differs is
     /// the source and the answer: this queue holds the terminal's characters,
     /// not a keyboard's scancodes, so a program that wants to translate them
-    /// carries its own table.  RFC 0037 is the decision.
+    /// carries its own table.
     ReadSerial = 204,
     /// write_console, a terminal's bytes, written as they are given (#205).
     ///
     /// `WriteDebug` is a line of the kernel's log and is flushed at its
     /// newline; a prompt and an echo are not lines, so this writes each byte
-    /// to the serial port immediately.  RFC 0038 is the decision.
+    /// to the serial port immediately.
     WriteConsole = 205,
     /// set_diagnostic_quiet, a program's own per-call lines (#206).
     ///
     /// The console is the kernel's log and the per-call lines are the boot's
     /// evidence; a program that is a person's terminal turns them off for its
-    /// own pid.  RFC 0040 is the decision.
+    /// own pid.
     SetDiagnosticQuiet = 206,
     /// file_timestamps, the three epoch-second times of a path (#207).
     ///
     /// A sibling of `stat` that keeps the sixteen-byte stat record narrow: it
     /// answers `created`, `modified` and `accessed` in a separate record, the
-    /// same way ownership took its own call.  RFC 0042 is the decision.
+    /// same way ownership took its own call.
     FileTimestamps = 207,
     /// wait_thread, join one spawned thread and read its exit status (#208).
     ///
     /// `WaitProcessOf` names a process and never reports a spawned thread's
     /// status; this is the pair's other half.  The argument is the tid
     /// `ThreadSpawn` answered, the answer is the thread's `Exit` status once,
-    /// and `NotFound` names no live or unreported sibling.  RFC 0048 is the
-    /// decision.
+    /// and `NotFound` names no live or unreported sibling.
     WaitThread = 208,
     /// query_process, one process's state, wait reason, identity and name (#209).
     ///
     /// Answers the fixed [`ProcessDetailRecord`](crate::introspect::ProcessDetailRecord)
-    /// for one pid; the listing keeps its narrow ten-word record.  RFC 0049 is
-    /// the decision.
+    /// for one pid; the listing keeps its narrow ten-word record.
     QueryProcess = 209,
     /// set_uid, lower the calling process's user id to a registered account (#210).
     ///
     /// The change is one-way: once lowered the process can no longer raise
-    /// itself, and the privilege test stays `uid == 0`.  RFC 0050 is the
-    /// decision.
+    /// itself, and the privilege test stays `uid == 0`.
     SetUid = 210,
     /// set_gid, lower the calling process's primary group (#211).
     SetGid = 211,

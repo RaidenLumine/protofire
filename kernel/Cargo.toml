@@ -30,7 +30,7 @@ spin.workspace = true
 security.workspace = true
 syscall.workspace = true
 # The rights a handle carries: two flags at layer 0, so this crate and every
-# filesystem can name them without naming each other.  RFC 0008 is what gave
+# filesystem can name them without naming each other.  Handle rights gave
 # them their first consumer.
 rights = { path = "../libs/rights" }
 

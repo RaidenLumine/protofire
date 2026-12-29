@@ -3,7 +3,7 @@
 //! EROFS filesystem driver: superblock, inodes, directory/file I/O.
 //! EROFS (Enhanced Read-Only File System) reads whole, and writes the shape
 //! this driver reads: a flat, uncompressed volume whose files are at most
-//! four direct blocks.  RFC 0009's decision is the write path, and every
+//! four direct blocks.  The write path follows that bounded scope, and every
 //! refusal outside it says its reason at its own doc comment.
 //!
 //! Implements the VFS [`crate::filesystem::FileSystem`] trait so

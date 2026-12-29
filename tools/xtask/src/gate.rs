@@ -241,18 +241,18 @@ pub(crate) fn check(machine: Machine, profile: &str, timeout: u64) -> Result<()>
 ///
 /// A separate check from `check`, not a row inside it: the load needs four
 /// CPUs and minutes, while the normal boot stays short and must print its
-/// required lines byte for byte.  Applying RFC 0032's matcher to one boot's
+/// required lines byte for byte.  Applying the per-case matcher to one boot's
 /// log means a case that hung is named, and a case that was never wired in is
 /// caught by the summary count rather than passing on absent evidence.  The
 /// guest's reported CPU count is also checked against the host's launch value
-/// (RFC 0034), so four passing cases cannot stand in for four started CPUs.
+/// (the CPU count line), so four passing cases cannot stand in for four started CPUs.
 pub(crate) fn check_load(machine: Machine, profile: &str, timeout: u64) -> Result<()> {
     let cases = machine.timed_cases();
     let boot = run_load(machine, profile, timeout)?;
     let outcome = check_cases(&boot.log, cases);
     match outcome {
         Ok(summary) => {
-            // RFC 0034: the case verdicts do not say how many CPUs the
+            // The case verdicts do not say how many CPUs the
             // kernel started.  Check the guest's count against the value the
             // host passed to QEMU before calling this boot a four-CPU load.
             let expected = usize::from(LOAD_SMP);
@@ -412,7 +412,7 @@ fn shell_failures(log: &str) -> Vec<String> {
 /// Boot the shell as the first program, type a fixed script, and assert what
 /// the guest printed.
 ///
-/// This checks the deterministic half of RFC 0036: the interactive image puts
+/// This checks the deterministic half of the interactive shell boot: the image puts
 /// the shell at `INIT_PATH`, the resident branch prints its ready line instead
 /// of doing the spawned shell's signal handshake, the keyboard bridge reaches
 /// the guest, and `exit` ends the machine cleanly.  It does not claim to test

@@ -719,7 +719,7 @@ fn a_punch_inside_one_cluster_writes_zeros_and_frees_nothing() {
 /// The things a punch refuses: a range past the end of the file, a directory,
 /// and a stream this driver does not have the bytes of.  (The mode bits and a
 /// run list that cannot be held are the syscall's and a fixture this one does
-/// not have: RFC 0016 names both as still owed.)
+/// not have.)
 #[test]
 fn a_punch_refuses_what_it_cannot_make_zeros_of() {
     let fixture = build_volume(FRACTIONAL);
@@ -749,8 +749,7 @@ fn a_punch_refuses_what_it_cannot_make_zeros_of() {
 
 /// Asking where the data and the holes are: the fixture's file with a run, two
 /// clusters of hole and a run after it, whose answers come from the run list
-/// and the lengths the attribute declares
-/// ([RFC 0017](../../docs/rfcs/0017-ask-a-file-where-its-holes-are.md)).
+/// and the lengths the attribute declares.
 #[test]
 fn the_hole_question_follows_the_run_list() {
     let fixture = build_volume(FRACTIONAL);
@@ -3806,7 +3805,7 @@ const DEEP_ALPHA: u64 = 44;
 /// which is what a split of a leaf block promotes.
 const DEEP_MIDDLE: u64 = 45;
 const DEEP_OMEGA: u64 = 46;
-/// A file whose `$DATA` carries the **encrypted** flag: the shape RFC 0013
+/// A file whose `$DATA` carries the **encrypted** flag: a shape this driver
 /// refuses, and the one no tool on this host can make.
 const ENCRYPTED_FILE: u64 = 47;
 /// A directory whose index is a tree **three levels deep with its internal
@@ -3836,7 +3835,7 @@ const TREE_OMEGA: u64 = 38;
 const SPARSE_FILE: u64 = 55;
 /// A directory whose index **allocation** carries the compressed flag: what
 /// its runs hold is an LZNT1 stream and not index blocks, which is the shape
-/// RFC 0013 left undecided and this driver used to follow anyway.
+/// this driver previously followed anyway.
 const COMPRESSED_INDEX_DIRECTORY: u64 = 56;
 /// A file whose `$DATA` is **one run of three clusters** in a record with no
 /// room at all: a punch of the middle cluster wants a list two runs longer than
@@ -4362,14 +4361,10 @@ fn a_volume_mkntfs_wrote_is_read_and_written_back() {
     assert_eq!(bytes, content.as_bytes());
 }
 
-/// A **compressed** stream on a volume `mkntfs` made, refused rather than
-/// misread: [RFC
-/// 0013](../../docs/rfcs/0013-refuse-the-ntfs-streams-this-driver-cannot-read.
-/// md)'s first stage, on a volume this driver did not build and with a file no
 /// A volume `mkntfs -C` compressed: a compressed `$DATA` that no part of this
 /// driver wrote, decoded and held against the host's own file.
 ///
-/// The runs of a compressed attribute hold LZNT1 units (RFC 0014), and the
+/// The runs of a compressed attribute hold LZNT1 units, and the
 /// judge is the file the check injected: the driver's answer has to be that
 /// file, byte for byte, from the start and from the middle.
 #[test]
@@ -5533,7 +5528,7 @@ fn build_volume_with(shape: Shape, spares_in_use: bool) -> Fixture {
                     // runs hold is ciphertext, so a reader that ignored the
                     // flag would answer with bytes that are not the file's.  No
                     // tool on this host can make an EFS file, so the fixture
-                    // carries the shape and RFC 0013's refusal is what is
+                    // carries the shape and the refusal is what is
                     // proven.
                     let mut data =
                         attribute(0x80, "", &[], Some(&[fixture.encrypted_runs]), cluster_size);
@@ -6338,7 +6333,7 @@ fn a_record_or_block_whose_sectors_disagree_is_refused() {
         "a block whose sector disagrees with its array is refused"
     );
 }
-/// RFC 0013's refusal on the one shape this tree can carry: an **encrypted**
+/// Refusal on the one unreadable shape this tree can carry: an **encrypted**
 /// `$DATA`, beside a plain one that still reads.
 #[test]
 fn an_encrypted_stream_is_refused_and_a_plain_one_beside_it_is_not() {

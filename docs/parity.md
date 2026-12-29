@@ -174,11 +174,11 @@ offsets named and tested rather than a packed struct cast from a sector, and
 every format that arrived after it kept that shape.
 
 All ten are here now, and the four that were readers became writers in the
-scopes their formats allow, which is RFC 0009 through RFC 0012's decision
+scopes their formats allow, which is what the write-path design decided
 rather than a port finishing: `erofs` writes a flat volume, `squashfs` one
 block in place, `xfs` the extents a file already has, and `btrfs` an
-uncompressed extent whose data checksums it recomputes and commits, with RFC
-0015 to RFC 0017 building the format's own tree update, its allocator, and the
+uncompressed extent whose data checksums it recomputes and commits, along with
+the format's own tree update, its allocator, and the
 formatter a boot builds its `/btrfs` volume with.
 What none of them does is a length change, because each format stores a
 length somewhere that every later byte's position is computed from.

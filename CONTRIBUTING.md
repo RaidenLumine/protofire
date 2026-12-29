@@ -14,7 +14,7 @@ sh scripts/verify.sh
 ```
 
 That is `p0`, the daily floor and the whole of what "green" means for an
-ordinary change.  RFC 0041 records why the expensive checks moved out of it.
+ordinary change.
 The tiers accumulate, so `p1` runs `p0` and adds more, and so on.
 
 - **`p0`** runs `cargo fmt --check`, `check_source_headers`,
@@ -106,8 +106,7 @@ direction.
 
 **Work happens on a branch.**  `master` is a landing strip, not a workbench:
 every commit that arrives was already reviewed on a branch.  It lands by
-fast-forward when git can and by a merge commit when it cannot, as
-[RFC 0033](docs/rfcs/0033-allow-merges-in-the-history.md) decided.  This applies
+fast-forward when git can and by a merge commit when it cannot.  This applies
 to the maintainer as much as to a contributor, and for a mechanical reason
 rather than a stylistic one: the gate's commit-message check reads
 `origin/master..HEAD`, which on `master` with nothing unpushed is empty, and an
@@ -242,9 +241,7 @@ argue in, and the artifact in the one the tree reads.
 [`MAINTAINERS`](MAINTAINERS) names one person for the whole tree today.  That is
 a fact about the tree's age, not a rule about who may join.  There are two
 paths, because owning a path one change creates and joining an area that
-already has an owner ask different questions.
-[`RFC 0024`](docs/rfcs/0024-let-the-author-of-a-new-area-maintain-it.md) is the
-record of why they are separate.
+already has an owner ask different questions, so the two paths stay separate.
 
 **A new area** is a directory, or a bounded set of files with a coherent
 purpose, that one change creates and that no existing entry names more

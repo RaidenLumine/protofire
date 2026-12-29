@@ -191,10 +191,10 @@ the gate requires it in the boot tiers.  A `p3` that never boots anything is a
 `p2` with a longer name, and both of this tree's recent runtime defects would
 have passed one.
 
-The system-test boot is the per-case layer of that idea (RFC 0043):
+The system-test boot is the per-case layer of that idea:
 `cargo xtask system-test --machine <m> --suite quick` boots the `systest`
 program at the first-program path and requires every named case to reach a
-pass verdict, using the per-case vocabulary RFC 0032 fixed.  The `full` suite
+pass verdict, using the fixed per-case vocabulary.  The `full` suite
 adds the heavier cases in a later tier.  The first x86_64 quick boot found
 `FileTimestamps` missing from the ring-3 argument decoder, so every program
 that called 207 received `NotImplemented` while the handler's tests passed;

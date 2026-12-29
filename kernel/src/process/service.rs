@@ -6,10 +6,7 @@
 //! ## What this family does not do
 //!
 //! It does not declare, start, or restart a service.  The kernel's table is
-//! boot-written and frozen, and
-//! [`docs/rfcs/0005`](../../docs/rfcs/
-//! 0005-let-a-program-give-a-handle-to-another-process.md) confirms that rule
-//! rather than reopening it: which services exist, in what order they start,
+//! boot-written and frozen: which services exist, in what order they start,
 //! and when a crashed one is restarted is the supervisor's runbook, in user
 //! space, where a restart is possible.  The two calls the ABI reserved for a
 //! runtime declaration, `ServiceDeclare` and `ServiceStartAll`, stay refused
@@ -36,7 +33,7 @@ const SERVICE_NAME_MAX: usize = 32;
 /// How many times a submit polls a service that left its request pending.
 ///
 /// The clock answers in the call, so this is not spent today; it is the bound
-/// a submit carries while the poll driver RFC 0005 names as open is still
+/// a submit carries while a dedicated poll driver is still
 /// open, and a service that is not done within it answers `TimedOut` rather
 /// than parking a caller nothing would wake.
 const SUBMIT_POLLS: usize = 8;
@@ -149,7 +146,7 @@ fn send_handle(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
     // A donor cannot give what it does not hold.  The check runs before the
-    // take, so a refused grant leaves the table exactly as it was: RFC 0008's
+    // take, so a refused grant leaves the table exactly as it was: this is
     // rule, and the one line that makes a narrowed handle a grant rather than
     // a request.
     let Some(held) = crate::syscall::table::rights_of(descriptor, caller) else {
@@ -230,7 +227,7 @@ fn service_submit(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
     let descriptor = call.arguments[0];
     let argument = call.arguments[1] as u64;
     let length = call.arguments[2];
-    // RFC 0008's check: the handle must carry the right the call needs.  A
+    // The handle must carry the right the call needs.  A
     // handle narrowed to nothing reaches the object and may not read it,
     // which is the property the grant exists for.
     if !crate::syscall::table::rights_of(descriptor, caller)
@@ -251,7 +248,7 @@ fn service_submit(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
         None => {
             // A service that left the request pending: poll the bounded number
             // of times a call can afford, and answer `TimedOut` past it.  The
-            // deadline-slot park RFC 0005 designs lands with the first
+            // deadline-slot park lands with the first
             // deferring service, whose poll driver is the open question that
             // document names; no service in this table defers today, so the
             // bound is never spent.
@@ -286,7 +283,7 @@ fn service_submit(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
 ///
 /// The two-word submit cannot take bytes, and this is why: a request's buffer
 /// address would become a user word, and a user word in the slot the queue
-/// treats as kernel memory is the borrow RFC 0006 exists to forbid.  Here the
+/// treats as kernel memory is the borrow this split exists to forbid.  Here the
 /// kernel builds the request instead.  The caller's bytes are never handed to
 /// a service; the transfer moves them between the device and a **bounce**, a
 /// kernel allocation this task's record owns for the request's life, and the
@@ -310,7 +307,7 @@ fn service_submit_bytes(
     let buffer = call.arguments[3];
     let length = call.arguments[4];
     // The volume is the boot's, and a raw write under a mounted filesystem is
-    // a policy this build has not decided: the narrowing decision RFC 0005
+    // a policy this build has not decided: the narrowing decision is still
     // holds open is what a write-capable handle would need, and until then
     // the refusal is the answer a caller can act on.
     if direction == 1 {
@@ -326,7 +323,7 @@ fn service_submit_bytes(
     if !crate::address_space::user_range(buffer, length, true) {
         return CallOutcome::Return(abi::syscall::encode_error(Error::InvalidArgument));
     }
-    // RFC 0008's check: the handle must carry the right the call needs.  A
+    // The handle must carry the right the call needs.  A
     // handle narrowed to nothing reaches the object and may not read it,
     // which is the property the grant exists for.
     if !crate::syscall::table::rights_of(descriptor, caller)

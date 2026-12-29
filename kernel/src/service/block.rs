@@ -10,7 +10,7 @@
 //! them: it holds the same `Arc<dyn QueuedBlockDevice>` the volume mounts on
 //! and implements `Service` over it, so the device the filesystem reads and
 //! the device a program's handle names are one object, not two adapters
-//! pretending to be one disk.  RFC 0006 is the decision this follows, and its
+//! pretending to be one disk.  The trait boundary keeps its
 //! borrowing discipline is this module's contract: the bytes a request names
 //! are kernel memory the submitter owns, never a user page.
 //!

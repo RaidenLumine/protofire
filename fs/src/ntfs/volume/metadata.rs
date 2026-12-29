@@ -35,7 +35,7 @@ impl NtfsFs {
     /// A name is matched the way the volume's index orders names: through the
     /// folding table it carries (`$UpCase`), so a name is found by the case a
     /// real NTFS would find it by, and by the bytes it is stored as, for a
-    /// volume whose table cannot be read ([RFC 0012]).
+    /// volume whose table cannot be read.
     pub(crate) fn resolve(&self, path: &str) -> Result<(u64, String)> {
         let upcase = self.upcase_table();
         let mut record_number = ROOT_RECORD;

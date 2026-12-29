@@ -236,7 +236,7 @@ impl FutexKey {
 /// re-entry "you are the second half of a submit already handed to the
 /// device" is this record, and nothing else: a first entry has none, and a
 /// re-entry takes it.  The bounce is owned here, which is the borrowing
-/// discipline RFC 0006 states made concrete -- the device reads and writes
+/// borrowing discipline made concrete -- the device reads and writes
 /// kernel memory that outlives the wait, and the caller's buffer is a name
 /// the copy-back keeps, not a borrow the device holds.
 ///
@@ -440,7 +440,7 @@ pub struct Task {
     pub(crate) handle_senders: [u32; HANDLE_MAILBOX_SLOTS],
     /// The rights each moved handle arrives with, beside it.
     ///
-    /// RFC 0008's mask, carried with the handle through the mailbox because
+    /// The handle rights mask, carried through the mailbox because
     /// the recipient never opened anything and has nothing to derive it from:
     /// the mask the donor granted is the only record of what the move meant.
     #[cfg(target_os = "none")]
@@ -502,7 +502,7 @@ pub struct Task {
     ///
     /// What `GetUid` and `GetGid` answer, and what a fork or spawn copies to
     /// its child.  `SetUid` and `SetGid` lower both across every task of the
-    /// process (RFC 0050); the field is on the task because a process is what
+    /// process; the field is on the task because a process is what
     /// runs as an identity and a second table keyed by pid would be the same
     /// fact in two places.
     pub(crate) user_id: security::token::UserId,
@@ -514,14 +514,14 @@ pub struct Task {
 /// a handler table indexed by signal.
 pub(crate) const SIGNAL_COUNT: usize = 32;
 
-/// Maximum depth of nested signal deliveries for one process (RFC 0052).
+/// Maximum depth of nested signal deliveries for one process.
 pub(crate) const SIGNAL_DELIVERY_DEPTH: usize = 8;
 
 /// Process-scoped signal state, owned by the scheduler and keyed by `pid`.
 ///
 /// Every thread of a process shares one pending queue, one handler table, one
 /// pending delivery slot, a bounded displaced-context stack and the
-/// `SigSuspend` interruption state (RFC 0052).
+/// `SigSuspend` interruption state.
 pub(crate) struct ProcessSignals {
     pub(crate) queue: [Option<PendingSignal>; TASK_SIGNAL_QUEUE],
     pub(crate) handlers: [Option<usize>; SIGNAL_COUNT],

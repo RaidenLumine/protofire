@@ -191,8 +191,7 @@ pub fn read_from_runs(
 /// The map is the run list and the two lengths the attribute declares: a run
 /// that names a cluster is data, a **sparse** run is a hole, and the bytes past
 /// `initialized_size` are a hole too, they were never written, and the format
-/// says they read as zeros ([RFC 0017](../../../docs/rfcs/
-/// 0017-ask-a-file-where-its-holes-are.md)).  Bytes the runs do not reach
+/// says they read as zeros.  Bytes the runs do not reach
 /// inside a length that claims them are a hole for the same reason: there is
 /// nothing there.  The end of the file counts as a hole, which is what
 /// `SEEK_HOLE` at the end answers.

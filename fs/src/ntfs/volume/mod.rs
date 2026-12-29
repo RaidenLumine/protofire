@@ -204,9 +204,7 @@ fn bytes_in_use(record: &[u8]) -> usize {
 /// holds ciphertext; either read as a plain runlist answers a caller with
 /// something file-shaped and false, and a read that succeeds and is wrong is
 /// the one failure a filesystem cannot report.  `NotImplemented` can be
-/// reported, and [RFC
-/// 0013](../../docs/rfcs/0013-refuse-the-ntfs-streams-this-driver-cannot-read.
-/// md) decides it is the answer: the file stays listed, its name and sizes are
+/// reported, and `NotImplemented` is the answer: the file stays listed, its name and sizes are
 /// in its parent's index, and the operation that asks for its bytes is what
 /// fails.
 fn refuse_a_stream_this_driver_cannot_read(attribute: &ParsedAttr) -> Result<()> {
@@ -664,9 +662,7 @@ impl FileSystem for NtfsFs {
     /// A volume this driver has changed is left **dirty** until it is told it
     /// is done: that flag is what tells a checker to look rather than trust,
     /// and clearing it is the one honest thing this driver can say about the
-    /// changes it made, since it writes no `$LogFile`
-    /// ([RFC 0012](../../docs/rfcs/0012-the-harness-an-ntfs-write-is-proven-on.
-    /// md)).
+    /// changes it made, since it writes no `$LogFile`.
     ///
     /// Settling is also when the **`$MFTMirr`** is brought back in step.  The
     /// mirror is the volume's own recovery copy of the MFT's first four
@@ -862,8 +858,8 @@ impl VNode for NtfsVnode {
             .find(|attr| attr.attr_type == ATTR_TYPE_DATA)
             .ok_or(Error::NotFound)?;
         // A stream this driver cannot read is refused rather than answered with
-        // bytes that are not the file's: an **encrypted** one is ciphertext
-        // (RFC 0013), and a **compressed** one is the units of RFC 0014, which
+        // bytes that are not the file's: an **encrypted** one is ciphertext,
+        // and a **compressed** one holds LZNT1 units, which
         // are decoded rather than refused.
         if data_attr.flags & ATTR_FLAG_ENCRYPTED != 0 {
             return Err(Error::NotImplemented);
@@ -936,9 +932,7 @@ impl VNode for NtfsVnode {
         }
         if data.flags & ATTR_FLAG_COMPRESSED != 0 {
             // A compressed stream is a shape of its own, so the bytes go
-            // through the encoder rather than through the runs
-            // ([RFC 0015](../../docs/rfcs/
-            // 0015-compress-an-ntfs-stream-on-write.md)).
+            // through the encoder rather than through the runs.
             if end > u64::from(data.data_size) {
                 // Growing one is a length change as well, and that is not
                 // built: `set_len` refuses a compressed attribute.

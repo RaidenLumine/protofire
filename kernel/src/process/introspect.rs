@@ -23,7 +23,7 @@
 //!
 //! `KernelLog` serves: the kernel keeps the lines it prints in a ring
 //! (`crate::log_ring`), and the call reads them at an offset, with a zero
-//! length asking how much there is.  RFC 0007 is the decision, and the shape
+//! length asking how much there is; the shape
 //! its two words carry is the reference tree's.
 
 use abi::Error;
@@ -293,7 +293,7 @@ fn list_threads(call: arch::CallFrame) -> CallOutcome {
             usize::from(process.status_reported),
             process.last_cpu,
             // The thread id, which is `pid` for a process with one thread and
-            // its own number for a spawned one.  Before RFC 0018 this repeated
+            // its own number for a spawned one.  Previously this repeated
             // the pid, because there was only one number to write.
             process.tid as usize,
         );
@@ -462,7 +462,7 @@ fn write_fault(destination: &mut [u8], index: usize, record: &introspect_abi::Fa
 /// being a way to ask how much there is.
 ///
 /// The copy runs page by page over the caller's buffer with the copy-on-write
-/// resolve done **explicitly**, for the reason RFC 0006's byte submit records:
+/// resolve done **explicitly**, for the same reason the byte submit records:
 /// a fork demotes the caller's writable pages, `user_range` admits the
 /// demoted page as the logically writable thing it is, and a supervisor-mode
 /// fault taken to settle it is a path riscv64 measured as fatal.

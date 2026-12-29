@@ -534,7 +534,7 @@ fn read_device_vec(
     Ok(buf)
 }
 
-// The write path.  RFC 0010's scope: one operation on one shape, a write that
+// The write path.  Scope: one operation on one shape, a write that
 // fits the single uncompressed block the file already has.  SquashFS stores
 // each block's length in the inode's block list, and a write that changed a
 // length would have to rewrite that list in compressed metadata, which moves
@@ -616,7 +616,7 @@ pub struct InPlaceBlock {
 
 /// Overwrite part of a file's one uncompressed block, in place.
 ///
-/// RFC 0010's whole write path: the bytes go where the file's block already
+/// The whole write path: the bytes go where the file's block already
 /// is, and no length on the volume changes, so nothing after the block moves.
 pub fn write_file_in_place(
     device: &Arc<dyn BlockDevice>,

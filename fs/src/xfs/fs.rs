@@ -333,7 +333,7 @@ pub(super) fn read_file(
 
 /// Write `buffer` into a file at `offset`, changing bytes and not its length.
 ///
-/// RFC 0011's write path, and the mirror of [`read_file`]: the same extent
+/// The write path, and the mirror of [`read_file`]: the same extent
 /// arithmetic in the other direction, split at the extent boundaries a write
 /// spans.  No block is allocated, no extent moves, and the inode's size is
 /// untouched -- which is why this needs none of the allocator, the extent

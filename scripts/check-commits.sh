@@ -19,7 +19,7 @@
 # `git commit` and the check the gate runs cannot disagree.  A second
 # implementation would be a second thing to keep in step, which is the drift
 # this tree's gates exist to refuse.  The hook now keeps its signature and
-# wrapping checks on generated Merge and Revert subjects (RFC 0033).
+# wrapping checks on generated Merge and Revert subjects.
 #
 # ## The range
 #
@@ -42,7 +42,7 @@
 #
 # ## The shape of the history
 #
-# RFC 0033 makes `master` a DAG.  This script no longer refuses a merge by
+# `master` is a DAG.  This script no longer refuses a merge by
 # counting parents; it checks the extra obligations a merge carries.  A
 # two-parent merge needs a generated subject naming its source, an octopus
 # merge needs one `Source: <name>` line per parent past the first, and a
@@ -108,7 +108,7 @@ if ! commits="$("$GIT" rev-list "$RANGE" 2>"$work/err")"; then
     exit 1
 fi
 
-printf 'check-commits: merge policy is RFC 0033 (a DAG with checked merges)\n'
+printf 'check-commits: merge policy is a DAG with checked merges\n'
 
 checked_trees="$work/trees"
 : > "$checked_trees"
@@ -256,9 +256,8 @@ done
 if [ "$failed" -ne 0 ]; then
     printf '\ncheck-commits: %d of %d commit(s) in `%s` break the message or merge rules.\n' \
         "$failed" "$((count + failed))" "$RANGE" >&2
-    printf 'docs/fmts/commits.md is the specification and RFC 0033 is the\n' >&2
-    printf 'decision.  Fix the message with git commit --amend or a rebase,\n' >&2
-    printf 'then re-run this check.\n' >&2
+    printf 'docs/fmts/commits.md is the specification.  Fix the message with\n' >&2
+    printf 'git commit --amend or a rebase, then re-run this check.\n' >&2
     exit 1
 fi
 

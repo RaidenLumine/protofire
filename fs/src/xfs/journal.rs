@@ -187,7 +187,7 @@ pub(super) fn replay_xfs_journal(device: &Arc<dyn BlockDevice>, sb: &Superblock)
 
 /// Write bytes at a byte offset, through whatever sectors the offset spans.
 ///
-/// The replay's own writer, and RFC 0011's write path uses it too: one
+/// The replay's own writer, and the write path uses it too: one
 /// function that puts bytes back where they belong, whether they came from
 /// the log or from a caller.
 pub(super) fn write_device_bytes(

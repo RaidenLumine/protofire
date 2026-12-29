@@ -9,7 +9,7 @@
 //! already has a ring, and it is the wrong shape here rather than a
 //! near-miss: its entries are `AuditRecord` values and its consumer drains
 //! them, where this reader is positional.  A second record type on one ring
-//! would be the coupling RFC 0005 refused between the handle mailbox and the
+//! would be the coupling refused between the handle mailbox and the
 //! signal ring, so the two rings stay apart.
 //!
 //! ## Why the writer is a sink

@@ -20,8 +20,8 @@
 //! ## What is not here
 //!
 //! `FUTEX_WAIT_BITSET`, `FUTEX_WAKE_BITSET`, `FUTEX_REQUEUE` and the priority
-//! inheritance operations are deliberately absent.  RFC 0002 gives the argument
-//! for each: a bit-set needs a program that wants several channels on one word,
+//! inheritance operations are deliberately absent.  Each has a specific
+//! reason: a bit-set needs a program that wants several channels on one word,
 //! a requeue needs a caller to justify its ordering, and priority inheritance
 //! is a promise about a scheduler that has no priorities.  A call naming one of
 //! them is refused by number rather than ignored, which is the rule

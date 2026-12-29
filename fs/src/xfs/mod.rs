@@ -12,9 +12,7 @@
 //! its length, so it needs no allocation, no extent update and no journal
 //! commit -- the three items that are the format's hardest third.  XFS does
 //! not journal file data, so a write of data bytes is one the log was never
-//! going to see.  That is RFC 0011's decision
-//! (`docs/rfcs/0011-let-xfs-write-into-the-extents-a-file-already-has.md`),
-//! and `fs::write_file` is it.
+//! going to see.  `fs::write_file` implements that design.
 //!
 //! Every metadata mutation is still refused, and the refusal is this
 //! driver's own: a create or a removal needs the allocator and a transaction,
@@ -358,7 +356,7 @@ impl VNode for XfsVNode {
     /// Write into the extents the file already has, changing bytes and not
     /// length.
     ///
-    /// RFC 0011's whole write path.  An inline file's bytes live in the
+    /// The whole write path.  An inline file's bytes live in the
     /// inode's own fork, which carries a checksum over itself, so writing one
     /// would need that checksum recomputed -- a smaller change and a separate
     /// one, refused here rather than half-done.

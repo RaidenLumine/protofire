@@ -401,7 +401,7 @@ fn copy_user_path(path_ptr: usize, bytes: &mut [u8; OPEN_PATH_MAX]) -> Result<&s
 /// check does not take the scheduler's lock a second time.  Root derives the
 /// system label every boot program had; a lowered uid derives the user label.
 /// A caller with no running task, the host tests and kernel-internal probes,
-/// falls back to the system label the decoders carried before RFC 0050.
+/// falls back to the system label the decoders carried previously.
 pub(crate) fn caller_context(number: usize, args: [usize; 6]) -> syscall::SyscallContext {
     match crate::scheduler::current_identity() {
         Some((pid, uid, gid)) => syscall::SyscallContext::new(number, args)
@@ -461,7 +461,7 @@ fn bounce_buffer(length: usize, limit: usize) -> Result<alloc::vec::Vec<u8>, abi
 }
 
 /// Validate a user write buffer and eagerly resolve any copy-on-write pages
-/// inside it before a kernel store touches the range (RFC 0053).
+/// inside it before a kernel store touches the range.
 ///
 /// On riscv64 a supervisor store to a read-only COW page raises an unhandled
 /// fault instead of invoking the user write-fault resolver.  Resolving here

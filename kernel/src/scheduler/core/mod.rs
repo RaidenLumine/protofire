@@ -219,7 +219,7 @@ pub struct Scheduler {
     /// to succeed through the final fallback sweep.
     #[cfg(target_os = "none")]
     pub(crate) spaces_reaped_at_switch: usize,
-    /// Process-scoped signal state keyed by `pid` (RFC 0052).
+    /// Process-scoped signal state keyed by `pid`.
     pub(crate) signals: BTreeMap<u32, ProcessSignals>,
 }
 
@@ -1060,7 +1060,7 @@ impl Scheduler {
     /// Whether `ancestor` started `descendant`, directly or through more
     /// forks.
     ///
-    /// The descriptor table's ancestor rule used this, and RFC 0022 removed
+    /// The descriptor table's ancestor rule used this, and was later removed
     /// that rule: a number is the process's now, and `fork` copies the
     /// parent's numbers.  A parent chain is still a fact a reader of the
     /// scheduler may ask about, so the walk stays.

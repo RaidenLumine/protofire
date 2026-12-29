@@ -17,7 +17,7 @@
 //!
 //! - The write path is one in-place write into an uncompressed single-block
 //!   file; a compressed block, a multi-block file, a growth and every metadata
-//!   mutation answer [`Error::PermissionDenied`].  RFC 0010 is why.
+//!   mutation answer [`Error::PermissionDenied`].
 //! - Unknown xattr namespaces are skipped rather than guessed, and reading one
 //!   attribute by name is still the VNode default's `Unsupported`.
 //! - No XZ compression support.
@@ -276,7 +276,7 @@ impl VNode for SquashfsVNode {
     }
 
     fn write(&self, offset: u64, buffer: &[u8]) -> Result<usize> {
-        // RFC 0010's one operation: an in-place write into the single
+        // The one operation: an in-place write into the single
         // uncompressed block the file already has.  Every other shape is
         // refused by the function this calls, with the reason.
         let (inode, _) = inode_at(&self.inodes, &self.sb, self.inode_offset as usize)?;
@@ -289,7 +289,7 @@ impl VNode for SquashfsVNode {
     fn set_len(&self, _l: u64) -> Result<()> {
         // A length change would leave the block's tail stale, or need the
         // block rewritten at a new length and every later offset moved.
-        // RFC 0010 refuses it for that reason.
+        // Refuse it for that reason.
         Err(Error::PermissionDenied)
     }
 

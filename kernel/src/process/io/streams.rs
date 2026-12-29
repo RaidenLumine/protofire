@@ -95,7 +95,7 @@ pub(super) fn serve_streams(
         // line and is held in the per-CPU buffer until its newline, which is
         // right for a boot line and wrong for a prompt: a `$ ` and the echo
         // of a keystroke have no newline until Enter, and a person typing at
-        // that console saw nothing until the line ended.  RFC 0038.
+        // that console saw nothing until the line ended.
         let buffer = call.arguments[0];
         let length = call.arguments[1];
         if !crate::address_space::user_range(buffer, length, false) {

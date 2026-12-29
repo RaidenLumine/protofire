@@ -8,9 +8,7 @@
 //! Three numbers.  `EpollCreate` makes an instance, `EpollCtl` changes its
 //! interest list, `EpollWait` parks on the instance's key until one of its
 //! interests is ready or its deadline passes.  The mechanism under all
-//! three, the registration table and the fan-out, is `crate::epoll`'s, and
-//! the decision it implements is
-//! `docs/rfcs/0004-fan-a-wake-out-to-registered-waiters.md`.
+//! three, the registration table and the fan-out, is `crate::epoll`'s.
 //!
 //! ## The scan holds no lock
 //!

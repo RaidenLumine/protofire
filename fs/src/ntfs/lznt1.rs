@@ -1,8 +1,6 @@
 //! fs/src/ntfs/lznt1.rs
 //!
-//! The decompressor for an NTFS stream whose attribute flags say **compressed**
-//! ([RFC 0014](../../docs/rfcs/0014-read-the-ntfs-streams-lznt1-compressed.
-//! md)).
+//! The decompressor for an NTFS stream whose attribute flags say **compressed**.
 //!
 //! A compressed `$DATA` is a packed sequence of **units** of at most
 //! [`UNIT_SIZE`] bytes, and nothing is carried across a unit boundary: a unit
@@ -158,8 +156,7 @@ const CHAIN: usize = 32;
 /// **squeezed** payload when squeezing made the chunk smaller, and otherwise
 /// the literal shape, which is a header and the bytes themselves.  That is why
 /// a stream this driver writes is never larger than the plain bytes plus two
-/// bytes a chunk ([RFC
-/// 0015](../../docs/rfcs/0015-compress-an-ntfs-stream-on-write.md)).
+/// bytes a chunk.
 ///
 /// The matcher is greedy: at each position the longest match inside the
 /// distance the current output can address, and a literal when there is none
@@ -402,7 +399,7 @@ mod tests {
 
     #[test]
     fn a_chunk_never_costs_more_than_its_bytes_and_a_header() {
-        // The format's own ceiling, and the promise RFC 0015 makes: the literal
+        // The format's own ceiling: the literal
         // shape is always available, so a chunk that squeezing did not help is
         // written as itself.
         let noisy: Vec<u8> = {

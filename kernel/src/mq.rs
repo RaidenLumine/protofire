@@ -24,7 +24,7 @@
 //!
 //! `MqNotify` registers a process and a signal, and a send that moves the
 //! queue from **empty** to not-empty queues that signal for that process.
-//! This is the question `docs/rfcs/0004` left open, answered here: the
+//! Answered directly in the queue: the
 //! registration lives **in the queue**, not in the fan-out table, because a
 //! queue's notification is one per queue and its subscriber is a process
 //! that is not parked on anything.  The fan-out table wakes tasks parked on

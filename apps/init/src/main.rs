@@ -1680,8 +1680,7 @@ pub extern "C" fn _start() -> ! {
     // The other order is the one the design chose to survive, a detach that
     // finds the region marked, and both have to free exactly once.  This one
     // is the order the boot exercises because it is the shorter path; a
-    // region marked while attached leaks its frames until the last detach,
-    // which is what `docs/rfcs/0001` says it does.
+    // region marked while attached holds its frames until the last detach.
     insist(sys_shm_remove(region));
     user_abi::sys_write_debug(b"protofire: shared region crossed\n");
 
@@ -1693,7 +1692,7 @@ pub extern "C" fn _start() -> ! {
     // words, three processes: two wait on the first word and one on the second.
     // A wake of one on the first word must release exactly one of its two, and
     // the second word's waiter must still be parked afterwards; a broadcast
-    // would release all three, which is the defect the RFC names.
+    // would release all three, which is the defect this guards against.
     //
     // The words live in a region this process made, so all three children see
     // one physical byte each rather than a copy: a futex keyed on a virtual
@@ -2538,8 +2537,7 @@ pub extern "C" fn _start() -> ! {
 
     // The service handle, opened by name and driven from ring 3.
     //
-    // The clock is the boot's own service, and this is the chain RFC 0005
-    // names: the open answers a descriptor because the table's lookup found
+    // The clock is the boot's own service, and this is the full chain: the open answers a descriptor because the table's lookup found
     // the name, the submit's two words are the request's own and its answer
     // is the completion's value, and the two readings are compared because
     // two readings of one counter are readings and not constants.
@@ -2590,12 +2588,12 @@ pub extern "C" fn _start() -> ! {
     }
     user_abi::sys_write_debug(b"protofire: a handle gave its service away\n");
 
-    // The device, and the bytes its request carries.  RFC 0006's slice, and
+    // The device, and the bytes its request carries:
     // the first transfer a program drives through a service handle that is
     // not the clock's: the boot's own block device, under the name `block`,
     // read through two handles over one service.  The bytes travel in
     // kernel memory the kernel owns, and this program sees them only after
-    // the copy-back, which is the discipline the RFC states; what this
+    // the copy-back; what this
     // program asserts is the part it can see -- sector 0 is the volume's
     // own superblock, its first bytes spell the format's magic, and two
     // reads of it through two handles agree, because one device answering
@@ -2641,7 +2639,7 @@ pub extern "C" fn _start() -> ! {
     user_abi::sys_write_debug(b"protofire: a block read answered 512\n");
     user_abi::sys_write_debug(b"protofire: the two block reads agree\n");
 
-    // RFC 0008's narrowing, and the two facts a grant must have: a handle
+    // Handle narrowing, and the two facts a grant must have: a handle
     // narrowed to `READ` still reads, and a donor cannot grant a right it does
     // not hold.  The receiver here is forked first, so the handle it gets is
     // the one this process granted, at a mask the donor chose.

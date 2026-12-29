@@ -1,7 +1,7 @@
 //! fs/src/erofs/tests.rs
 //!
 //! Regression tests for the EROFS driver.
-//! End-to-end tests for the EROFS reader and RFC 0009's write path, over a
+//! End-to-end tests for the EROFS reader and the write path, over a
 //! fixture both halves are driven through.
 //!
 //! Test image layout (4096-byte logical blocks, superblock at byte 1024):
@@ -362,7 +362,7 @@ mod tests {
     }
 }
 
-// RFC 0009's write path, driven over the same fixture the reader's tests use:
+// The write path, driven over the same fixture the reader's tests use:
 // the writer is exercised over the bytes the reader is.
 
 mod write_tests {

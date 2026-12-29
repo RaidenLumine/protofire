@@ -23,9 +23,7 @@ use super::NtfsFs;
 
 impl NtfsFs {
     /// Read the index allocation block a virtual cluster number names.
-    /// Read a stream the volume **compressed**, one LZNT1 unit at a time
-    /// ([RFC 0014](../../docs/rfcs/0014-read-the-ntfs-streams-lznt1-compressed.
-    /// md)).
+    /// Read a stream the volume **compressed**, one LZNT1 unit at a time.
     ///
     /// The units are independent, so a read needs only the units its range
     /// touches: the walk reads each unit's two-byte header, skips its payload
@@ -84,8 +82,7 @@ impl NtfsFs {
     }
 
     /// Punch a hole in a file: the range reads as zeros, and the clusters it
-    /// wholly covers go back to the volume
-    /// ([RFC 0016](../../docs/rfcs/0016-punch-a-hole-in-an-ntfs-file.md)).
+    /// wholly covers go back to the volume.
     ///
     /// The clusters the range only **partly** covers cannot go back, the bytes
     /// beside the range are the file's, so those are written as the zeros the
@@ -315,8 +312,7 @@ impl NtfsFs {
         Ok(())
     }
 
-    /// Write into a stream the volume **compressed**
-    /// ([RFC 0015](../../docs/rfcs/0015-compress-an-ntfs-stream-on-write.md)).
+    /// Write into a stream the volume **compressed**.
     ///
     /// A compressed stream is not a byte sequence a write can patch: a
     /// compression unit's stored bytes are as long as they came out, and what a

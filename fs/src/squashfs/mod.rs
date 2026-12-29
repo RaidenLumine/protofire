@@ -6,8 +6,7 @@
 //! lives in this module, because the roadmap promises no shared compression
 //! abstraction until a third user appears.
 //!
-//! The write path is RFC 0010's
-//! (`docs/rfcs/0010-let-squashfs-write-in-place-on-one-block-files.md`): a
+//! The write path is intentionally minimal: a
 //! write into the single uncompressed block a file already has, which changes
 //! no length and so moves nothing after the block.  A compressed block, a file
 //! of more than one block, a growth and every metadata mutation are refused,

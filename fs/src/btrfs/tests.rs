@@ -3,7 +3,7 @@
 //! Regression tests for the Btrfs driver.
 //! Host-side tests for the Btrfs reader and its named write: compressed
 //! extents, multi-device logical→physical translation, standard VFS
-//! operations, and RFC 0012's `write_unverified` with the checksum gap it
+//! operations, and `write_unverified` with the checksum gap it
 //! carries.
 
 use alloc::sync::Arc;
@@ -759,7 +759,7 @@ fn btrfs_multi_device_write_inherits_the_refusals() {
     let vol = open_multi_device_volume();
     let vnode = vol.lookup("/dev0.txt").expect("lookup");
 
-    // RFC 0015: `write` no longer refuses unconditionally.  What it refuses
+    // `write` no longer refuses unconditionally.  What it refuses
     // here is the shapes it cannot serve, and the fixture's file is 20 bytes
     // in a 4096-byte-sector volume, so a whole-sector write at 0 runs past the
     // extent's own bytes -- the growth this driver does not do.
@@ -778,7 +778,7 @@ fn btrfs_multi_device_write_inherits_the_refusals() {
     );
 }
 
-// RFC 0012's write path: an uncompressed extent, and the checksum it leaves
+// The unverified write path: an uncompressed extent, and the checksum it leaves
 // stale, which is why the call is named for the gap.
 
 mod write_tests {
@@ -825,7 +825,7 @@ mod write_tests {
     /// `write` serves the shapes this driver can serve and refuses the rest
     /// by the format's own rule, not by a blanket refusal.
     ///
-    /// RFC 0015's decision.  The fixture has no free space tree, so a write
+    /// The fixture has no free space tree, so a write
     /// that *would* be servable cannot commit here; what is asserted is the
     /// refusals `write` now inherits, which are the ones a caller can act on.
     /// The served half is
@@ -995,7 +995,7 @@ fn a_volume_mkfs_btrfs_wrote_is_read() {
     assert_eq!(node.read(0, &mut bytes).expect("read large"), large.len());
     assert_eq!(bytes, large, "the large file's bytes");
 
-    // RFC 0014's allocator reads block groups and the free space tree, and
+    // The allocator reads block groups and the free space tree, and
     // the two have to agree with each other and with the extent tree.  The
     // identity is `group length - sum of free lengths == used`, and it is
     // checked per group rather than once, because one group agreeing would be
@@ -1040,7 +1040,7 @@ fn a_volume_mkfs_btrfs_wrote_is_read() {
         "the measured volume has three block groups; this one reported {checked} with free space"
     );
 
-    // RFC 0014's decision half: the block it would choose has to be one the
+    // The allocator's decision half: the block it would choose has to be one the
     // volume actually has room for.  Three things are asserted, and the third
     // is the one that matters -- a block chosen inside the free space but also
     // named by an extent item is a block the volume is still using.
@@ -2117,7 +2117,7 @@ fn a_write_through_the_vnode_trait_passes_btrfs_check() {
     let second: Vec<u8> = (0..sector).map(|i| (i % 241) as u8).collect();
 
     // Through the trait, not through `write_file_verified`: the path a
-    // program takes is the path judged.  RFC 0015's whole point is that this
+    // program takes is the path judged.  This path
     // call used to answer `PermissionDenied`.
     let node = volume.lookup("/large.bin").expect("large.bin");
 
@@ -2188,8 +2188,7 @@ fn a_write_through_the_vnode_trait_passes_btrfs_check() {
 /// The volume this driver builds, judged by the same tool that judges
 /// `mkfs.btrfs`'s.
 ///
-/// [RFC 0016](../../../docs/rfcs/0016-let-btrfs-build-the-volume-it-boots.md)'s
-/// decision: a boot has no `mkfs.btrfs`, so the formatter writes the volume.
+/// A boot has no `mkfs.btrfs`, so the formatter writes the volume.
 /// Two judges, and neither alone is the contract.  `btrfs check --readonly`
 /// accepts the bytes the formatter wrote -- a leaf laid out wrong, a block
 /// group whose key names its used bytes instead of its length, or a node whose
@@ -2232,8 +2231,7 @@ fn a_volume_the_driver_builds_is_a_volume_btrfs_check_accepts() {
 /// The volume the driver builds takes a write, twice, and `btrfs check`
 /// accepts what is left.
 ///
-/// [RFC 0017](../../../docs/rfcs/
-/// 0017-let-the-volume-a-boot-builds-take-a-write.md)'s decision.
+/// A formatted boot volume that can take writes.
 /// `format_writable` differs from `format` in three measured ways: the file's
 /// extent is regular rather than inline, the checksum tree has an entry for its
 /// data, and the free space tree exists so a commit can choose a block.  The
@@ -2809,7 +2807,7 @@ fn build_bitmap_volume() -> Vec<u8> {
 /// First fit takes the lowest hole, and on a fragmented group that is the
 /// behaviour the allocator wants.
 ///
-/// RFC 0014 left "first fit, because the free list is short" as a question for
+/// "First fit, because the free list is short" was deferred for
 /// "a measured fragmented volume".  This is that measurement, as an assertion:
 /// three ranges of 2 KiB, 8 KiB and 1 KiB in address order, asking for 4 KiB.
 /// First fit answers the second range -- the **lowest that fits** -- and a
@@ -2879,7 +2877,7 @@ fn first_fit_takes_the_lowest_range_that_fits_and_leaves_the_large_ones() {
 
 // The device's free space, which no tree records
 //
-// RFC 0019 needs this before it can allocate a chunk: a chunk's bytes come
+// Needed before allocating a chunk: a chunk's bytes come
 // from the device, and where the device is free is `total_bytes` minus what
 // the `DEV_EXTENT` items cover.  The four cases below are the ones a correct
 // answer has to distinguish, and three of them are shapes a
@@ -2910,8 +2908,8 @@ fn a_device_gap_follows_the_last_chunk() {
 
 /// Two chunks with space between them: the hole is real and is found.
 ///
-/// This is the case `dev_item.bytes_used` cannot answer, and the reason RFC
-/// 0019 refuses to append past the highest extent: a volume whose middle chunk
+/// This is the case `dev_item.bytes_used` cannot answer, and the reason
+/// chunk allocation refuses to append past the highest extent: a volume whose middle chunk
 /// was freed has room a naive allocator would never see.
 #[test]
 fn a_device_gap_between_two_chunks_is_found() {
@@ -3041,7 +3039,7 @@ fn a_device_s_extents_sum_to_its_used_and_its_gap_is_the_rest() {
 
 // Planning a chunk allocation
 //
-// RFC 0019's planning half: what items a grown chunk records, computed without
+// Chunk allocation's planning half: what items a grown chunk records, computed without
 // touching a device.  The tests below are the four structures the measurement
 // named and the arithmetic that ties them to each other.
 
@@ -3639,7 +3637,7 @@ fn a_claim_over_two_groups_puts_each_block_in_its_own() {
 
 /// A volume the driver grows a chunk on is one `btrfs check` accepts.
 ///
-/// RFC 0019's whole claim, handed to the judge that did not write it.  The
+/// The chunk-growth claim, handed to the judge that did not write it.  The
 /// transaction moves five leaves -- the chunk tree's from a system group, the
 /// rest from a metadata group -- and four of them gain an item describing the
 /// new chunk.

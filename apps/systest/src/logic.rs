@@ -4,7 +4,7 @@
 //!
 //! The bare-metal program in `main.rs` makes the calls; this module decides
 //! how a case reports and when it has run too long.  The line forms are fixed
-//! by RFC 0032 and are the same words the load program speaks, so the host
+//! and are the same words the load program speaks, so the host
 //! matcher reads a system boot with no new vocabulary:
 //!
 //! ```text

@@ -360,7 +360,7 @@ fn the_image_geometry_is_what_the_tests_say() {
     assert_eq!(image.bytes.len(), IMAGE_SECTORS * SECTOR_SIZE);
 }
 
-// the write path (the order is RFC 0011's: data, length, space, record,
+// The write path (order: data, length, space, record,
 // directories, rename)
 
 use super::allocate;

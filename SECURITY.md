@@ -34,7 +34,7 @@ plans around it.
   the parent's permissions across with only the demotion changed, the
   copy-on-write resolver refuses a page that would become writable and
   executable, a shared-memory region locks out the opposite side of W^X across
-  all attaches for its lifetime (RFC 0054), and two segments sharing a page may
+  all attaches for its lifetime, and two segments sharing a page may
   not need both.  The count is measured at run time, not asserted:
   `writable_executable_pages` walks a space's table and a boot prints it on
   every fork.  In `kernel/src/loader.rs`, `kernel/src/address_space/` and
@@ -45,16 +45,16 @@ plans around it.
   opening the `block` service) require root (`uid == 0`).  Path mutators,
   extended attributes, `exec` and `spawn` check the caller's MAC label and mode
   bits on normalized paths.  Cross-process signals require root or matching uid
-  plus MAC `MAC_PERM_SIGNAL` (RFC 0052).  File descriptor operations enforce the
-  recorded rights mask, and a failed `SendHandle` restores the donor's mask
-  (RFC 0055).  In `kernel/src/process/`, `kernel/src/scheduler/core/wait.rs`
+  plus MAC `MAC_PERM_SIGNAL`.  File descriptor operations enforce the
+  recorded rights mask, and a failed `SendHandle` restores the donor's mask.
+  In `kernel/src/process/`, `kernel/src/scheduler/core/wait.rs`
   and `kernel/src/syscall/table/`.
 
 - **Copy-on-write isolation and kernel user writes.**  Threaded `Fork` is
   refused with `InvalidArgument`, spawning the first thread resolves any
   pending copy-on-write pages first, and kernel stores into user buffers
   preflight and resolve copy-on-write pages through `prepare_user_write` before
-  writing (RFC 0053).  In `kernel/src/address_space/`,
+  writing.  In `kernel/src/address_space/`,
   `kernel/src/scheduler/core/life.rs` and `kernel/src/process/mod.rs`.
 
 - **A default-refusing MAC policy.**  It labels subjects and objects, is asked

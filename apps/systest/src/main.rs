@@ -2,7 +2,7 @@
 //!
 //! A native program that runs named system-level scenarios and prints one
 //! verdict per case.  It is the first program a system-test boot execs, and it
-//! speaks the verdict vocabulary RFC 0032 defines so the host matcher reads it
+//! speaks the fixed per-case verdict vocabulary so the host matcher reads it
 //! with no new parser: one begin line, one terminal line and a summary count.
 //!
 //! ## Two suites, one program

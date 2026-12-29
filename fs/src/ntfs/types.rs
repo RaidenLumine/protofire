@@ -222,9 +222,7 @@ pub struct ParsedAttr {
     ///
     /// A reader has to ask before it reads: a compressed stream's runs name
     /// clusters that hold an LZNT1 bitstream, so reading them as bytes answers
-    /// a caller with something that looks like the file and is not.  See
-    /// [RFC 0013](../../docs/rfcs/
-    /// 0013-refuse-the-ntfs-streams-this-driver-cannot-read.md).
+    /// a caller with something that looks like the file and is not.
     pub flags: u16,
     /// The attribute's name, when it has one.
     pub name: Option<String>,

@@ -9,14 +9,14 @@
 //! different failure from one that answered wrong, and a wall of log text
 //! does not tell a reader which.
 //!
-//! The vocabulary is fixed in RFC 0032.  A case writes one begin line and
+//! The vocabulary is fixed across the suite.  A case writes one begin line and
 //! exactly one terminal line (pass, or fail with a reason token), each in a
 //! single debug write so another task cannot interleave a verdict.  After all
 //! cases terminate the program writes one summary line with the count that
 //! ran and the count it expected.  This module reads those lines and gives
 //! every named case a verdict before it reports a failure.
 //!
-//! The load writes one CPU count line as well (RFC 0034).  The host compares
+//! The load writes one CPU count line as well.  The host compares
 //! it with the CPUs it started, so a kernel that came up with fewer cannot
 //! pass on case verdicts alone.
 
@@ -300,7 +300,7 @@ mod tests {
         }
     }
 
-    /// The mutation the RFC asks for: take one terminal line out of an
+    /// Mutation test: take one terminal line out of an
     /// otherwise complete log and show the check failing with that case named.
     #[test]
     fn removing_one_terminal_from_a_complete_log_is_detected() {
@@ -328,7 +328,7 @@ mod tests {
         );
     }
 
-    /// The mutation the RFC asks for: a guest that reports fewer CPUs than
+    /// Mutation test: a guest that reports fewer CPUs than
     /// the host started must not pass on its case verdicts.
     #[test]
     fn a_wrong_cpu_count_names_both_numbers() {

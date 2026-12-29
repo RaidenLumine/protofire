@@ -437,7 +437,7 @@ impl Scheduler {
         };
         // Resolve the handler before modifying any register in `frame`: if a
         // handler was revoked between send and delivery, drop the stale
-        // delivery without corrupting registers (RFC 0052).
+        // delivery without corrupting registers.
         let Some(handler) = signals.handler_for(delivery.signal) else {
             return false;
         };

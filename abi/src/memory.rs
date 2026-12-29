@@ -65,8 +65,7 @@ pub const MAP_MAX_BYTES: usize = 64 * 1024 * 1024;
 // Shared memory, as `ShmGet`, `ShmAt`, `ShmDt` and `ShmCtl` take it.
 //
 // The four numbers are frozen in the syscall range and were served by nothing
-// before this.  `docs/rfcs/0001-name-a-memory-region-two-processes-both-map.md`
-// is the decision behind the values below; this is only the wire.
+// before this.  This module defines the wire layout for those calls;
 //
 // The constants keep Unix's values rather than inventing fresh ones, for the
 // reason `PROT_READ` does: a program and a person both already know what

@@ -119,7 +119,7 @@ impl NtfsFs {
         // A **compressed** (or encrypted) index is the same flag a file's
         // `$DATA` carries, and what its runs hold is not index blocks: it is
         // an LZNT1 stream, so a reader that followed them would answer with
-        // blocks that are not there.  RFC 0013 named the question and left it;
+        // blocks that are not there.  That case was originally left open;
         // the answer is the stream's own, refuse it, rather than misread it.
         refuse_a_stream_this_driver_cannot_read(allocation)?;
         let mut block = alloc::vec![0u8; info.index_block_size as usize];

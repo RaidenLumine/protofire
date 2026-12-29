@@ -75,7 +75,7 @@ pub(crate) fn serve_app(
     }
     if number == SyscallNumber::SetDiagnosticQuiet as usize {
         // `SetDiagnosticQuiet(flag)`: the calling program's own per-call
-        // lines, which it turns off when it is a person's terminal (RFC 0040).
+        // lines, which it turns off when it is a person's terminal.
         // A pid past the mask is refused rather than aliased.
         return Some(
             if crate::scheduler::set_diagnostics_quiet(call.arguments[0] != 0) {

@@ -16,7 +16,7 @@
 //!
 //! `apps/shell` keeps the line editor's byte source, the serial and console
 //! terminal, the `user_abi` implementation of [`sys::Sys`], the `brk` heap and
-//! the read-eval-print loop.  The crate boundary is the one RFC 0039 drew: the
+//! the read-eval-print loop.  The crate boundary separates the reusable core from the binary: the
 //! core is what a host can test, the binary is what a boot can run.
 
 #![no_std]

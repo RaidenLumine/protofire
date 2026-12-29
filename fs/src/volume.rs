@@ -35,9 +35,7 @@
 //! for a reason the format's driver states.  One function that did both would
 //! answer one error for two failures.
 //!
-//! It does not mount.  Where a volume goes is
-//! [RFC 0020](../../docs/rfcs/
-//! 0020-mount-a-volume-the-machine-found-after-it-booted.md)'s question, and
+//! It does not mount.  Where a volume goes is the caller's decision, and
 //! the answer belongs to the kernel, which is the only layer that
 //! knows the device and the namespace at the same time.
 

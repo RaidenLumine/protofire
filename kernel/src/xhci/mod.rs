@@ -922,7 +922,7 @@ pub fn xhci_poll() -> bool {
     let mut lock = XHCI_CONTROLLER.lock();
     if let Some(guard) = lock.as_deref_mut() {
         // The interrupt arriving while the rings are held is the case this
-        // drain exists for (RFC 0021): the handler acknowledges the
+        // drain exists for: the handler acknowledges the
         // interrupter, cannot take the lock, and leaves the events to here.
         // No boot forces that by itself -- it needs a transfer in flight at the
         // moment a report is posted -- so a `xhci_contention` build stands in

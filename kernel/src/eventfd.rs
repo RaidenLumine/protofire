@@ -11,7 +11,7 @@
 //!
 //! ## Why it is the first object with a key
 //!
-//! RFC 0003 decided that a kernel object a task waits on has a `WaitKey`, and
+//! Every kernel object a task waits on has a `WaitKey`, and
 //! this is the smallest object that can have one: no buffer, no two ends, no
 //! peer.  If the key works here it works for a pipe, a socket and whatever
 //! comes next, and there is nothing else here for a defect to hide behind.

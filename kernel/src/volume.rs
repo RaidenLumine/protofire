@@ -56,7 +56,7 @@ const BTRFS_LABEL: &str = "protofire-btrfs";
 /// The bytes the boot's Btrfs volume is **built** with, and what it expects
 /// after the write.
 ///
-/// A whole sector, because a checksum covers a whole sector and RFC 0015's
+/// A whole sector, because a checksum covers a whole sector and Btrfs's
 /// write refuses a ragged one.  The pattern is a function of the index, so the
 /// expected bytes are the same constant the formatter was handed.
 const BTRFS_CONTENT: &[u8; 4096] = &BTRFS_PATTERN;
@@ -668,8 +668,7 @@ fn open_volume(device: alloc::sync::Arc<dyn block::QueuedBlockDevice>) -> fs::py
 
 /// Build a Btrfs volume, mount it, and read a file back through the table.
 ///
-/// The volume is **built**, not shipped: [RFC
-/// 0016](../../docs/rfcs/0016-let-btrfs-build-the-volume-it-boots.md) makes a
+/// The volume is **built**, not shipped: the formatter makes a
 /// boot construct the Btrfs volume the way it constructs the PyroFS one, and
 /// the formatter is the half that lets it.  Three uuids are derived from the
 /// label rather than drawn: this crate has no entropy source at this point in
@@ -753,7 +752,7 @@ fn btrfs_uuids() -> ([u8; 16], [u8; 16], [u8; 16]) {
 /// formatter's, which says the mount resolves and the read works, and the
 /// bytes **after** the write are the pattern the boot wrote, which says a
 /// `write` reached the VFS, the checksum tree, the free space tree and the
-/// superblock -- the path RFC 0015 serves and RFC 0017 made reachable from a
+/// superblock -- the writable path reachable from a
 /// boot.
 ///
 /// The write goes through `VNode::write`, which is the call a program makes;

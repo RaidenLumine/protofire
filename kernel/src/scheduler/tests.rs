@@ -1350,7 +1350,7 @@ fn a_pipe_key_is_issued_once_and_never_reused() {
 
 /// A keyed wake and a broadcast do not reach each other's waiters.
 ///
-/// RFC 0003 asserts this for the object key, where RFC 0002 asserted it for the
+/// This asserts for the object key what the futex tests assert for the
 /// futex key.  The descriptor paths will use the object key, so this is the
 /// direction the boot exercise depends on.
 #[test]
@@ -1624,7 +1624,7 @@ fn a_child_carries_its_parent_s_affinity() {
 
 /// A process with one thread has one identity, and a spawned thread has two.
 ///
-/// The rule RFC 0018 turns on, and the one every existing caller depends on:
+/// The threading rule every existing caller depends on:
 /// `identify` gives the thread id equal to the pid, so a program that never
 /// spawns sees exactly the numbers it saw before threads existed.  A spawned
 /// thread keeps the **process's** pid and takes a number of its own, which is
@@ -1738,7 +1738,7 @@ fn a_signal_reaches_the_process_not_whichever_thread_is_first() {
     );
 }
 
-/// RFC 0052: a revoked handler leaves the frame untouched, nested deliveries
+/// A revoked handler leaves the frame untouched, nested deliveries
 /// stack contexts, and a handled signal wakes `Waiting` and `Sleeping` tasks.
 #[test]
 fn rfc_0052_process_signals_revoked_nested_and_wake_states() {

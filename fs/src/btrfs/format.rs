@@ -13,8 +13,7 @@
 //! boot that mounts Btrfs has to build the volume it mounts, the way the
 //! PyroFS volume is built, and this module is that half.
 //!
-//! [RFC 0016](../../../docs/rfcs/0016-let-btrfs-build-the-volume-it-boots.md)
-//! is the decision.
+//! The formatter writes the volume a boot mounts (see `btrfs/mod.rs`).
 //!
 //! ## The shape it writes, and why this shape
 //!
@@ -34,7 +33,7 @@
 //!   the format's rule and not this module's;
 //! - **no free space tree.**  Measured: a volume built with `-O
 //!   ^free-space-tree` opens and reads through this driver and `btrfs check`
-//!   accepts it.  The tree RFC 0014's allocator reads is the one thing a
+//!   accepts it.  The free space tree the allocator reads is the one thing a
 //!   *write* needs and a *read* does not, so a mounted volume built here can be
 //!   read and cannot be committed to.  That is stated in
 //!   [`BtrfsVolume::format`](super::BtrfsVolume::format)'s own documentation
@@ -184,15 +183,13 @@ pub fn format_with(
 
 /// Fill `buf` with a filesystem holding `files` whose bytes are a **regular
 /// extent**, with the checksum entry that names it and the free space tree
-/// RFC 0014's allocator reads.
+/// the allocator reads.
 ///
 /// This is the shape a boot mounts.  The read-only
 /// [`format_with`] is enough for a volume something reads; a volume something
 /// writes needs a file whose extent a write can land in (an inline extent is
 /// refused by the format's own rule), a checksum entry for its data, and the
-/// free space tree that says where a new block can go.  [RFC
-/// 0017](../../../docs/rfcs/0017-let-the-volume-a-boot-builds-take-a-write.md)
-/// is the decision.
+/// free space tree that says where a new block can go.
 pub fn format_writable(
     buf: &mut [u8],
     fsid: [u8; 16],
@@ -870,7 +867,7 @@ fn dev_tree_items(total: u64, chunk_uuid: [u8; 16]) -> Vec<LeafItem> {
 /// and its 8-byte payload is `{extent_count: u32, flags: u32}`;
 /// `FREE_SPACE_EXTENT`'s key is the range's start and length, and its payload
 /// is empty.  The extents listed here are what each chunk has left after the
-/// trees and the data extent, which is what RFC 0014's allocator reads before
+/// trees and the data extent, which is what the allocator reads before
 /// it claims anything.
 fn free_space_items(layout: &Layout) -> Vec<LeafItem> {
     let system_used = SECTOR_SIZE; // the chunk tree's one node
@@ -916,7 +913,7 @@ fn free_space_extent(start: u64, length: u64) -> LeafItem {
 ///
 /// Measured: objectid is `EXTENT_CSUM_OBJECTID` (`-10`), the key offset is
 /// the data extent's logical address, and the payload is one little-endian
-/// CRC32C per 4 KiB sector.  RFC 0013's update rewrites exactly these entries
+/// CRC32C per 4 KiB sector.  The checksum update rewrites exactly these entries
 /// when a write lands, so a volume without them is one a scrub reports on.
 fn csum_items(layout: &Layout, data: &[u8]) -> Vec<LeafItem> {
     if layout.data_len == 0 {
@@ -975,7 +972,7 @@ fn fs_tree_items(
     match extent {
         // A regular extent: the file's bytes live at an address of their own,
         // which is what a write can land in.  An inline extent keeps them in
-        // this leaf, and RFC 0012's write refuses it for exactly that reason.
+        // this leaf, and the write path refuses it for exactly that reason.
         Some(layout) => items.push(regular_extent(
             FILE_INO,
             layout,

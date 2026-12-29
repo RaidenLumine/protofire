@@ -3,7 +3,7 @@
 #
 # NOTE: The root list holds rules that apply everywhere.  A directory that
 # writes an artifact of its own may carry a `.gitignore` for that artifact,
-# but it must not copy a root rule or add a negation.  RFC 0023 records why.
+# but it must not copy a root rule or add a negation.
 # `scripts/check-repo-integrity.sh` checks that a nested rule is local.
 #
 # NOTE: Run 'git ls-files -i -c --exclude-per-directory=.gitignore' after changing

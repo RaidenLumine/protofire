@@ -3,7 +3,7 @@
 //! Signals and faults: sending one, waiting for one, the mask, the handler a
 //! program installs for its own faults, and the return from one.
 //!
-//! The decoder and executor pair RFC 0047 uses: the decoder validates the
+//! The decoder and executor pair: the decoder validates the
 //! words against the caller's memory view, and the executor runs the request
 //! against an explicit execution context.
 

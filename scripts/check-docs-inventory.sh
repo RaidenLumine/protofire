@@ -6,7 +6,7 @@
 #
 # `docs/tree.md` is the human map of the tree. Issue 4 found it saying five
 # drivers and twelve libs when both shelves held thirteen, and fixing the
-# sentence did not make the next drift impossible. RFC 0027 adds a table the
+# sentence did not make the next drift impossible. This gate reads the table
 # gate can read, and this script compares each row with the `Cargo.toml`
 # files under that shelf.
 #

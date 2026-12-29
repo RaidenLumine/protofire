@@ -6,7 +6,7 @@
 //! **Two services, and the second is a device.**  The clock shows the table
 //! working end to end; the block device, over the same object the volume
 //! mounts on, is the first service that carries bytes and the first that can
-//! finish later than the call that asked.  RFC 0006 is the decision both
+//! finish later than the call that asked.  The service trait governs both
 //! follow, and the table is still boot-written and frozen: what exists is
 //! one file a reader can read.
 //!

@@ -30,7 +30,7 @@
 # has no feature gates, and 1.100 is the first stable release with the never
 # type `!` available in type position. A gate that followed a moving channel
 # would change its clippy set without a commit; this pin, like the old
-# date-pinned nightly, can be reproduced later. RFC 0035 records the move.
+# date-pinned nightly, can be reproduced later.
 
 [toolchain]
 channel = "1.100.0"

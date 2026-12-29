@@ -305,9 +305,7 @@ pub(crate) enum Descriptor {
     /// way a pipe's end re-owns.  The name is the table's own `&'static str`,
     /// carried for the log a submit or a close prints.
     ///
-    /// [`docs/rfcs/0005`](../../../../docs/rfcs/
-    /// 0005-let-a-program-give-a-handle-to-another-process.md) is the decision;
-    /// the submit is the route through [`async_io::Service`], and the kernel
+    /// The submit is the route through [`async_io::Service`], and the kernel
     /// checks the holder and nothing else about what the service is asked.
     Service {
         service: crate::service::table::Shared,
@@ -490,7 +488,7 @@ pub struct SyscallTable {
     /// The rights each descriptor carries, one word beside each slot.
     ///
     /// A parallel array for the reason `descriptor_flags` gives, and the
-    /// reason RFC 0008 states: a field on [`Descriptor`] would be repeated in
+    /// Same reason: a field on [`Descriptor`] would be repeated in
     /// nineteen variants and would say nothing about the one it sits on.  What
     /// the mask means per variant is [`default_rights`]'s to state, and it is
     /// narrowed only by a transfer -- a `Dup` and a fork copy it.
@@ -682,7 +680,7 @@ pub(crate) fn rights_of(descriptor: usize, caller: Option<u32>) -> Option<u32> {
 /// Install a descriptor with `owner` as its holder and `rights` as its mask.
 ///
 /// `ReceiveHandle`'s install, and the difference from [`insert_unowned`] is
-/// the whole of RFC 0008: the recipient never opened the object, so the mask
+/// the whole point of handle rights: the recipient never opened the object, so the mask
 /// the donor granted is what the handle carries rather than what the variant
 /// would default to.
 #[cfg(target_os = "none")]
@@ -932,7 +930,7 @@ pub fn attach_epoll(epoll: Arc<crate::epoll::Epoll>, owner: u32) -> Option<usize
 /// whose readiness never changes, of which this table has one, the file:
 /// the scan answers it at once and no park is ever reached through it, so
 /// it may be waited on with nothing to register.  `Err` is the refusal
-/// RFC 0004 states: a descriptor whose readiness varies but whose wake
+/// the wake-fanout rule: a descriptor whose readiness varies but whose wake
 /// names nothing could park an instance for ever, and what cannot wake a
 /// parked waiter may not be waited on.
 pub fn interest_key_at(

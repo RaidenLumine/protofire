@@ -82,7 +82,7 @@ pub(crate) fn serve_power(
         // No architecture here sets a frequency, none reads a temperature, and
         // this tree has no package manager.  Each success would tell a caller
         // something happened that did not.  The two service calls are refused
-        // in `service`, where their table is, and RFC 0005 is the reason.
+        // in `service`, where their table is.
         return Some(CallOutcome::Return(abi::syscall::encode_error(
             Error::NotImplemented,
         )));

@@ -433,7 +433,7 @@ pub const SYS_LIST_PROCESS_FAULTS: usize = SyscallNumber::ListProcessFaults as u
 /// `KernelLog`, the lines the kernel has printed, read at an offset.
 ///
 /// A zero length asks how much there is: the probe exists so that an empty
-/// log and no log at all cannot read alike.  RFC 0007 is the decision.
+/// log and no log at all cannot read alike.
 pub const SYS_KERNEL_LOG: usize = SyscallNumber::KernelLog as usize;
 /// `GetUid`, the running process's user id.
 pub const SYS_GET_UID: usize = SyscallNumber::GetUid as usize;
@@ -845,7 +845,7 @@ pub fn sys_write_console(bytes: &[u8]) -> usize {
 ///
 /// The console is the kernel's log; a shell that turned the boot's evidence
 /// off for the whole machine would be silencing `init`'s checks, so the call
-/// is per pid and the shell turns it on for itself (RFC 0040).
+/// is per pid and the shell turns it on for itself.
 #[cfg(target_os = "none")]
 pub fn sys_set_diagnostic_quiet(flag: bool) -> usize {
     syscall6(SYS_SET_DIAGNOSTIC_QUIET, usize::from(flag), 0, 0, 0, 0, 0)
@@ -1638,7 +1638,7 @@ pub fn sys_send_handle(descriptor: usize, peer: usize) -> usize {
 /// `send_handle(descriptor, peer, rights)`: the handle moves, narrowed to the
 /// rights the donor grants.
 ///
-/// The third word is RFC 0008's mask, and it must be inside what the donor
+/// The third word is the rights mask, and it must be inside what the donor
 /// holds: a grant outside its own rights is refused and the handle stays
 /// where it was.  `sys_send_handle` is the whole-handle spelling, which is
 /// what a donor that means "all of it" says.

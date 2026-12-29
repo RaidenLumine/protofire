@@ -4,13 +4,10 @@
 //!
 //! ## What this module is for
 //!
-//! [`docs/rfcs/0003`](../docs/rfcs/0003-name-the-object-a-waiter-waits-on.md)
-//! gave every waitable object a `WaitKey`, and the wake that fires names the
+//! Every waitable object carries a `WaitKey`, and the wake that fires names the
 //! object.  An `epoll_wait` parks on **many** objects at once, so the
-//! instance parks on its **own** key, and what is missing is the step in
-//! between: an object's wake has to reach every instance that registered for
-//! it.  `docs/rfcs/0004-fan-a-wake-out-to-registered-waiters.md` decides
-//! that step, and this module is it.
+//! instance parks on its **own** key, and what this module supplies is the step
+//! in between: an object's wake reaches every instance registered for it.
 //!
 //! ## The two halves
 //!
@@ -320,7 +317,7 @@ pub fn notify(object: WaitKey) -> usize {
 
 /// An object is gone: wake its instances once, and take its rows back.
 ///
-/// This is RFC 0003's rule at the close of a registered object, the wake
+/// This is the rule at the close of a registered object: the wake
 /// that means **gone**: the instances re-scan, find the descriptor answered
 /// `POLL_ERR`, and drop the interest entry themselves, because a descriptor
 /// number a later open reuses is a stranger and must not inherit a

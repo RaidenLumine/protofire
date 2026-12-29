@@ -1491,7 +1491,7 @@ fn open_as(table: &mut SyscallTable, path: &str, flags: usize, pid: u32) -> Resu
 
 /// A number is a process's, so two processes may both call theirs zero.
 ///
-/// RFC 0022 moved the meaning out of the slot and into a per-pid table.  A
+/// Meaning moved out of the slot and into a per-pid table.  A
 /// number that is not in this caller's table names nothing to it, which is
 /// the same refusal the owner check gave without letting a caller learn
 /// whose slot it probed.
@@ -1569,7 +1569,7 @@ fn a_caller_with_no_pid_is_allowed() {
 ///
 /// The inheritance `fork` promises.  The copy is at the parent's number, so
 /// the child can close what it does not need without reaching the parent's
-/// slot, which is the defect RFC 0022 closes.
+/// slot, which is the defect per-pid numbering closes.
 #[test]
 fn a_child_inherits_its_parents_descriptors_as_its_own() {
     let mut table = mounted();
@@ -4074,7 +4074,7 @@ fn poll_refuses_a_bad_array() {
     );
 }
 
-/// The rights mask RFC 0008 gives a handle: what a variant starts with, what
+/// The rights mask a handle carries: what a variant starts with, what
 /// a duplicate copies, what a move can narrow, and what `allows` decides.
 mod rights_tests {
     use alloc::sync::Arc;

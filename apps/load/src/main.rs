@@ -1,9 +1,9 @@
 //! apps/load/src/main.rs
 //!
 //! A native program that puts a bounded, concurrent load on the kernel and
-//! prints one verdict per named case.  It is the load shape RFC 0031 takes
+//! prints one verdict per named case.  It takes the load shape
 //! from the contest's BuildStorm without its toolchain, and it speaks the
-//! verdict vocabulary RFC 0032 defines.  Every call is a native one through
+//! fixed verdict vocabulary.  Every call is a native one through
 //! `user_abi`: no Linux number, no errno, no dynamic loader.
 //!
 //! The program is the first one a load boot execs.  The four cases contend
@@ -543,7 +543,7 @@ fn dispatch(name: &str) -> fn(logic::Budget) -> Result<(), logic::Reason> {
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
     let mut buffer = [0u8; 128];
-    // RFC 0034: the host compares this with the CPUs it started before it
+    // The host compares this with the CPUs it started before it
     // trusts any of the case verdicts below.
     let n = logic::cpus_line(&mut buffer, online_cpus());
     emit(&mut buffer, n);

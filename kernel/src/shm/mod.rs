@@ -21,11 +21,10 @@
 //! The protocol is `memory::FrameAllocator`'s and is the same one `fork` uses,
 //! which is why this file is small: the mechanism existed and the name did not.
 //!
-//! ## The decision this implements
+//! ## Key design properties
 //!
-//! `docs/rfcs/0001-name-a-memory-region-two-processes-both-map.md`.  The parts
-//! worth restating here, because they are the ones a reader of this file will
-//! ask about:
+//! The parts worth restating here, because they are the ones a reader of this
+//! file will ask about:
 //!
 //! - a key is an authority and there is no other: two processes that choose one
 //!   number share memory, and nothing asks who made it;

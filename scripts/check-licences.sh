@@ -4,7 +4,7 @@
 #
 # ## The rule this enforces
 #
-# RFC 0025 made prose CC BY-SA 4.0 and source Apache-2.0. Its own proof said a
+# Prose is CC BY-SA 4.0 and source is Apache-2.0. The proof that a
 # search of six declarations finds only the current choice, but no gate read
 # them: `check-docs.sh` resolves paths and says nothing about the text at that
 # path. This script is that search, made mechanical.

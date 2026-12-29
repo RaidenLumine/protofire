@@ -2276,7 +2276,7 @@ pub fn signal_return(_frame: &mut arch::Context, _resume: usize) -> bool {
 
 /// Whether `ancestor` started `descendant`, directly or through more forks.
 ///
-/// The descriptor table's ancestor rule used this until RFC 0022 gave each
+/// The descriptor table's ancestor rule used this until each
 /// process its own number-to-slot table; the walk remains a fact a caller of
 /// the scheduler can ask for.
 pub fn is_ancestor_of(ancestor: u32, descendant: u32) -> bool {
@@ -2287,7 +2287,7 @@ pub fn is_ancestor_of(ancestor: u32, descendant: u32) -> bool {
     })
 }
 
-/// Which programs turned their own per-call diagnostics off (RFC 0040).
+/// Which programs turned their own per-call diagnostics off.
 ///
 /// One bit per pid, and a pid past the mask is answered `false` rather than
 /// aliased onto another program's bit: a wrong answer here would silence

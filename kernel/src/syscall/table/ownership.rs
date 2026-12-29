@@ -36,7 +36,7 @@ impl SyscallTable {
 
     /// The slot `number` names to this caller, or the error to answer with.
     ///
-    /// RFC 0022 makes a number a process's: the caller's table is the only
+    /// A descriptor number belongs to a process: the caller's table is the only
     /// route from a number to a slot, and a child's copy sits at the number
     /// its parent held.  There is no ancestor rule to reach through, because
     /// a number that is not in this caller's table names nothing to it.

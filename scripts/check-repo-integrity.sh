@@ -24,7 +24,7 @@
 # that already fires, and each copy is a file someone has to keep in step.
 #
 # A second `.gitignore` is now allowed only for an artifact written in that
-# directory alone; RFC 0023 records why.  A root pattern copied into one is
+# directory alone.  A root pattern copied into one is
 # still drift, so the third check refuses it.  cargo writes one `target/` at
 # the root, and that rule belongs here.
 #
@@ -127,7 +127,7 @@ fi
 # A nested list may add a rule for an artifact its directory writes, but it
 # may not repeat a root rule or override one with a negation.  The question
 # is asked with a root-only git view, so the nested file being inspected
-# cannot answer for itself.  RFC 0023 records the decision and its reason.
+# cannot answer for itself.
 "$GIT" ls-files | python3 - "$work" "$GIT" <<'PY'
 import os
 import re
@@ -208,7 +208,6 @@ if problems:
         "Delete a root rule here; keep only patterns the root list does not apply.",
         file=sys.stderr,
     )
-    print("See RFC 0023 for the decision.", file=sys.stderr)
     sys.exit(1)
 PY
 

@@ -9,7 +9,7 @@
 //! gone, whichever comes first.  Nothing here reads a clock or writes a line;
 //! those are handed in, so a host test can drive every verdict path.
 //!
-//! The line forms are fixed by RFC 0032:
+//! The line forms are fixed across the suite:
 //!
 //! ```text
 //! protofire: case <name> begin

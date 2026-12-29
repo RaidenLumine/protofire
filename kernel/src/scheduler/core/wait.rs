@@ -416,7 +416,7 @@ impl Scheduler {
             return Ok(());
         }
         // Signals belong to the process record keyed by `pid`, reachable as
-        // long as any thread of the process is unfinished (RFC 0052).
+        // long as any thread of the process is unfinished.
         let (target_uid, unblocked) = {
             let mut found_uid = None;
             let mut unblocked = false;

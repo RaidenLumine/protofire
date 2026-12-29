@@ -18,8 +18,7 @@ Two layers are named, and both exist now:
 - **A registry**: a name a caller asks for, and a handle it submits through.
   `kernel/src/service/table.rs` is the table; `ServiceOpen` returns a handle,
   `ServiceSubmit` and `ServiceSubmitBytes` submit through it, and `SendHandle`
-  and `ReceiveHandle` move one between processes under a rights mask (RFC 0005
-  and RFC 0008).
+  and `ReceiveHandle` move one between processes under a rights mask.
 - **A device or a process behind the trait**: `kernel/src/service/block.rs`
   wraps the same `Arc<dyn QueuedBlockDevice>` the volume mounts on, so the
   boot's own disk answers through `Service` as well as through the typed
@@ -31,8 +30,8 @@ and past them the task parks on the service's own key until the tick's poll
 produces the completion; the boot's park line names the path when the device
 defers, and the host tests drive a pending ticket without a machine.
 
-**The poll driver is answered, and the answer is the tick.**  RFC 0005 left
-where a pending service's poll runs open, naming the tick as the first
+**The poll driver is answered, and the answer is the tick.**  The question of
+where a pending service's poll runs was originally left open, naming the tick as the first
 candidate to measure; the kernel measured it -- `service::poll_all` is the
 tick's poller and the idle loop's -- and `async_io::driver::Poller` is the same
 walk as a layer-2 value a host test drives.  A pass polls each installed
@@ -41,7 +40,7 @@ a second pass is worth making.
 
 What the tick's poll still is not is a **scheduler**: a service that completes
 on its own interrupt would want its handler to poll it rather than to wait for
-the next tick.  That is a per-driver placement, which is what RFC 0005 says the
+the next tick.  That is a per-driver placement, which is what the design says the
 answer is, and the driver that needs it is the one that would decide it.
 Nothing in the table has an interrupt of its own yet.
 

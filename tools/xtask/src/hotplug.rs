@@ -31,7 +31,7 @@
 //! enumerated again, and the geometry probe runs for the new device, so it is
 //! recorded again.
 //!
-//! Proves, since RFC 0020: the volume on the stick is **identified**, mounted
+//! Proves that the volume on the stick is **identified**, mounted
 //! at `/dev/media/0`, and read back through the mount table -- the file is one
 //! `mcopy` put there, so the bytes are ones this tree never wrote.  Proves the
 //! mount goes with the slot **before** the block-device row does, which is the

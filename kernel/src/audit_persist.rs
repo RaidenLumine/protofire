@@ -1,7 +1,7 @@
 //! kernel/src/audit_persist.rs
 //!
 //! The audit ring's second half: records reach a file on a mounted
-//! filesystem.  RFC 0021 is the decision this implements.
+//! filesystem.
 //!
 //! ## Why this lives in `kernel`
 //!
@@ -39,7 +39,7 @@ use fs::MountTable;
 #[cfg(any(target_os = "none", test))]
 use fs::NodeKind;
 
-/// The log's path, fixed by RFC 0021.
+/// The log's path.
 #[cfg(any(target_os = "none", test))]
 const LOG_PATH: &str = "/btrfs/audit.log";
 

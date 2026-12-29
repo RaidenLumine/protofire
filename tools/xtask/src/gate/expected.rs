@@ -413,7 +413,7 @@ impl Machine {
     /// Counters whose value has to stay in a calibrated range.
     ///
     /// A nonzero row answers whether a step ran; it cannot see a count that
-    /// drifted by an order of magnitude. RFC 0029 adds a range only after
+    /// drifted by an order of magnitude. A range is checked only after
     /// five boots of the same machine stayed inside it, with at least
     /// twenty percent headroom on each side of the observed values. The
     /// ranges are per machine because a frame pool and a device list are

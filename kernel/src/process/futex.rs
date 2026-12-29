@@ -15,9 +15,7 @@
 //! That is also why the kernel reads user memory here at all.  Every other call
 //! validates a pointer and then reads through it while holding only the tables'
 //! lock; this one holds the scheduler's while it reads, which is a new kind of
-//! access for that subsystem.
-//! [`docs/rfcs/0002`](../../docs/rfcs/0002-wake-the-waiters-a-futex-word-names.
-//! md) carries the argument for why it is safe.  The short form: the page is
+//! access for that subsystem.  The short form of why it is safe: the page is
 //! already reachable because the validator said so, and the only fault it can
 //! still take is copy-on-write, whose resolver takes the tables' lock and not
 //! the scheduler's, which is the order this kernel already keeps.

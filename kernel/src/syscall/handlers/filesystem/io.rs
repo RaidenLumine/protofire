@@ -120,7 +120,7 @@ fn open_resolved(
     };
     // An existing file's mode bits are checked against the caller's real
     // identity token.  Creating a new file keeps the volume's default owner
-    // and mode, which is the documented boundary of RFC 0050.
+    // and mode, which is the documented identity boundary.
     if !created {
         let metadata = node.metadata()?;
         let mut required: u16 = 0;

@@ -4,9 +4,9 @@
 //!
 //! ## What was open, and what this closes
 //!
-//! `docs/rfcs/0005` left one question open: **where a pending service's poll
+//! One question was originally left open: **where a pending service's poll
 //! runs**.  The clock answers in the call, so nothing had to poll; a device
-//! behind the trait brings the question, and the RFC said the tick is the first
+//! behind the trait brings the question, with the tick as the first
 //! candidate to measure.  The kernel measured it -- `service::poll_all` is the
 //! tick's poller and the idle loop's -- and this module is the part that had no
 //! home: the *decision* of which services to poll and which to wake, as a value

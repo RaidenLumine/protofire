@@ -19,26 +19,19 @@ and the decision the level turned on.
 - Level 4, time and randomness: **done**.
 - Level 5, the network: **done**.
 - Level 6, the filesystems: **done**.  All ten formats moved and all ten write.
-  The four that were readers write in the scopes
-  [RFC 0009](rfcs/0009-let-erofs-write-on-the-volumes-it-can-read.md) through
-  [RFC 0017](rfcs/0017-let-the-volume-a-boot-builds-take-a-write.md) decided,
+  The four that were readers write in the narrow scopes their formats allow,
   and Btrfs's whole project closed.
 - Level 7, the drivers: **done but for two placeholders**.  VIRGL has no machine
   to prove; `e1000` and `sound` are reserved, not blocked.
 - Level 7.5, the defects a contributor found: **done**, every one closed with a
   test that fails without the fix.
 - Level 8, the mechanisms the numbers name: **done but for two gaps**:
-  introspection seven of nine per
-  [RFC 0007](rfcs/0007-give-the-kernel-a-log-ring-and-a-call-that-reads-it.md),
+  introspection seven of nine (including the log ring),
   io_uring refused; the remaining refusals are named under "Decisions not to".
 - Level 9, the programs: **done**.
 - Level 10, the device model: **done for this tree**.  A handle opens, submits
-  and moves per
-  [RFC 0005](rfcs/0005-let-a-program-give-a-handle-to-another-process.md), the
-  boot's block device is behind the trait per
-  [RFC 0006](rfcs/0006-put-a-device-behind-the-service-trait.md), and the
-  narrowing both named is
-  [RFC 0008](rfcs/0008-narrow-a-handle-before-it-is-given-away.md).
+  and moves between processes, the boot's block device is behind the service
+  trait, and donors may narrow a handle's rights mask at transfer.
 
 The one line to read if reading one line: **every level is done, nothing in
 them is left to build, and the two gaps Level 8 still shows are decisions not
@@ -46,7 +39,7 @@ to**.  `Ptrace` needs a debugger interface, `Seccomp` a filter, and io_uring a
 second way to do what every call above already does; the rest of the refusals
 are a hardware interface this tree has no machine for and a package format it
 does not have.  The last piece of work these levels named -- Btrfs's checksum
-tree -- closed through RFC 0013 to RFC 0017: the update, the allocator, the
+tree -- is closed: the update, the allocator, the
 four-leaf transaction, a `write` that serves it, and a boot that builds a
 writable volume, mounts it at `/btrfs`, writes through it and reads the write
 back.
@@ -94,7 +87,7 @@ has no meaning for them: `Ptrace`, `Seccomp`,
 `CompactMemory`, `Mlock`, `Munlock`, `Madvise`, `RestartSyscall`,
 `RepairVolume`, `FuseMount`, the seven 3D `Gpu*` calls, `CpufreqSet`,
 `CpufreqSetGovernor`, `CpufreqGetTemp` and `InstallPackage`.  `KernelLog`
-was on this list until RFC 0007 gave it a ring to read.  The list is written
+was on this list until it gained a ring to read.  The list is written
 here rather than derived, because a script that guessed which branches refuse
 was measured doing it wrong: a first attempt reported `GetPid`, `Sleep` and
 `AcceptTcp` as refusals, all three of which serve.  **The list above is the
@@ -151,7 +144,7 @@ against the record -- not a commit that serves the number.
   `GpuCtxCreate` that answered a context id would be a caller holding a number
   for a context nothing created.
 - **`ServiceDeclare` and `ServiceStartAll`**: the table's freeze is a decision
-  and a supervisor's runbook is user space's; RFC 0005 records both.
+  and a supervisor's runbook is user space's.
 - **A larger bound on the pages a fork may carry**: `fork_from`'s page list is
   sized by `MAX_IMAGE_FRAMES` (65) and lives on the kernel stack.  Raising that
   bound once put a 98 KiB array there, and every riscv64 boot died with a store
@@ -166,8 +159,7 @@ against the record -- not a commit that serves the number.
   through a per-task Linux mode, LoongArch64 and four follow-up fixes. This
   tree is the research base; contest compatibility, dynamic linking and
   contest `/proc` semantics belong to the fork. A backport is a new RFC against
-  this record, and [RFC 0030](rfcs/0030-keep-the-native-abi-in-protofire.md)
-  names the three routes and their costs.
+  this record, keeping the native ABI in Protofire.
 
 ### The syscall census, by family
 
@@ -190,7 +182,7 @@ refused pair:
   `ListProcessFaults`, `KernelLog`, `Prctl`, `Ptrace`, `Seccomp`,
   `SchedSetAffinity` and `SchedGetAffinity`.  Seven serve and two refuse: the
   three listings, `Prctl`'s two name options, the two affinity calls and
-  `KernelLog` work; `Ptrace` has no debugger and `Seccomp` no filter.  RFC 0007
+  `KernelLog` work; `Ptrace` has no debugger and `Seccomp` no filter.  The log ring
   served the log.
 - io_uring has two numbers, `IoUringSetup` and `IoUringEnter`.  None serve, and
   it is a second way to do what the calls above already do.
@@ -235,7 +227,7 @@ the network.  Five decision records survive:
 - **A descriptor is a number the process's table issues**, not an index into
   the process, and a fork copies the parent's numbers so the child names its
   own copies by them, as
-  [RFC 0022](rfcs/0022-say-whose-number-a-descriptor-is.md) decided.
+  per-process descriptor numbering requires.
 - **A clock id the machine does not have is `NotFound`**, and one the machine
   has but that is unknown is the other error: `GetTimeOfDay` separates the
   two because a caller acts differently on each.
@@ -252,36 +244,26 @@ family it belongs to.
 ### Level 6, the filesystems
 
 Ten formats, and the level's decision is the one the four write paths share:
-**a format writes what its driver reads, and no more**.  RFC 0009 through
-RFC 0012 are that decision four times, each stating the scope its format's
-own structure forces:
+**a format writes what its driver reads, and no more**, each stating the scope
+its format's own structure forces:
 
-- `erofs`: a flat, uncompressed volume, four direct blocks per file
-  ([RFC 0009](rfcs/0009-let-erofs-write-on-the-volumes-it-can-read.md)).
-- `squashfs`: one uncompressed block, written in place
-  ([RFC 0010](rfcs/0010-let-squashfs-write-in-place-on-one-block-files.md)).
+- `erofs`: a flat, uncompressed volume, four direct blocks per file.
+- `squashfs`: one uncompressed block, written in place.
 - `xfs`: the extents a file already has, with no allocation, no extent
-  update and no journal commit
-  ([RFC 0011](rfcs/0011-let-xfs-write-into-the-extents-a-file-already-has.md)).
-- `btrfs`: an uncompressed extent, with its data checksums kept current
-  ([RFC 0012](rfcs/0012-let-btrfs-write-into-an-uncompressed-extent.md),
-  [RFC 0015](rfcs/0015-let-a-btrfs-write-answer-through-write.md)) and the
-  formatter that builds the volume a boot writes to
-  ([RFC 0016](rfcs/0016-let-btrfs-build-the-volume-it-boots.md),
-  [RFC 0017](rfcs/0017-let-the-volume-a-boot-builds-take-a-write.md)).
+  update and no journal commit.
+- `btrfs`: an uncompressed extent, with its data checksums kept current and the
+  formatter that builds the volume a boot writes to.
 
 The other six answer creates, removals and renames as the old tree's did.
-**Btrfs's whole project is closed**, which is the COW tree update RFC 0012
-declined to call a paragraph: RFC 0013's checksum update, RFC 0014's
-allocator, the four-leaf transaction that joins them, RFC 0015's `write` that
-serves it, and RFC 0016's formatter.  RFC 0017 made the volume a boot mounts
-writable, so a boot builds a Btrfs volume, writes through `/btrfs` and reads
-the write back -- the last of these levels' work, and the one that had been
-outstanding longest.  Closed is the level, not every question about the
-format: [RFC 0019](rfcs/0019-let-btrfs-grow-a-chunk-when-a-group-fills.md)
-lets Btrfs grow a chunk when a group fills, and it is **implemented** -- a
-volume it grows is one `btrfs check` accepts -- which is scope past what a
-level asked for rather than a gap in it.
+**Btrfs's whole project is closed**, including the COW tree update, checksum
+update, allocator, the four-leaf transaction that joins them, `write` that
+serves it, and the formatter.  The volume a boot mounts is writable, so a boot
+builds a Btrfs volume, writes through `/btrfs` and reads the write back -- the
+last of these levels' work, and the one that had been outstanding longest.
+Closed is the level, not every question about the format: Btrfs can also grow
+a chunk when a group fills, and it is **implemented** -- a volume it grows is
+one `btrfs check` accepts -- which is scope past what a level asked for rather
+than a gap in it.
 
 ### Level 7, the drivers, and Level 7.5, the defects
 
@@ -312,7 +294,7 @@ The power, audit and policy calls, and the rest of the refusals, are the
 a temperature, and `InstallPackage` names a package format this tree does not
 have.
 
-`RFC 0007` served the last mechanism that was missing rather than refused: the
+The log ring served the last mechanism that was missing rather than refused: the
 kernel's log in a ring, read by `KernelLog`.  The seven 3D `Gpu*` calls are
 refused because the display driver speaks 2D commands, and they are named one
 by one because "and its seven siblings" is what let them fall off a list once.
@@ -331,16 +313,16 @@ is one record the kernel writes** because there is nothing to inherit.
 Deliberately last, and the one level whose first step was a decision rather
 than a file: making it before the filesystems, the drivers and the mechanisms
 had landed would have decided what a descriptor *is* against an incomplete set
-of things a descriptor has to name.  Three RFCs are the decision:
+of things a descriptor has to name.  Three decisions settle it:
 
-- **RFC 0005**: a handle names a service in the boot-frozen table, submits,
+- **Service handles**: a handle names a service in the boot-frozen table, submits,
   and moves between processes by an explicit send and receive where the
   donor's slot goes.  The kernel routes and checks; what services exist stays
   user space's.
-- **RFC 0006**: the boot's block device behind the service trait, with a byte
+- **Block service**: the boot's block device behind the service trait, with a byte
   submit whose buffer is a kernel bounce, so a user pointer never enters a
   request.
-- **RFC 0008**: a rights mask the donor narrows at the move, which is what
+- **Handle rights**: a rights mask the donor narrows at the move, which is what
   made "what a handle may do" a property of the handle rather than of the
   build.
 

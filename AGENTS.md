@@ -47,7 +47,7 @@ sh scripts/verify.sh p2     # the boot release tier
 sh scripts/verify.sh p3     # the full release floor
 ```
 
-RFC 0041 moved the expensive steps up.  The tiers accumulate: each runs
+The tiers accumulate: each runs
 everything below it and adds its own.  Moving a check to a later tier never
 makes it optional or weaker.
 
@@ -58,8 +58,7 @@ makes it optional or weaker.
   scripts and one bare-metal build for `x86_64-unknown-none`, and the commits
   in the range: each message against the hook, and each merge's source,
   signature, strategy declaration and buildable tree
-  ([`scripts/check-commits.sh`](scripts/check-commits.sh),
-  [RFC 0033](docs/rfcs/0033-allow-merges-in-the-history.md)).  It omits rustdoc
+  ([`scripts/check-commits.sh`](scripts/check-commits.sh)).  It omits rustdoc
   and clippy because each rebuilds the workspace in a different mode.
 - **`p1`**, the static release tier: `cargo doc --workspace`, clippy in every
   configuration the tree builds including every declared feature, and the
@@ -73,11 +72,11 @@ makes it optional or weaker.
   exercised, which is why the AIA nodes live in the gate rather than in a
   measurement made by hand.  The load boot is a native program that forks,
   walks paths, churns pages and round-trips files on four CPUs, with a begin
-  and one terminal line per case and a monotonic budget from RFC 0032; the
+  and one terminal line per case and a monotonic budget; the
   gate names the case that failed rather than reporting a wall of log.  The
   interactive shell boot puts the shell at the kernel's first-program path and
-  writes a fixed script to its serial line through the UART receive path RFC
-  0037 adds, so the guest's own answers plus its clean ending are required on
+  writes a fixed script to its serial line through the UART receive path, so
+  the guest's own answers plus its clean ending are required on
   every image.  Callers can decline each boot step with `VERIFY_NO_BOOT=1`,
   `VERIFY_NO_LOAD=1` and `VERIFY_NO_SHELL=1`; the run then prints that it
   declined, so a green line from a run that started nothing does not read like

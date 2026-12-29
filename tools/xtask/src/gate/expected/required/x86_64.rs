@@ -588,7 +588,7 @@ pub(crate) fn lines() -> &'static [(&'static str, bool)] {
         // the counts are prefixes because what they count is the
         // machine's (four block devices on x86_64, one elsewhere).
         ("protofire: /proc/version reads back from the kernel", true),
-        // RFC 0029: the other synthetic nodes are checked against a fact
+        // The other synthetic nodes are checked against a fact
         // from outside the view that serves them, not against themselves.
         ("protofire: /proc/uptime reads a tick count", true),
         ("protofire: /proc/processes reads the task count", true),
@@ -599,7 +599,7 @@ pub(crate) fn lines() -> &'static [(&'static str, bool)] {
         // used to ask the registry for its own table.
         ("protofire: /proc/mounts read from ring 3", true),
         // The volume the boot **built**, mounted and read through the
-        // table.  RFC 0016: a boot has no mkfs, so the formatter is
+        // table.  A boot has no mkfs, so the formatter is
         // what makes a Btrfs mount possible, and this line is the
         // evidence that the mount and its read both happened.
         (
@@ -806,7 +806,7 @@ pub(crate) fn lines() -> &'static [(&'static str, bool)] {
         ),
         ("[usbmsd] recorded as block device 2", true),
         // The absence of a device-table sink is a decision, not a
-        // missing feature: RFC 0020 mounts from the connection and
+        // missing feature: mounts from the connection and
         // deliberately gives set_device_publisher no caller.  Requiring
         // the line that reports it makes that decision a gate, so a
         // caller added for symmetry turns the boot red instead of
@@ -1268,7 +1268,7 @@ pub(crate) fn lines() -> &'static [(&'static str, bool)] {
         // log it is reading.
         ("protofire: the kernel log answered", true),
         ("protofire: the log read answered", true),
-        // RFC 0008's narrowing: a narrowed handle still reads and
+        // Handle narrowing: a narrowed handle still reads and
         // refuses a write, and a donor cannot grant a right it does not
         // hold.
         (
@@ -1298,7 +1298,7 @@ pub(crate) fn lines() -> &'static [(&'static str, bool)] {
             "protofire: the calls an audit found answer as documented",
             true,
         ),
-        // RFC 0022: a child closes the copy at its own number, and a
+        // A child closes the copy at its own number, and a
         // parent still reads and writes through the number it knows.
         (
             "protofire: a child closed its own number, not its parent's",
@@ -1310,7 +1310,7 @@ pub(crate) fn lines() -> &'static [(&'static str, bool)] {
             "protofire: a forked epoll instance read the adder's number",
             true,
         ),
-        // RFC 0018's proof, as a line only a real second task could
+        // Multithreading proof, as a line only a real second task could
         // print: a thread the kernel spawned wrote a byte into a page
         // this process mapped, and the process read it back **after**
         // the thread exited.  A design that shared nothing reads the

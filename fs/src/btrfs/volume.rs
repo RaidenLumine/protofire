@@ -18,7 +18,7 @@
 //!   then completed from the chunk tree, which is the order Btrfs itself uses
 //! - Subvolume traversal (automatic tree switching on subvolume boundaries)
 //! - Block groups (`BLOCK_GROUP_ITEM`) and their free space (`FREE_SPACE_INFO`,
-//!   `FREE_SPACE_EXTENT`), which RFC 0014's allocator reads.  The free space
+//!   `FREE_SPACE_EXTENT`), which the allocator reads.  The free space
 //!   tree's two key fields mean different things, and [`fs::FreeSpaceExtent`]
 //!   states the asymmetry with the measurement that settled it.
 //! - A write into an existing uncompressed extent: whole sectors to the device,
@@ -242,8 +242,7 @@ impl BtrfsVolume {
 
     /// Build a Btrfs volume in `buf`, holding exactly `files`.
     ///
-    /// The formatter is [RFC
-    /// 0016](../../../docs/rfcs/0016-let-btrfs-build-the-volume-it-boots.md)'s
+    /// The formatter is the
     /// half that a boot needs: `mkfs.btrfs` is what every test in this file
     /// reads, and a machine has no `mkfs.btrfs`.  The volume it writes is the
     /// measured `--mixed` shape -- one system chunk, one mixed chunk, every
@@ -252,7 +251,7 @@ impl BtrfsVolume {
     ///
     /// **No free space tree.**  Measured: a volume built without one opens and
     /// reads through this driver and `btrfs check` accepts it, and the tree
-    /// RFC 0014's allocator reads is what a *write* needs and a *read* does
+    /// the allocator reads is what a *write* needs and a *read* does
     /// not.  So a volume built here is readable and not committable: a commit
     /// on it answers the same refusal a volume without a current free space
     /// tree answers everywhere else in this driver.
@@ -273,9 +272,7 @@ impl BtrfsVolume {
     /// that reads **and commits**, which is what a boot mounts.  The two
     /// shapes differ in three measured ways -- the file's extent is regular
     /// rather than inline, the checksum tree has an entry for its data, and
-    /// the free space tree exists with `compat_ro_flags` saying so -- and
-    /// [RFC 0017](../../../docs/rfcs/
-    /// 0017-let-the-volume-a-boot-builds-take-a-write.md) is the decision.
+    /// the free space tree exists with `compat_ro_flags` saying so.
     pub fn format_writable(
         buf: &mut [u8],
         fsid: [u8; 16],
@@ -502,7 +499,7 @@ impl VfsFileSystem for BtrfsVolume {
 
 /// A node on a Btrfs volume.
 ///
-/// Public because [`BtrfsVolume::lookup_node`] answers it: RFC 0012's
+/// Public because [`BtrfsVolume::lookup_node`] answers it:
 /// `write_unverified` has no trait behind it, so a caller that wants it names
 /// the concrete type.  A node holds its volume so that [`VNode::write`] can
 /// reach the transaction -- the fields a write needs are the volume's, and a
@@ -521,7 +518,7 @@ pub struct BtrfsVNode {
 impl BtrfsVolume {
     /// The volume's block groups, from the extent tree.
     ///
-    /// RFC 0014's allocator reads these; nothing read them before it, which
+    /// The allocator reads these; nothing read them before it, which
     /// is why the counters below had never been compared against a real
     /// volume's own arithmetic.
     pub fn block_groups(&self) -> Result<Vec<fs::BlockGroup>> {
@@ -535,7 +532,7 @@ impl BtrfsVolume {
     /// Every chunk's physical span on the first device, from the device tree.
     ///
     /// The device tree is what says **where** on the device each chunk sits,
-    /// and this is the driver's first read of it: RFC 0016's formatter writes
+    /// and this is the driver's first read of it: the formatter writes
     /// these items and nothing here had read one back.  A chunk allocation
     /// needs it because the device's free space exists in no tree -- it is
     /// `total_bytes` minus what these spans cover.
@@ -553,7 +550,7 @@ impl BtrfsVolume {
     /// The largest span of the device no chunk covers, as `(start, length)`.
     ///
     /// `None` when the device has no room left.  This is the input a chunk
-    /// allocation needs and the reason RFC 0019 exists: `dev_item.bytes_used`
+    /// allocation needs: `dev_item.bytes_used`
     /// says how much is allocated and not where, so a driver that appended
     /// past the highest extent would answer `NoSpace` with the device half
     /// empty.
@@ -771,7 +768,7 @@ impl BtrfsVolume {
 
     /// The checksum tree's items, and where its leaf is.
     ///
-    /// RFC 0013's project starts here: the item that holds a data block's
+    /// The checksum tree lookup starts here: the item that holds a data block's
     /// checksums is in this tree, keyed by the block's logical address.
     pub fn checksum_tree(&self) -> Result<(u64, Vec<fs::LeafItem>)> {
         let reader = self.reader();
@@ -790,7 +787,7 @@ impl BtrfsVolume {
 
     /// The checksum tree's items after a write, without writing anything.
     ///
-    /// The planning half of RFC 0013's update: the caller says which data
+    /// The planning half of the checksum update: the caller says which data
     /// block at which offset now holds which whole sectors, and this answers
     /// the checksum items as they should be.  A caller that then writes the
     /// leaf has a volume whose data checksums are current.
@@ -816,9 +813,7 @@ impl BtrfsVolume {
     /// checksums of the sectors it touched up to date, **without** moving the
     /// trees.
     ///
-    /// This is the write half of [RFC
-    /// 0012](../../../docs/rfcs/
-    /// 0012-let-btrfs-write-into-an-uncompressed-extent.md)'s honest write: the
+    /// This is the write half of the honest uncompressed-extent write: the
     /// data goes to the device through the same chunk-map arithmetic the reader
     /// uses, and the checksum tree's items are updated for exactly the sectors
     /// the write covered.
@@ -987,9 +982,7 @@ impl BtrfsVolume {
     /// Write into an existing uncompressed extent, and make the checksums a
     /// commit.
     ///
-    /// This is [RFC
-    /// 0012](../../../docs/rfcs/
-    /// 0012-let-btrfs-write-into-an-uncompressed-extent.md)'s write served
+    /// This is the uncompressed-extent write served
     /// honestly end to end: the data reaches the device, the checksums for
     /// exactly the sectors it touched are computed, and then **four** leaves
     /// move in one generation -- the extent tree's, the free space tree's, the
@@ -1063,8 +1056,8 @@ impl BtrfsVolume {
     /// Where this volume would put a tree block of `len` bytes, without
     /// writing anything.
     ///
-    /// RFC 0014's decision half.  It answers a bytenr or `NoSpace`; the write
-    /// that would claim it is RFC 0013's transaction, so this is the half
+    /// The allocator's decision half.  It answers a bytenr or `NoSpace`; the write
+    /// that would claim it is the commit transaction, so this is the half
     /// that can be checked against a volume `mkfs.btrfs` made.
     pub fn choose_metadata_block(&self, len: u64) -> Result<u64> {
         let groups = self.block_groups()?;
@@ -1074,7 +1067,7 @@ impl BtrfsVolume {
 
     /// Plan one new metadata chunk, without writing it.
     ///
-    /// The entry point RFC 0019's planning half exists for.  It reads the four
+    /// The entry point chunk allocation's planning half exists for.  It reads the four
     /// leaves the chunk would edit and the device tree's own extents, and
     /// answers the item lists a commit would write -- so a caller can see
     /// exactly what a grown volume would contain before anything on the device
@@ -1152,7 +1145,7 @@ impl BtrfsVolume {
 
     /// Plan and commit one new metadata chunk, answering the group it made.
     ///
-    /// RFC 0019's writing half.  Six leaves move: the chunk tree's and the
+    /// Chunk allocation's writing half.  Six leaves move: the chunk tree's and the
     /// device tree's join the extent tree's, the free space tree's and the root
     /// tree's, and the chunk's own four items go into those leaves as they are
     /// written.
@@ -1442,7 +1435,7 @@ impl BtrfsVNode {
     /// Write into an uncompressed, extent-mapped run, leaving the data
     /// checksum stale.
     ///
-    /// RFC 0012's call, named for its cost.  [`VNode::write`] no longer
+    /// The unverified write call, named for its cost.  [`VNode::write`] no longer
     /// refuses on this driver -- it serves the write and keeps the checksums
     /// current -- so this is now the *narrower* call: one a caller reaches
     /// deliberately to write the bytes without the transaction, and which
@@ -1506,7 +1499,7 @@ impl VNode for BtrfsVNode {
 
     /// Serve a write through the VFS.
     ///
-    /// RFC 0015's whole point: this used to answer `PermissionDenied`, and the
+    /// This used to answer `PermissionDenied`, and the
     /// reason was that the checksum tree was not built.  It is built, so the
     /// write delegates to the volume's verified path -- data to the device,
     /// the checksums for exactly its sectors, four leaves in one generation,

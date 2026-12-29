@@ -44,7 +44,7 @@
 //!
 //! The stages those come in, a file's data, then its length, then space from
 //! the allocator, then its record, then directories, then rename, are the
-//! order the old tree's RFC 0011 took, and the tests keep it.
+//! order the previous tree's write design took, and the tests keep it.
 //!
 //! ## A disc with two trees
 //!

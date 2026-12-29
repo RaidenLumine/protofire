@@ -671,7 +671,7 @@ fn squashfs_not_found_in_subdir() {
 
 // Permission denied tests
 
-/// A write to a raw single-block file is **served** since RFC 0010: it lands
+/// A write to a raw single-block file is **served** since it lands
 /// in the block, in place.  The refusals that remain are the shapes this
 /// driver cannot reach, and they have their own tests in `write_tests`.
 #[test]
@@ -932,7 +932,7 @@ fn squashfs_zstd_write_permission_denied() {
     assert!(matches!(result, Err(Error::PermissionDenied)));
 }
 
-// RFC 0010's write path: one operation on one shape, driven over the fixture
+// The write path: one operation on one shape, driven over the fixture
 // the reader's tests already build.
 
 mod write_tests {
@@ -1053,7 +1053,7 @@ mod write_tests {
         ));
     }
 
-    /// The mutations this RFC does not serve keep their refusals.
+    /// The mutations this driver does not serve keep their refusals.
     #[test]
     fn the_other_mutations_are_still_refused() {
         let (volume, _device) = writable();

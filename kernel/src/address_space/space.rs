@@ -1923,7 +1923,7 @@ pub(crate) fn resolve_copy_on_write(space: &mut AddressSpace, fault_address: usi
     // A fault on a non-user page is never a copy-on-write fault and keeps the
     // resolver's hands off the kernel's own mappings.  A write fault on a user
     // page whose PTE is already writable means this CPU held a stale read-only
-    // TLB entry: flush locally and retry instead of killing the task (RFC 0053).
+    // TLB entry: flush locally and retry instead of killing the task.
     if !entry.permissions.user {
         return false;
     }
@@ -2013,7 +2013,7 @@ pub(crate) fn resolve_copy_on_write(space: &mut AddressSpace, fault_address: usi
 }
 
 /// Resolve every copy-on-write page in `space` before admitting the first
-/// thread of a process (RFC 0053).
+/// thread of a process.
 ///
 /// The invariant is that every root containing a COW page is translated by a
 /// single task.  Resolving them all at the first `spawn_thread` lets every

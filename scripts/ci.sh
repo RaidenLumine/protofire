@@ -13,7 +13,7 @@
 # ## What it runs, and what it leaves out
 #
 # `sh scripts/verify.sh p1`, the static release tier, plus
-# `scripts/check-commits.sh` over the pull request's commits.  RFC 0041 made
+# `scripts/check-commits.sh` over the pull request's commits.  The tiers made
 # `p0` the daily floor and moved rustdoc, clippy and the remaining target
 # builds to `p1`; CI keeps those static release checks.
 #

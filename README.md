@@ -9,8 +9,7 @@ is in the file that follows it.
 
 Its syscall ABI is its own.  Protofire is the research base, not the contest
 kernel: Ciallo is the fork that serves Linux ELFs and carries LoongArch64.
-[RFC 0030](docs/rfcs/0030-keep-the-native-abi-in-protofire.md) records why the
-two roles stay apart and what would have to change to reverse that.
+The two roles stay apart so each keeps its own boundary.
 
 ## Building and running
 
@@ -84,8 +83,7 @@ build.  `p1` adds rustdoc, clippy in every configuration and the remaining
 kernel targets; CI runs this static release tier.  `p2` adds the boot of every
 machine that has an image, not just the first one whose console printed,
 along with the x86_64 hotplug run, the four-CPU load boot and the interactive
-shell boot.  `p3` adds the foreign judges.  RFC 0041 records why the expensive
-steps moved out of the default.
+shell boot.  `p3` adds the foreign judges.
 
 A census is a ratchet: it records a number, refuses growth, and refuses a
 baseline row that no longer describes the tree.  Meeting one by recording a new

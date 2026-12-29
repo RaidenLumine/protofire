@@ -39,7 +39,7 @@ trimmed="$(printf '%s' "$subject" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
 #    inspect words the author chose, so they do not apply to a generated
 #    subject.  Everything below still does: an integration commit is the one
 #    shape that builds shared history, and it must be signed and wrapped like
-#    any other commit.  RFC 0033 narrows this exemption for that reason.
+#    any other commit.  This exemption is narrowed for that reason.
 generated=0
 case "$subject" in
     "Merge "*|"Revert "*) generated=1 ;;

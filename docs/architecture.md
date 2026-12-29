@@ -74,8 +74,8 @@ and its ring buffer.
 
 `rights` deserves a sentence because sixteen lines is an odd size for a crate.
 The flags are what a handle carries: the kernel's descriptor table stores one
-mask per descriptor and `ServiceSubmit` checks it, which is the consumer RFC 0008
-argued for.  The definition sits at layer 0 so a layer that needs the flags
+mask per descriptor and `ServiceSubmit` checks it, which is the consumer it
+was built for.  The definition sits at layer 0 so a layer that needs the flags
 depends on a leaf rather than on a convention to copy: a value several layers
 will name cannot be a private detail of any one of them.
 

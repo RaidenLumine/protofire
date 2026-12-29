@@ -4,7 +4,7 @@
 #
 # ## The tiers
 #
-# RFC 0041 makes p0 the daily floor and moves the expensive steps up.  The
+# `p0` is the daily floor and the expensive steps live in higher tiers.  The
 # tiers accumulate: each runs everything below it and adds its own, and moving
 # a check to a later tier never makes it optional or weaker.
 #
@@ -217,7 +217,7 @@ run_p0() {
 
     # The marker forms the style document names, and the file-level dead-code
     # suppressions AGENTS.md asks about. Both rules were prose until Issue 15
-    # made them mechanical; RFC 0027 says why the word `probe` is not banned.
+    # made them mechanical; the word `probe` is not banned.
     step "scripts/check-markers.sh"
     sh scripts/check-markers.sh \
         || fail "a named debug marker or an unconditional file-level dead_code suppression is present"
@@ -225,7 +225,7 @@ run_p0() {
     step "scripts/check-docs.sh"
     sh scripts/check-docs.sh || fail "a document cites a file the tree does not have"
 
-    # The licence split is a file-type rule, and RFC 0025's proof that the six
+    # The licence split is a file-type rule, and the proof that the six
     # published declarations agree was a search nobody ran. The search is now
     # a gate, with the one historical mention tied to the commit it records.
     step "scripts/check-licences.sh"
@@ -233,12 +233,12 @@ run_p0() {
         || fail "a licence declaration does not state the tree's current choice"
 
     # The human map says how many crates each shelf holds. A prose count went
-    # stale once already; RFC 0027 makes the table this reads the authority.
+    # stale once already; the table this reads is the authority.
     step "scripts/check-docs-inventory.sh"
     sh scripts/check-docs-inventory.sh \
         || fail "a shelf count in docs/tree.md does not match its manifests"
 
-    # RFC 0028 closes the last Issue 5 gate. A MAINTAINERS entry that names
+    # Closes the last Issue 5 gate. A MAINTAINERS entry that names
     # nobody in AUTHORS or a path the tree does not track is worse than no
     # entry: it reads as review coverage and answers nothing.
     step "scripts/check-maintainers.sh"
@@ -260,7 +260,7 @@ run_p0() {
     # rule in `docs/fmts/commits.md` and this tier stayed green.  The script
     # pipes each commit through that same hook rather than restating its rules,
     # so the check at commit time and the check here cannot disagree.  It also
-    # reads the graph: RFC 0033 lets a merge land, but only with its source,
+    # reads the graph: a merge may land, but only with its source,
     # signature, strategy declaration and a tree that builds.
     step "scripts/check-commits.sh"
     sh scripts/check-commits.sh \
@@ -334,10 +334,10 @@ run_p0() {
 run_p1() {
     run_p0
 
-    # The two checks that need a different compiler mode.  RFC 0041 moved them
-    # out of the daily floor because rustdoc and clippy each rebuild the
-    # workspace, but kept them in the static release tier because each has
-    # found a defect no other step here finds.
+    # The two checks that need a different compiler mode are kept out of the
+    # daily floor because rustdoc and clippy each rebuild the workspace, and
+    # kept in the static release tier because each has found a defect no other
+    # step here finds.
     step "cargo doc --workspace"
     RUSTDOCFLAGS="-D warnings" cargo doc --offline --workspace --no-deps \
         || fail "a doc comment links to an item the crate does not have"

@@ -620,7 +620,7 @@ impl EroFs {
 
 // Tests
 
-// The write path.  RFC 0009's scope: the volumes this reader accepts, which
+// The write path.  Its scope matches the volumes this reader accepts, which
 // are flat-mapped and uncompressed, and the shapes it reads, which are files
 // of at most four direct blocks.  Everything outside that answers the reason
 // rather than attempting the write.
@@ -687,7 +687,7 @@ impl EroFs {
     ///
     /// Inside the file it is an overwrite: the block already belongs to the
     /// file and no metadata moves.  Past the end it appends at the volume's
-    /// current length, which is the allocation policy RFC 0009 argues for --
+    /// current length, which is the allocation policy for this driver --
     /// EROFS carries no free-block map, so there is nothing to allocate from.
     ///
     /// A growth past [`Self::MAX_DIRECT_BLOCKS`] is refused with the file left
@@ -768,8 +768,8 @@ impl EroFs {
 
     /// Make the superblock's `blocks` the volume's real length.
     ///
-    /// Called after a growth, and it is the **last** step of one for RFC
-    /// 0009's reason: a block appended past `blocks` is data the volume does
+    /// Called after a growth, and it is the **last** step of one for a
+    /// structural reason: a block appended past `blocks` is data the volume does
     /// not claim, so a write interrupted before this leaves a volume that
     /// reads exactly as it did.
     fn sync_volume_length(&self, needed_blocks: usize) -> Result<()> {
@@ -822,7 +822,7 @@ impl EroFs {
     /// Append one directory entry to `dir_nid`, answering the new inode's NID.
     ///
     /// The entry is a 12-byte header at the front of the directory's block and
-    /// a name at the tail.  RFC 0009's scope: a directory whose entries and
+    /// a name at the tail.  Scope: a directory whose entries and
     /// names still fit the blocks it already has.
     pub fn append_dir_entry(
         &self,

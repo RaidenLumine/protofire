@@ -23,8 +23,8 @@
 #
 # Adding an entry: name the paths, name the person, and do not invent a role
 # you have not agreed to.  An entry that names nobody is worse than no entry:
-# it reads as coverage and answers nothing.  A new area follows RFC 0024; an
-# existing area follows CONTRIBUTING's "Becoming a maintainer".
+# it reads as coverage and answers nothing.  A new area is maintained by its
+# author; an existing area follows CONTRIBUTING's "Becoming a maintainer".
 
 THE WHOLE TREE
 M: Raiden Lumine <2557597107@qq.com>

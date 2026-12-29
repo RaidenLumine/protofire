@@ -118,7 +118,7 @@ impl VfsFileSystem for EroFsVolume {
 
     fn rename(&self, _old_path: &str, _new_path: &str) -> Result<()> {
         // A rename rewrites two directories' entry lists and needs a name
-        // area to grow in the destination.  RFC 0009's scope is a directory
+        // area to grow in the destination.  The scope is a directory
         // whose entries already fit; a rename that could reuse a vacated
         // entry is a later change.
         Err(Error::PermissionDenied)
@@ -143,7 +143,7 @@ impl VfsFileSystem for EroFsVolume {
 
     fn create_dir(&self, path: &str) -> Result<()> {
         // A directory is an entry and an inode, and its own entry list starts
-        // empty: RFC 0009 writes the entry, and a directory a later create
+        // empty: this writes the entry, and a directory a later create
         // fills is a block the appended entry gets when it needs one.
         let (dir_nid, name) = split_parent(&self.fs, path)?;
         self.fs.append_dir_entry(
@@ -157,7 +157,7 @@ impl VfsFileSystem for EroFsVolume {
 
     fn remove_path(&self, _path: &str) -> Result<()> {
         // The entry would go and the blocks would not: EROFS has no free-block
-        // map, so a removal leaks by construction.  RFC 0009 states that as
+        // map, so a removal leaks by construction.  The design accepts that as
         // the format's price, and this answers the reason rather than
         // performing half of it.
         Err(Error::PermissionDenied)

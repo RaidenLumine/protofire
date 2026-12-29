@@ -1542,7 +1542,7 @@ mod tests {
         cache.read_cached(1, &mut buf).unwrap();
         assert_eq!(cache.stats().misses, 2);
         // One request covered the demand *and* its lookahead: two blocks,
-        // 1024 bytes, one device command.  This is the shape RFC 0008 keeps,
+        // 1024 bytes, one device command.  This is the shape the design keeps,
         // and the assertion is what makes that a gate rather than a comment, //
         // a split into two overlapping requests fails here.
         assert_eq!(

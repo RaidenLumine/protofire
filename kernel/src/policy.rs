@@ -98,7 +98,7 @@ pub fn exercise() {
             },
             true,
         );
-        // A lowered user identity derives the user-class label (RFC 0050);
+        // A lowered user identity derives the user-class label;
         // it may read and write the scratch and user-data zones, the same
         // objects its root predecessor could.
         for object in [mac::MAC_TYPE_TMP, mac::MAC_TYPE_USER] {
@@ -113,7 +113,7 @@ pub fn exercise() {
             );
         }
         // Lowered users also need read access to `/system` so `spawn`/`exec`
-        // (which read images under the caller's label per RFC 0055) can load
+        // (which read images under the caller's label) can load
         // programs; writes remain denied by policy, zone and mount flags.
         state.policy.add_rule(
             mac::MacRule {
@@ -124,7 +124,7 @@ pub fn exercise() {
             },
             true,
         );
-        // Process signalling rules (RFC 0052): system subjects (root) may
+        // Process signalling rules: system subjects (root) may
         // signal system and user processes, and user subjects may signal user
         // processes; the uid check in `send_signal_to` remains the floor.
         for (subject, object) in [

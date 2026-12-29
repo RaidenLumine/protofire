@@ -130,8 +130,8 @@ printf 'ntfs image check passed: mounted a volume mkntfs made, read the host'"'"
 #
 # `mkntfs -C` makes a volume whose files are compressed, so this is a
 # compressed `$DATA` that no part of this driver wrote.  Its runs name
-# clusters holding an LZNT1 bitstream.  RFC 0013 refused to read them rather
-# than answer with the bitstream; RFC 0014 decodes them, and this is where that
+# clusters holding an LZNT1 bitstream.  The driver previously refused to read
+# them rather than answer with raw bytes; it now decodes them, and this is where that
 # is proven on a volume the driver did not build: the file this script injected
 # is what the driver's bytes are held against, whole and from the middle.
 compressed="$work/compressed.ntfs"

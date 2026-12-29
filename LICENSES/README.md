@@ -33,8 +33,7 @@ kernel, which is what the Apache-2.0 half covers.
 Commit `de414291` moved this prose from CC BY-SA 4.0 to CC BY 4.0.  Its
 argument is recorded there.
 
-[RFC 0025](../docs/rfcs/0025-return-the-prose-to-cc-by-sa-4.0.md) records the
-decision to return to share-alike and the permission from the two outside
+The documentation returned to share-alike with permission from the two outside
 contributors whose prose had landed under that earlier choice.  No
 contribution is left under the old terms.
 
