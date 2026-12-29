@@ -231,26 +231,28 @@ pub fn end_current(frame: &mut arch::Context, status: usize) -> arch::CallOutcom
     advance_with_status(frame, true, status)
 }
 
-/// Release every descriptor `pid` owns, abandon any in-flight block submit,
-/// and report how many descriptors went back.
+/// Release every descriptor `pid` owns, drain its handle mailbox, abandon any
+/// in-flight block submit, and report how many descriptors went back.
 ///
 /// Called outside the scheduler's lock: the registry and block service have
 /// their own locks and the order is scheduler-then-registry (see
 /// `with_scheduler`'s lock-order note).
 fn release_descriptors_for(pid: u32) {
     #[cfg(target_os = "none")]
-    let submits = with_scheduler(|scheduler| {
+    let (mailbox, submits) = with_scheduler(|scheduler| {
+        let mut mailbox = alloc::vec::Vec::new();
         let mut submits = alloc::vec::Vec::new();
         if let Some(scheduler) = scheduler.as_mut() {
             for task in &mut scheduler.tasks {
-                if task.pid == pid
-                    && let Some(record) = task.service_submit.take()
-                {
-                    submits.push(record);
+                if task.pid == pid {
+                    mailbox.extend(task.drain_handle_mailbox());
+                    if let Some(record) = task.service_submit.take() {
+                        submits.push(record);
+                    }
                 }
             }
         }
-        submits
+        (mailbox, submits)
     });
     if let Some(released) = crate::syscall::release_owned(pid)
         && released > 0
@@ -262,8 +264,13 @@ fn release_descriptors_for(pid: u32) {
         arch::serial::write_str(" descriptor(s)\n");
     }
     #[cfg(target_os = "none")]
-    for record in submits {
-        crate::service::block::abandon(record.token, record.bounce);
+    {
+        if !mailbox.is_empty() {
+            crate::syscall::table::release_descriptors(mailbox);
+        }
+        for record in submits {
+            crate::service::block::abandon(record.token, record.bounce);
+        }
     }
 }
 

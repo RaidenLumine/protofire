@@ -1017,6 +1017,22 @@ pub fn release_owned(owner: u32) -> Option<usize> {
     Some(released)
 }
 
+/// Drop a batch of descriptors that are no longer in the table (such as a dead
+/// process's handle mailbox) and run their close side effects.
+#[cfg_attr(not(target_os = "none"), allow(dead_code))]
+pub(crate) fn release_descriptors(descriptors: Vec<Descriptor>) -> usize {
+    let mut effects = descriptors::CloseEffects::default();
+    let count = descriptors.len();
+    for descriptor in &descriptors {
+        effects.record(descriptor);
+    }
+    drop(descriptors);
+    if !effects.is_empty() {
+        effects.notify(false);
+    }
+    count
+}
+
 /// The DCCP listening port a descriptor names, if it names one and the
 /// registry is up.
 ///

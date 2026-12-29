@@ -658,6 +658,24 @@ impl Task {
         self.handle_mailbox_len -= 1;
         taken.map(|descriptor| (descriptor, donor, rights))
     }
+
+    /// Drain every handle still waiting in this task's mailbox and reset all
+    /// mailbox metadata so a reused task slot starts clean.
+    #[cfg(target_os = "none")]
+    pub(crate) fn drain_handle_mailbox(
+        &mut self,
+    ) -> alloc::vec::Vec<crate::syscall::table::Descriptor> {
+        let mut drained = alloc::vec::Vec::new();
+        for slot in &mut self.handle_mailbox {
+            if let Some(descriptor) = slot.take() {
+                drained.push(descriptor);
+            }
+        }
+        self.handle_senders = [0; HANDLE_MAILBOX_SLOTS];
+        self.handle_rights = [0; HANDLE_MAILBOX_SLOTS];
+        self.handle_mailbox_len = 0;
+        drained
+    }
 }
 
 /// The most bytes a `PR_SET_NAME` name may hold.
