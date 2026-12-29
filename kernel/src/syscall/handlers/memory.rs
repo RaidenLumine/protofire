@@ -140,6 +140,10 @@ pub fn shm_get(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Resu
         return Err(Error::InvalidArgument);
     }
     let create = flags & memory_abi::IPC_CREAT != 0;
+    let caller_uid = arguments
+        .context
+        .caller_uid
+        .unwrap_or(security::token::ROOT_USER_ID);
     // A key the caller names must exist unless it asked to create it, which is
     // the whole of what `IPC_CREAT` means; `IPC_PRIVATE` skips the question
     // because a private region has no name to find.
@@ -147,7 +151,11 @@ pub fn shm_get(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Resu
         #[cfg(target_os = "none")]
         {
             let region = crate::shm::target::lookup(key).ok_or(Error::NotFound)?;
-            if region.lock().marked() {
+            let region = region.lock();
+            if !region.allows_uid(caller_uid) {
+                return Err(Error::PermissionDenied);
+            }
+            if region.marked() {
                 return Err(Error::Busy);
             }
         }
@@ -159,16 +167,19 @@ pub fn shm_get(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Resu
     {
         let identifier = if key == memory_abi::IPC_PRIVATE {
             let identifier = crate::shm::target::next_private();
-            crate::shm::target::create(identifier, bytes).ok_or(Error::OutOfMemory)?;
+            crate::shm::target::create(identifier, bytes, caller_uid).ok_or(Error::OutOfMemory)?;
             identifier
         } else if create {
             // Lookup and creation are one operation.  A split lookup/create
             // lets two CPUs both create the same named key.
-            crate::shm::target::get_or_create(key, bytes)?;
+            crate::shm::target::get_or_create(key, bytes, caller_uid)?;
             key
         } else {
             let existing = crate::shm::target::lookup(key).ok_or(Error::NotFound)?;
             let existing = existing.lock();
+            if !existing.allows_uid(caller_uid) {
+                return Err(Error::PermissionDenied);
+            }
             if existing.marked() {
                 return Err(Error::Busy);
             }
@@ -181,7 +192,7 @@ pub fn shm_get(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Resu
     }
     #[cfg(not(target_os = "none"))]
     {
-        let _ = create;
+        let _ = (create, caller_uid);
         Err(Error::NotImplemented)
     }
 }
@@ -221,10 +232,14 @@ pub fn shm_at(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Resul
 
     #[cfg(target_os = "none")]
     {
+        let caller_uid = arguments
+            .context
+            .caller_uid
+            .unwrap_or(security::token::ROOT_USER_ID);
         // `attach` owns the whole transition: pending, mapping, then the
         // attached count.  A second count here would make one mapping look like
         // two and prevent `IPC_RMID` from ever reaching zero.
-        let base = crate::shm::target::attach(identifier, writable, executable)?;
+        let base = crate::shm::target::attach(identifier, writable, executable, caller_uid)?;
         Ok(Dispatch::complete(base))
     }
     #[cfg(not(target_os = "none"))]
@@ -283,6 +298,14 @@ pub fn shm_ctl(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Resu
             validate_zeroed_args(arguments.context, 2)?;
             #[cfg(target_os = "none")]
             {
+                let caller_uid = arguments
+                    .context
+                    .caller_uid
+                    .unwrap_or(security::token::ROOT_USER_ID);
+                let region = crate::shm::target::lookup(identifier).ok_or(Error::NotFound)?;
+                if !region.lock().allows_uid(caller_uid) {
+                    return Err(Error::PermissionDenied);
+                }
                 if !crate::shm::target::mark(identifier) {
                     return Err(Error::NotFound);
                 }
@@ -307,6 +330,14 @@ pub fn shm_ctl(_table: &mut SyscallTable, arguments: &mut Arguments<'_>) -> Resu
             }
             #[cfg(target_os = "none")]
             {
+                let caller_uid = arguments
+                    .context
+                    .caller_uid
+                    .unwrap_or(security::token::ROOT_USER_ID);
+                let region = crate::shm::target::lookup(identifier).ok_or(Error::NotFound)?;
+                if !region.lock().allows_uid(caller_uid) {
+                    return Err(Error::PermissionDenied);
+                }
                 let (bytes, attaches) =
                     crate::shm::target::stat(identifier).ok_or(Error::NotFound)?;
                 destination[memory_abi::SHM_STAT_BYTES_OFFSET

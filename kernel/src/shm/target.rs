@@ -96,13 +96,15 @@ fn take_frames(pages: usize) -> Option<Vec<usize>> {
 /// zero pages is refused before anything is taken: a name with nothing behind
 /// it is not a region.
 #[cfg(target_os = "none")]
-pub(crate) fn create(key: i32, bytes: usize) -> Option<Arc<sync::Mutex<Region>>> {
+pub(crate) fn create(key: i32, bytes: usize, owner_uid: u32) -> Option<Arc<sync::Mutex<Region>>> {
     let pages = bytes.div_ceil(paging::PAGE_SIZE);
     if pages == 0 {
         return None;
     }
     let frames = take_frames(pages)?;
-    let region = Arc::new(sync::Mutex::new(Region::with_frames(key, bytes, frames)));
+    let region = Arc::new(sync::Mutex::new(Region::with_frames(
+        key, bytes, owner_uid, frames,
+    )));
     REGIONS.lock().push(region.clone());
     Some(region)
 }
@@ -123,12 +125,16 @@ pub(crate) fn create(key: i32, bytes: usize) -> Option<Arc<sync::Mutex<Region>>>
 pub(crate) fn get_or_create(
     key: i32,
     bytes: usize,
+    owner_uid: u32,
 ) -> Result<Arc<sync::Mutex<Region>>, abi::Error> {
     let mut regions = REGIONS.lock();
     if let Some(position) = regions.iter().position(|region| region.lock().key == key) {
         let entry = regions[position].clone();
         drop(regions);
         let region = entry.lock();
+        if !region.allows_uid(owner_uid) {
+            return Err(abi::Error::PermissionDenied);
+        }
         if region.marked() {
             return Err(abi::Error::Busy);
         }
@@ -144,7 +150,9 @@ pub(crate) fn get_or_create(
         return Err(abi::Error::InvalidArgument);
     }
     let frames = take_frames(pages).ok_or(abi::Error::OutOfMemory)?;
-    let region = Arc::new(sync::Mutex::new(Region::with_frames(key, bytes, frames)));
+    let region = Arc::new(sync::Mutex::new(Region::with_frames(
+        key, bytes, owner_uid, frames,
+    )));
     regions.push(region.clone());
     Ok(region)
 }
@@ -172,10 +180,14 @@ pub(crate) fn attach(
     identifier: i32,
     writable: bool,
     executable: bool,
+    caller_uid: u32,
 ) -> Result<usize, abi::Error> {
     let region = lookup(identifier).ok_or(abi::Error::NotFound)?;
     let (frames, bytes) = {
         let mut region = region.lock();
+        if !region.allows_uid(caller_uid) {
+            return Err(abi::Error::PermissionDenied);
+        }
         if !region.begin_attach_with(writable, executable) {
             // A region marked by `IPC_RMID` accepts no new attach.  Existing
             // mappings and a fork's inherited mapping are the two exceptions,

@@ -65,6 +65,8 @@ pub struct Region {
     /// `IPC_PRIVATE`, because two private regions are two regions: a key of
     /// zero would make the second `ShmGet` of zero answer the first.
     key: i32,
+    /// User id that created this region (root and the owner may attach/control it).
+    owner_uid: u32,
     /// How many attaches exist right now, this caller's included.
     attaches: usize,
     /// How many attaches are being built and are not counted yet.
@@ -127,9 +129,15 @@ impl Region {
         &self.frames
     }
 
+    /// Whether `uid` is permitted to open, attach, stat or mark this region.
+    pub fn allows_uid(&self, uid: u32) -> bool {
+        uid == security::token::ROOT_USER_ID || uid == self.owner_uid
+    }
+
     fn new(key: i32, bytes: usize) -> Region {
         Region {
             key,
+            owner_uid: security::token::ROOT_USER_ID,
             attaches: 0,
             pending: 0,
             marked: false,
@@ -141,9 +149,10 @@ impl Region {
     }
 
     #[cfg(target_os = "none")]
-    fn with_frames(key: i32, bytes: usize, frames: Vec<usize>) -> Region {
+    fn with_frames(key: i32, bytes: usize, owner_uid: u32, frames: Vec<usize>) -> Region {
         Region {
             key,
+            owner_uid,
             attaches: 0,
             pending: 0,
             marked: false,
@@ -333,6 +342,15 @@ mod tests {
             assert!(!abi::syscall::is_error_status(word), "{identifier}");
             assert_eq!(word as i32, identifier);
         }
+    }
+
+    #[test]
+    fn region_enforces_owner_uid_with_root_override() {
+        let mut region = make(0x2222, 4096);
+        region.owner_uid = 1000;
+        assert!(region.allows_uid(0));
+        assert!(region.allows_uid(1000));
+        assert!(!region.allows_uid(1001));
     }
 
     /// A key names one region, and asking for it twice answers the same one.
