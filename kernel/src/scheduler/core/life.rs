@@ -805,13 +805,6 @@ impl Scheduler {
         // lookups cannot fail today, but "cannot fail" and "leaks a whole
         // address space if it does" are not a pair worth keeping, and the
         // checked form costs one branch on a path that already parsed a file.
-        let Some(pid) = self.tasks.get(task_index).map(|task| task.pid()) else {
-            // SAFETY: this space was built by the call chain above and no
-            // instruction since could have installed it, which is
-            // `release`'s contract.
-            unsafe { space.release() };
-            return Err(abi::Error::InternalError);
-        };
         let Some(task) = self.tasks.get_mut(task_index) else {
             // SAFETY: this space was built by the call chain above and no
             // instruction since could have installed it, which is
@@ -849,7 +842,9 @@ impl Scheduler {
         // then inherited the previous program's fault handler and its
         // undelivered signals, which is a channel between two images that never
         // agreed to share anything.
+        let pid = task.pid;
         task.clear_image_state();
+        self.signals.remove(&pid);
         // The new image's path, which is the one the program will read back:
         // `exec` replaced what the task runs, so the path it was started from
         // is this call's argument and not the previous image's.

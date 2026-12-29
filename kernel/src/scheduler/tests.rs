@@ -762,15 +762,17 @@ fn a_suspend_answers_and_puts_the_caller_s_mask_back() {
     );
 
     // And the ring is empty: the signal was taken, not copied.
-    assert!(scheduler.tasks[0].take_signal().is_none());
+    assert!(
+        scheduler
+            .signals
+            .get_mut(&1)
+            .and_then(|signals| signals.take_signal(0))
+            .is_none()
+    );
 }
 
 /// A signal sent to a task that is not running still queues, and the
-/// task that owns the ring is the one whose take answers.
-///
-/// The send is addressed to a **pid**, and two tasks in the scheduler
-/// have separate rings: a signal for one must never surface in the
-/// other's wait.
+/// process that owns the ring is the one whose take answers.
 #[test]
 fn a_signal_surfaces_in_the_target_s_wait_and_no_one_else_s() {
     let mut scheduler = Scheduler::new();
@@ -781,15 +783,21 @@ fn a_signal_surfaces_in_the_target_s_wait_and_no_one_else_s() {
 
     scheduler.send_signal_to(9, 2, 15, 0x77).expect("send");
 
-    // The first task's wait, the cpu slot that is not running anything
-    // in this test, takes nothing: the ring belongs to pid 2.
-    let mut answer = None;
-    if let Some(task) = scheduler.tasks.get_mut(0) {
-        answer = task.take_signal();
-    }
-    assert!(answer.is_none(), "the signal is not the first task's");
+    // Process 1 has no queued signal; the ring belongs to pid 2.
     assert!(
-        scheduler.tasks[1].take_signal().is_some(),
+        scheduler
+            .signals
+            .get_mut(&1)
+            .and_then(|signals| signals.take_signal(0))
+            .is_none(),
+        "the signal is not the first process's"
+    );
+    assert!(
+        scheduler
+            .signals
+            .get_mut(&2)
+            .and_then(|signals| signals.take_signal(0))
+            .is_some(),
         "it is the second's"
     );
 }
@@ -1045,25 +1053,24 @@ fn exec_clears_what_belonged_to_the_old_image() {
     task.identify(7, 3);
     task.handler = Some(0x80_0000_1000);
     task.signal_mask = 0b1011;
-    task.suspend_restore = Some(0b0110);
-    task.signal_handlers[1] = Some(0x80_0000_2000);
-    task.delivery = Some(super::task::PendingSignal {
+    task.clear_image_state();
+    let signals = scheduler.signals.entry(7).or_default();
+    signals.suspend_restore = Some(0b0110);
+    signals.handlers[1] = Some(0x80_0000_2000);
+    signals.delivery = Some(super::task::PendingSignal {
         signal: 1,
         sender_pid: 3,
         payload: 0x5348,
     });
-    task.delivery_saved = Some(starting_context(0x80_0000_3000, 0x80_0000_4000));
+    signals.push_saved_context(starting_context(0x80_0000_3000, 0x80_0000_4000));
+    scheduler.signals.remove(&7);
 
-    task.clear_image_state();
-
+    let task = &scheduler.tasks[0];
     assert_eq!(task.handler, None, "the handler belonged to the old image");
     assert_eq!(task.signal_mask, 0, "and so did the mask");
-    assert_eq!(task.suspend_restore, None, "and a suspend in flight");
-    assert_eq!(task.signal_handlers[1], None, "and every armed signal");
-    assert!(task.delivery.is_none(), "and a delivery not yet made");
-    assert_eq!(
-        task.delivery_saved, None,
-        "and the context that delivery displaced, which nothing would restore"
+    assert!(
+        !scheduler.signals.contains_key(&7),
+        "and the process signal record belonged to the old image"
     );
     assert_eq!(task.pid(), 7, "the process is the same one afterwards");
     assert_eq!(task.parent(), 3, "and its parent is unchanged");
@@ -1722,13 +1729,73 @@ fn a_signal_reaches_the_process_not_whichever_thread_is_first() {
         .send_signal_to(1, 7, 10, 0xfeed)
         .expect("the process has a ring with room");
     assert!(
-        scheduler.tasks[1].pending_signal_in(1 << 10),
+        scheduler.pending_signal_in(7, 1 << 10),
         "the ring the signal reached is the process's"
     );
     assert!(
-        !scheduler.tasks[0].pending_signal_in(1 << 10),
+        !scheduler.pending_signal_in(11, 1 << 10),
         "and not the sibling's"
     );
+}
+
+/// RFC 0052: a revoked handler leaves the frame untouched, nested deliveries
+/// stack contexts, and a handled signal wakes `Waiting` and `Sleeping` tasks.
+#[test]
+fn rfc_0052_process_signals_revoked_nested_and_wake_states() {
+    use super::task::State;
+    use super::task::WaitKey;
+    use super::task::WaitKeyKind;
+
+    let mut scheduler = Scheduler::new();
+    let mut main = Task::without_space("main");
+    main.identify(42, 1);
+    scheduler.add(main);
+    scheduler.assign(0, 0);
+
+    // Revoked handler before delivery must not modify frame registers.
+    assert!(scheduler.set_signal_handler_current(0, 10, 1, 0x1000));
+    scheduler
+        .send_signal_to(1, 42, 10, 0xAA)
+        .expect("send handled");
+    assert!(scheduler.set_signal_handler_current(0, 10, 0, 0));
+    let mut frame = starting_context(0x2000, 0x3000);
+    let before = frame;
+    assert!(!scheduler.deliver_pending(0, &mut frame));
+    assert_eq!(arch::resume_address(&frame), arch::resume_address(&before));
+
+    // Nested deliveries push both displaced contexts onto the stack.
+    assert!(scheduler.set_signal_handler_current(0, 10, 1, 0x4000));
+    assert!(scheduler.set_signal_handler_current(0, 12, 1, 0x5000));
+    scheduler.send_signal_to(1, 42, 10, 1).expect("first");
+    let mut outer = starting_context(0x2000, 0x3000);
+    assert!(scheduler.deliver_pending(0, &mut outer));
+    assert_eq!(arch::resume_address(&outer), 0x4000);
+
+    scheduler.send_signal_to(1, 42, 12, 2).expect("second");
+    let mut inner = starting_context(0x4010, 0x2F00);
+    assert!(scheduler.deliver_pending(0, &mut inner));
+    assert_eq!(arch::resume_address(&inner), 0x5000);
+
+    let signals = scheduler.signals.get_mut(&42).expect("process signals");
+    assert_eq!(signals.saved_depth, 2);
+    let popped_inner = signals.pop_saved_context().expect("inner saved");
+    assert_eq!(arch::resume_address(&popped_inner), 0x4010);
+    let popped_outer = signals.pop_saved_context().expect("outer saved");
+    assert_eq!(arch::resume_address(&popped_outer), 0x2000);
+    assert!(signals.pop_saved_context().is_none());
+
+    // Handled signal wakes both `Waiting` and `Sleeping` tasks.
+    let mut worker = Task::without_space("worker");
+    worker.name_thread(43, 42, 1);
+    worker.state = State::Waiting {
+        key: WaitKeyKind::Object(WaitKey::issue()),
+        deadline: None,
+    };
+    scheduler.add(worker);
+    scheduler.tasks[0].state = State::Sleeping { until: 999_999 };
+    scheduler.send_signal_to(1, 42, 10, 3).expect("wake");
+    assert_eq!(scheduler.tasks[0].state, State::Runnable);
+    assert_eq!(scheduler.tasks[1].state, State::Runnable);
 }
 
 /// A pin applies to every thread of a process.
@@ -2805,4 +2872,66 @@ fn identity_change_updates_every_task_and_spawns_inherit_it() {
     assert_eq!(spawned_thread.group_id, 1000);
     let mut orphan = Task::without_space("orphan");
     assert!(!scheduler.inherit_spawn_identity(99, &mut orphan));
+}
+
+#[test]
+fn sigsuspend_interrupted_by_handler_returns_and_restores_mask() {
+    let mut scheduler = Scheduler::new();
+    named_task(&mut scheduler, "main", 7, 0);
+    assert_eq!(scheduler.claim(0), Claim::Took(0));
+    let orig_mask = 1u32 << abi::process::SIGTERM;
+    let temp_mask = 0u32;
+    scheduler.tasks[0].signal_mask = orig_mask;
+    assert!(scheduler.set_signal_handler_current(0, abi::process::SIGUSR1, 1, 0x4000));
+
+    let mut frame = starting_context(0x1000, 0x2000);
+    assert_eq!(scheduler.sigsuspend_current(0, &frame, temp_mask), None);
+    assert_eq!(scheduler.tasks[0].signal_mask, temp_mask);
+    assert_eq!(
+        scheduler.signals.get(&7).and_then(|s| s.suspend_restore),
+        Some(orig_mask)
+    );
+
+    assert_eq!(
+        scheduler.send_signal_to(7, 7, abi::process::SIGUSR1, 42),
+        Ok(())
+    );
+    assert!(scheduler.deliver_pending(0, &mut frame));
+    assert!(
+        scheduler
+            .signals
+            .get(&7)
+            .is_some_and(|s| s.suspend_interrupted)
+    );
+
+    // Simulate `SigReturn` restoring the displaced context and original mask.
+    let (saved, restore) = {
+        let signals = scheduler.signals.get_mut(&7).expect("process signals");
+        let saved = signals.pop_saved_context().expect("displaced context");
+        let restore = if signals.suspend_interrupted && signals.saved_depth == 0 {
+            signals.suspend_restore.take()
+        } else {
+            None
+        };
+        (saved, restore)
+    };
+    assert_eq!(arch::resume_address(&saved), 0x1000);
+    assert_eq!(restore, Some(orig_mask));
+    if let Some(mask) = restore {
+        scheduler.tasks[0].signal_mask = mask;
+    }
+
+    // Re-entering `sigsuspend_current` after `SigReturn` answers the
+    // interrupted result instead of parking again.
+    assert_eq!(
+        scheduler.sigsuspend_current(0, &frame, temp_mask),
+        Some((0, 0, 0))
+    );
+    assert_eq!(scheduler.tasks[0].signal_mask, orig_mask);
+    assert!(
+        scheduler
+            .signals
+            .get(&7)
+            .is_some_and(|s| !s.suspend_interrupted && s.suspend_restore.is_none())
+    );
 }

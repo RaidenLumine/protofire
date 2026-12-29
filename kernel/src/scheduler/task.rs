@@ -376,15 +376,6 @@ pub struct Task {
     /// printed `parallel, programs ended on 0`, both truthfully, because the
     /// program's last instruction happened to run on the other CPU.
     pub(crate) ran_off_boot_cpu: usize,
-    /// The signals other processes have sent this one and not been taken.
-    ///
-    /// A fixed ring rather than a growable list: a sender that fills it has
-    /// a target that is not consuming, and `Busy` is the answer that says so
-    ///, an unbounded queue would be one process's runaway loop holding
-    /// every other task's memory.  The depth is eight, which is what a boot
-    /// whose programs exchange one signal needs and far short of a heap's
-    /// worth.
-    pub(crate) signals: [Option<PendingSignal>; TASK_SIGNAL_QUEUE],
     /// The mask whose bit `n` blocks signal `n`.
     ///
     /// A masked signal still queues, the sender's send succeeded and the
@@ -392,14 +383,6 @@ pub struct Task {
     /// does not take it until something clears the bit.  `0` is the fresh
     /// task's mask: everything deliverable.
     pub(crate) signal_mask: u32,
-    /// The mask a `SigSuspend` will put back when its signal answers.
-    ///
-    /// A suspend parks, and the wake resumes the **call**, which re-enters
-    /// with the same argument: without this slot the retry could not tell
-    /// the mask to restore from the mask it was told to run under, and the
-    /// original would be lost to the suspend's own.  `None` is a task not
-    /// inside a suspend.
-    pub(crate) suspend_restore: Option<u32>,
     /// The absolute deadline of the blocking wait in flight, if one is.
     ///
     /// A wait whose answer is "zero, the wait ran out" parks the rewinding
@@ -525,55 +508,124 @@ pub struct Task {
     pub(crate) user_id: security::token::UserId,
     /// The process's primary group, for the reason `user_id` gives.
     pub(crate) group_id: security::token::GroupId,
-    /// The handlers a program installed, by signal number.
-    ///
-    /// An installed handler changes what a send **does**: the signal is
-    /// delivered, the program's context redirected to the handler with the
-    /// record in its argument registers, rather than queued for a wait.
-    /// `None` is the default, which is the queue.
-    pub(crate) signal_handlers: [Option<usize>; SIGNAL_COUNT],
-    /// A signal waiting to be delivered, on the task's next install.
-    ///
-    /// The task that owns this may be running on another CPU, whose trap
-    /// frame is live, a context the kernel must not reach into mid-flight.
-    /// So the send only records, and the one place that copies this task's
-    /// context into a frame the epilogue is about to resume is where the
-    /// redirection happens.
-    pub(crate) delivery: Option<PendingSignal>,
-    /// The **whole context** a delivery displaced, waiting for the handler's
-    /// `SigReturn`.
-    ///
-    /// The delivery redirects the program's registers to the record, and the
-    /// program was interrupted between two instructions that were budgeting
-    /// **no call at all**, an address computed into a register with its load
-    /// one instruction ahead is the measured case, and a handler that runs on
-    /// the interrupted registers destroys exactly such a value by every rule
-    /// of its own calling convention.  Six words saved here would cover the
-    /// argument registers and nothing else; the whole context is what makes
-    /// the delivery transparent, and the task already stores one for a
-    /// preemption, so the shape costs nothing new.  `SigReturn` is the only
-    /// thing that takes it out.
-    pub(crate) delivery_saved: Option<Context>,
 }
 
 /// How many signals the ABI defines, `1..=31`, and therefore the width of
 /// a handler table indexed by signal.
 pub(crate) const SIGNAL_COUNT: usize = 32;
 
-impl Task {
-    /// The handler a program installed for `signal`, if it did.
-    pub(crate) fn signal_handler_for(&self, signal: usize) -> Option<usize> {
-        self.signal_handlers.get(signal).copied().flatten()
+/// Maximum depth of nested signal deliveries for one process (RFC 0052).
+pub(crate) const SIGNAL_DELIVERY_DEPTH: usize = 8;
+
+/// Process-scoped signal state, owned by the scheduler and keyed by `pid`.
+///
+/// Every thread of a process shares one pending queue, one handler table, one
+/// pending delivery slot, a bounded displaced-context stack and the
+/// `SigSuspend` interruption state (RFC 0052).
+pub(crate) struct ProcessSignals {
+    pub(crate) queue: [Option<PendingSignal>; TASK_SIGNAL_QUEUE],
+    pub(crate) handlers: [Option<usize>; SIGNAL_COUNT],
+    pub(crate) delivery: Option<PendingSignal>,
+    pub(crate) saved_contexts: [Option<Context>; SIGNAL_DELIVERY_DEPTH],
+    pub(crate) saved_depth: usize,
+    pub(crate) suspend_restore: Option<u32>,
+    pub(crate) suspend_interrupted: bool,
+}
+
+impl Default for ProcessSignals {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ProcessSignals {
+    pub(crate) const fn new() -> Self {
+        Self {
+            queue: [const { None }; TASK_SIGNAL_QUEUE],
+            handlers: [const { None }; SIGNAL_COUNT],
+            delivery: None,
+            saved_contexts: [const { None }; SIGNAL_DELIVERY_DEPTH],
+            saved_depth: 0,
+            suspend_restore: None,
+            suspend_interrupted: false,
+        }
     }
 
-    /// Install (or withdraw, with `None`) the handler for one signal.
-    pub(crate) fn set_signal_handler(&mut self, signal: usize, handler: Option<usize>) {
-        self.signal_handlers[signal] = handler;
+    pub(crate) fn handler_for(&self, signal: usize) -> Option<usize> {
+        self.handlers.get(signal).copied().flatten()
     }
 
-    /// Take a pending delivery, if the task has one.
+    pub(crate) fn set_handler(&mut self, signal: usize, handler: Option<usize>) {
+        if let Some(slot) = self.handlers.get_mut(signal) {
+            *slot = handler;
+        }
+    }
+
     pub(crate) fn take_delivery(&mut self) -> Option<PendingSignal> {
         self.delivery.take()
+    }
+
+    pub(crate) fn push_saved_context(&mut self, context: Context) -> bool {
+        if self.saved_depth >= SIGNAL_DELIVERY_DEPTH {
+            return false;
+        }
+        self.saved_contexts[self.saved_depth] = Some(context);
+        self.saved_depth += 1;
+        true
+    }
+
+    #[cfg_attr(not(target_os = "none"), allow(dead_code))]
+    pub(crate) fn pop_saved_context(&mut self) -> Option<Context> {
+        if self.saved_depth == 0 {
+            return None;
+        }
+        self.saved_depth -= 1;
+        self.saved_contexts[self.saved_depth].take()
+    }
+
+    /// Take the oldest pending signal that `mask` does not block.
+    pub(crate) fn take_signal(&mut self, mask: u32) -> Option<PendingSignal> {
+        let taken = self.queue.iter_mut().find(|slot| match slot {
+            Some(pending) => mask & (1 << pending.signal) == 0,
+            None => false,
+        });
+        taken.and_then(|slot| slot.take())
+    }
+
+    /// Whether a pending signal named by `mask` is queued.
+    pub(crate) fn pending_signal_in(&self, mask: u32) -> bool {
+        self.queue
+            .iter()
+            .any(|slot| matches!(slot, Some(pending) if mask & (1 << pending.signal) != 0))
+    }
+
+    /// Take the oldest pending signal named by `mask`.
+    pub(crate) fn take_signal_in(&mut self, mask: u32) -> Option<PendingSignal> {
+        let taken = self.queue.iter_mut().find(|slot| match slot {
+            Some(pending) => mask & (1 << pending.signal) != 0,
+            None => false,
+        });
+        taken.and_then(|slot| slot.take())
+    }
+
+    /// Queue a signal for the process, or refuse with `Busy` when full.
+    pub(crate) fn queue_signal(
+        &mut self,
+        signal: usize,
+        sender_pid: u32,
+        payload: usize,
+    ) -> Result<(), abi::Error> {
+        let slot = self
+            .queue
+            .iter_mut()
+            .find(|slot| slot.is_none())
+            .ok_or(abi::Error::Busy)?;
+        *slot = Some(PendingSignal {
+            signal,
+            sender_pid,
+            payload,
+        });
+        Ok(())
     }
 }
 
@@ -689,63 +741,6 @@ pub const PROCESS_NAME_MAX: usize = 16;
 pub(crate) const TASK_SIGNAL_QUEUE: usize = 8;
 
 impl Task {
-    /// Take the oldest pending signal the mask does not block.
-    ///
-    /// A masked signal stays queued: the wait that skipped it is not a
-    /// refusal, it is "not yet", and the day the bit clears the ring
-    /// answers.
-    pub(crate) fn take_signal(&mut self) -> Option<PendingSignal> {
-        let mask = self.signal_mask;
-        let taken = self.signals.iter_mut().find(|slot| match slot {
-            Some(pending) => mask & (1 << pending.signal) == 0,
-            None => false,
-        });
-        taken.and_then(|slot| slot.take())
-    }
-
-    /// Whether a pending signal the mask names is queued.
-    pub(crate) fn pending_signal_in(&self, mask: u32) -> bool {
-        self.signals
-            .iter()
-            .any(|slot| matches!(slot, Some(pending) if mask & (1 << pending.signal) != 0))
-    }
-
-    /// Take the oldest pending signal the mask names.
-    ///
-    /// The mask is the reader's own selection, a signalfd's, and not the
-    /// task's: the point of taking a signal through a descriptor is that the
-    /// program held it back from delivery and reads it by fd instead, so the
-    /// task's own mask does not filter here.  A signal outside the mask stays
-    /// queued, the same "not yet" a masked wait leaves, and the day a
-    /// descriptor naming it reads, the ring answers.
-    pub(crate) fn take_signal_in(&mut self, mask: u32) -> Option<PendingSignal> {
-        let taken = self.signals.iter_mut().find(|slot| match slot {
-            Some(pending) => mask & (1 << pending.signal) != 0,
-            None => false,
-        });
-        taken.and_then(|slot| slot.take())
-    }
-
-    /// Queue a signal another process sent, or refuse when the ring is full.
-    pub(crate) fn queue_signal(
-        &mut self,
-        signal: usize,
-        sender_pid: u32,
-        payload: usize,
-    ) -> Result<(), abi::Error> {
-        let slot = self
-            .signals
-            .iter_mut()
-            .find(|slot| slot.is_none())
-            .ok_or(abi::Error::Busy)?;
-        *slot = Some(PendingSignal {
-            signal,
-            sender_pid,
-            payload,
-        });
-        Ok(())
-    }
-
     /// A task that starts at `entry`, with its stack at `stack_top`, in
     /// `space`.
     #[cfg(target_os = "none")]
@@ -768,9 +763,7 @@ impl Task {
             handler: None,
             last_cpu: usize::MAX,
             ran_off_boot_cpu: usize::MAX,
-            signals: [const { None }; TASK_SIGNAL_QUEUE],
             signal_mask: 0,
-            suspend_restore: None,
             wait_until: None,
             #[cfg(target_os = "none")]
             image_path: [0; CURRENT_DIR_MAX],
@@ -801,9 +794,6 @@ impl Task {
             cpu_affinity: crate::scheduler::UNPINNED_AFFINITY,
             user_id: security::token::ROOT_USER_ID,
             group_id: security::token::ROOT_GROUP_ID,
-            signal_handlers: [const { None }; SIGNAL_COUNT],
-            delivery: None,
-            delivery_saved: None,
         }
     }
 
@@ -847,9 +837,7 @@ impl Task {
             handler: None,
             last_cpu: usize::MAX,
             ran_off_boot_cpu: usize::MAX,
-            signals: [const { None }; TASK_SIGNAL_QUEUE],
             signal_mask: 0,
-            suspend_restore: None,
             wait_until: None,
             #[cfg(target_os = "none")]
             image_path: [0; CURRENT_DIR_MAX],
@@ -880,9 +868,6 @@ impl Task {
             cpu_affinity: crate::scheduler::UNPINNED_AFFINITY,
             user_id: security::token::ROOT_USER_ID,
             group_id: security::token::ROOT_GROUP_ID,
-            signal_handlers: [const { None }; SIGNAL_COUNT],
-            delivery: None,
-            delivery_saved: None,
         }
     }
 
@@ -917,14 +902,6 @@ impl Task {
         self.handler = None;
         self.wait_reason = WaitReason::None;
         self.signal_mask = 0;
-        self.suspend_restore = None;
-        self.signal_handlers = [const { None }; SIGNAL_COUNT];
-        self.signals = [const { None }; TASK_SIGNAL_QUEUE];
-        // A delivery mid-flight is one the old image's handler was about to
-        // run.  Clearing `delivery` without clearing what it displaced would
-        // leave a saved context no `SigReturn` will ever claim.
-        self.delivery = None;
-        self.delivery_saved = None;
     }
 
     /// The address space's root, which is what a switch writes.

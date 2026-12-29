@@ -251,9 +251,13 @@ impl Scheduler {
                     exit_record = Some((pid, status));
                 }
             }
-            #[cfg(target_os = "none")]
-            if last_thread && let Some(space) = task.space.as_mut() {
-                detached_attachments = space.detach_logical_attachments();
+            if last_thread {
+                #[cfg(target_os = "none")]
+                let _ = task.drain_handle_mailbox();
+                #[cfg(target_os = "none")]
+                if let Some(space) = task.space.as_mut() {
+                    detached_attachments = space.detach_logical_attachments();
+                }
             }
             task.space.take()
         };
@@ -280,6 +284,7 @@ impl Scheduler {
         }
         if last_thread {
             self.release_orphaned_children(pid);
+            self.signals.remove(&pid);
             for task in &mut self.tasks {
                 if task.pid == pid && task.tid != pid && task.state == State::Finished {
                     task.status_reported = true;
@@ -421,31 +426,36 @@ impl Scheduler {
     /// x86_64 spun forever on a check against a register the record never
     /// reached.
     pub(crate) fn deliver_pending(&mut self, index: usize, frame: &mut Context) -> bool {
-        let Some(delivery) = self
-            .tasks
-            .get_mut(index)
-            .and_then(|task| task.take_delivery())
-        else {
+        let Some(pid) = self.tasks.get(index).map(|task| task.pid) else {
             return false;
         };
-        // The displaced **context** goes into the task, for the `SigReturn`
-        // the handler ends with: the delivery is transparent or it is a
-        // corruption, and the difference is the whole of this frame.
-        if let Some(task) = self.tasks.get_mut(index) {
-            task.delivery_saved = Some(*frame);
+        let Some(signals) = self.signals.get_mut(&pid) else {
+            return false;
+        };
+        let Some(delivery) = signals.take_delivery() else {
+            return false;
+        };
+        // Resolve the handler before modifying any register in `frame`: if a
+        // handler was revoked between send and delivery, drop the stale
+        // delivery without corrupting registers (RFC 0052).
+        let Some(handler) = signals.handler_for(delivery.signal) else {
+            return false;
+        };
+        // Push the displaced context onto the bounded stack; if the stack is
+        // full, leave the delivery pending without touching `frame`.
+        if !signals.push_saved_context(*frame) {
+            signals.delivery = Some(delivery);
+            return false;
+        }
+        if signals.suspend_restore.is_some() {
+            signals.suspend_interrupted = true;
         }
         let resume = arch::resume_address(frame);
         arch::set_argument(frame, 0, delivery.signal);
         arch::set_argument(frame, 1, delivery.sender_pid as usize);
         arch::set_argument(frame, 2, delivery.payload);
         arch::set_argument(frame, 3, resume);
-        if let Some(handler) = self
-            .tasks
-            .get(index)
-            .and_then(|task| task.signal_handler_for(delivery.signal))
-        {
-            arch::set_resume_address(frame, handler);
-        }
+        arch::set_resume_address(frame, handler);
         self.delivered_signals += 1;
         true
     }

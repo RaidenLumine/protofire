@@ -356,16 +356,20 @@ The calls a ring-3 program can make today, and the slots each carries:
   task table is full and no slot is reusable, before reading the image and
   without consuming a pid.
 - **`SendSignal`**, `a0` the target pid; `a1` the signal, `1..=31`; `a2` the
-  payload; `a3` the flags; `a4`-`a5` reserved zero.  Answers zero, or
-  `NotFound` for a pid no task carries and `Busy` for a full ring.
-  `SIGKILL` (9) is the exception: it marks every unfinished task of the
-  target process for termination with status 137 and queues no record, so the
-  ring's room, the mask and any handler do not delay it.  It answers
-  `NotFound` when the process has no unfinished task.  A terminated task is
-  finished by the scheduler instead of having its context installed; the
-  main thread's exit records 137 for a wait, and the process's descriptors
-  and shared-memory attachments are released by the same finish path as
-  `Exit` and fault death.
+  payload; `a3` the flags; `a4`-`a5` reserved zero.  Answers zero,
+  `NotFound` for a pid with no unfinished task, `PermissionDenied` when the
+  sender is neither root nor the target's uid or when MAC refuses
+  `MAC_PERM_SIGNAL` (RFC 0052), and `Busy` for a full ring.  The signal ring,
+  handler table, delivery slot and bounded displaced-context stack belong to
+  the process record, so every thread observes them through its pid.
+  `SIGKILL` (9) uses the same authorization check, then marks every unfinished
+  task of the target process for termination with status 137 and queues no
+  record, so the ring's room, the mask and any handler do not delay it.  It
+  answers `NotFound` when the process has no unfinished task.  A terminated
+  task is finished by the scheduler instead of having its context installed;
+  the main thread's exit records 137 for a wait, and the process's
+  descriptors, handle mailbox and shared-memory attachments are released by
+  the same finish path as `Exit` and fault death.
 - **`WaitSignal`**, `a0` the record; `a1` its length, at least 24 bytes;
   `a2`-`a5` reserved zero.  Blocks until a signal the mask does not block
   answers, and fills the record, signal, sender, payload, little-endian.
@@ -399,16 +403,21 @@ The calls a ring-3 program can make today, and the slots each carries:
   `SIGKILL` is `InvalidArgument`: that signal cannot be blocked.
 - **`SigSuspend`**, `a0` the mask; `a1` the flags; `a2` the record; `a3` its
   length; `a4`-`a5` reserved zero.  Blocks under the mask until an unblocked
-  signal answers, fills the record, and puts the caller's own mask back.  A
-  mask naming `SIGKILL` is `InvalidArgument`, for the reason `SetSignalMask`
-  refuses it.
+  signal answers, fills the record, and puts the caller's own mask back.  When
+  interrupted by a delivered handler, `SigReturn` restores the caller's
+  original mask and `SigSuspend` answers zero with a zeroed record instead of
+  re-entering the park (RFC 0052).  A mask naming `SIGKILL` is
+  `InvalidArgument`, for the reason `SetSignalMask` refuses it.
 - **`SetSignalHandler`**, `a0` the signal; `a1` the action (`1` install,
   `0` withdraw); `a2` the handler's address; `a3`-`a5` reserved zero.
   Answers zero.  `SIGKILL` is `InvalidArgument`: a handler cannot resist
-  termination.
+  termination.  An install with `action == 1` requires a non-zero address in
+  the user window.
 - **`SigReturn`**, `a0` the resume; `a1`-`a5` reserved zero.  The delivered
-  handler's only exit: the kernel puts the interrupted context back and the
-  interrupted flow resumes at `a0`.  Control does not come back.
+  handler's only exit: the kernel pops one saved context from the process's
+  bounded delivery stack (RFC 0052) and the interrupted flow resumes.  Control
+  does not come back.  An address outside the user window or an empty stack
+  is `InvalidArgument`.
 - **`GetTimeOfDay`**, `a0` the clock, `0` for `CLOCK_MONOTONIC` and `1` for
   `CLOCK_REALTIME`; `a1` the record; `a2` its length, at least
   `TIME_RECORD_SIZE`; `a3`-`a5` reserved zero.  Answers zero, with the record

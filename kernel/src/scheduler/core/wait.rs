@@ -372,8 +372,21 @@ impl Scheduler {
             .find(|task| task.pid == sender_pid && task.tid == task.pid)
             .or_else(|| self.tasks.iter().find(|task| task.pid == sender_pid))
             .map(|task| task.user_id);
-        let may_signal = |target_uid: u32| {
-            sender_uid.is_none_or(|uid| uid == security::token::ROOT_USER_ID || uid == target_uid)
+        let may_signal = |target_uid: u32| -> Result<(), abi::Error> {
+            let Some(uid) = sender_uid else {
+                return Ok(());
+            };
+            if uid != security::token::ROOT_USER_ID && uid != target_uid {
+                return Err(abi::Error::PermissionDenied);
+            }
+            let subject = security::token::SecurityToken::for_caller(uid, 0).mac_type();
+            let target = security::token::SecurityToken::for_caller(target_uid, 0).mac_type();
+            security::mac::check_process(
+                subject,
+                target,
+                security::mac::types::MAC_PERM_SIGNAL,
+                uid,
+            )
         };
         // `SIGKILL` is the one signal whose action is termination: it ends
         // the whole process and every thread of it, does not queue a record,
@@ -387,9 +400,7 @@ impl Scheduler {
                 .find(|task| task.pid == pid && task.state != State::Finished && !task.exiting)
                 .map(|task| task.user_id)
                 .ok_or(abi::Error::NotFound)?;
-            if !may_signal(target_uid) {
-                return Err(abi::Error::PermissionDenied);
-            }
+            may_signal(target_uid)?;
             for task in &mut self.tasks {
                 if task.pid != pid || task.state == State::Finished || task.exiting {
                     continue;
@@ -404,41 +415,54 @@ impl Scheduler {
             self.wake_other_cpus_after_send();
             return Ok(());
         }
-        // The **main thread**, which is `tid == pid`: the signal ring belongs
-        // to the process, and RFC 0018 puts it there rather than per task, so
-        // a signal sent to the process must reach the ring whichever thread
-        // happens to be running.  A search that took the first task with the
-        // pid could land on a spawned sibling whose own ring nothing reads.
-        let target = self
-            .tasks
-            .iter_mut()
-            .find(|task| task.pid == pid && task.tid == task.pid)
-            .ok_or(abi::Error::NotFound)?;
-        if !may_signal(target.user_id) {
-            return Err(abi::Error::PermissionDenied);
-        }
-        // A signal with an installed handler, and unblocked, is **delivered**
-        // rather than queued: the target's context is redirected at its next
-        // install, which is the POSIX reading of "a handled signal does not
-        // wait for a wait".  The delivery slot holds one; a second arrives
-        // while the first is undelivered and queues beside it, because a
-        // slot overwritten is a signal lost.
-        let delivered = target.signal_mask & (1 << signal) == 0
-            && target.signal_handler_for(signal).is_some()
-            && {
-                if target.delivery.is_none() {
-                    target.delivery = Some(crate::scheduler::task::PendingSignal {
-                        signal,
-                        sender_pid,
-                        payload,
-                    });
-                    true
-                } else {
-                    false
+        // Signals belong to the process record keyed by `pid`, reachable as
+        // long as any thread of the process is unfinished (RFC 0052).
+        let (target_uid, unblocked) = {
+            let mut found_uid = None;
+            let mut unblocked = false;
+            for task in &self.tasks {
+                if task.pid != pid || task.state == State::Finished || task.exiting {
+                    continue;
                 }
-            };
-        if !delivered {
-            target.queue_signal(signal, sender_pid, payload)?;
+                if found_uid.is_none() {
+                    found_uid = Some(task.user_id);
+                }
+                if task.signal_mask & (1 << signal) == 0 {
+                    unblocked = true;
+                }
+            }
+            (found_uid.ok_or(abi::Error::NotFound)?, unblocked)
+        };
+        may_signal(target_uid)?;
+        let delivered = {
+            let signals = self.signals.entry(pid).or_default();
+            if unblocked && signals.handler_for(signal).is_some() && signals.delivery.is_none() {
+                signals.delivery = Some(crate::scheduler::task::PendingSignal {
+                    signal,
+                    sender_pid,
+                    payload,
+                });
+                true
+            } else {
+                signals.queue_signal(signal, sender_pid, payload)?;
+                false
+            }
+        };
+        if delivered {
+            // Wake any blocked, waiting or sleeping task of the target process
+            // so the handled signal runs at its next user-mode boundary.
+            for task in &mut self.tasks {
+                if task.pid != pid || task.state == State::Finished || task.exiting {
+                    continue;
+                }
+                if matches!(
+                    task.state,
+                    State::Blocked | State::Waiting { .. } | State::Sleeping { .. }
+                ) {
+                    task.state = State::Runnable;
+                    task.wait_reason = WaitReason::None;
+                }
+            }
         }
         self.wake_blocked();
         self.wake_other_cpus_after_send();
@@ -486,13 +510,17 @@ impl Scheduler {
         cpu: usize,
         frame: &Context,
     ) -> Option<(usize, u32, usize)> {
-        let answer = self
+        let (pid, mask) = self
             .running
             .get(cpu)
             .copied()
             .flatten()
-            .and_then(|index| self.tasks.get_mut(index))
-            .and_then(|task| task.take_signal())
+            .and_then(|index| self.tasks.get(index))
+            .map(|task| (task.pid, task.signal_mask))?;
+        let answer = self
+            .signals
+            .get_mut(&pid)
+            .and_then(|signals| signals.take_signal(mask))
             .map(|pending| (pending.signal, pending.sender_pid, pending.payload));
         if answer.is_none() {
             self.block_with_reason(cpu, frame, WaitReason::Signal);
@@ -584,13 +612,17 @@ impl Scheduler {
         frame: &Context,
         mask: u32,
     ) -> Option<(usize, u32, usize)> {
-        let answer = self
+        let pid = self
             .running
             .get(cpu)
             .copied()
             .flatten()
-            .and_then(|index| self.tasks.get_mut(index))
-            .and_then(|task| task.take_signal_in(mask))
+            .and_then(|index| self.tasks.get(index))
+            .map(|task| task.pid)?;
+        let answer = self
+            .signals
+            .get_mut(&pid)
+            .and_then(|signals| signals.take_signal_in(mask))
             .map(|pending| (pending.signal, pending.sender_pid, pending.payload));
         if answer.is_none() {
             self.block_with_reason(cpu, frame, WaitReason::Signal);
@@ -695,28 +727,38 @@ impl Scheduler {
         frame: &Context,
         mask: u32,
     ) -> Option<(usize, u32, usize)> {
-        let answer = self
-            .running
-            .get(cpu)
-            .copied()
-            .flatten()
-            .and_then(|index| self.tasks.get_mut(index))
-            .and_then(|task| {
-                if task.suspend_restore.is_none() {
-                    task.suspend_restore = Some(task.signal_mask);
+        let index = self.running.get(cpu).copied().flatten()?;
+        let pid = self.tasks.get(index).map(|task| task.pid)?;
+        let (interrupted, answer, restore) = {
+            let signals = self.signals.entry(pid).or_default();
+            if signals.suspend_interrupted {
+                signals.suspend_interrupted = false;
+                let restore = signals.suspend_restore.take();
+                (true, None, restore)
+            } else {
+                if signals.suspend_restore.is_none() {
+                    signals.suspend_restore = Some(self.tasks[index].signal_mask);
                 }
-                task.signal_mask = mask;
-                task.take_signal()
-            });
-        match answer {
-            Some(pending) => {
-                if let Some(index) = self.running.get(cpu).copied().flatten()
-                    && let Some(task) = self.tasks.get_mut(index)
-                {
-                    task.signal_mask = task.suspend_restore.take().unwrap_or(task.signal_mask);
-                }
-                Some((pending.signal, pending.sender_pid, pending.payload))
+                self.tasks[index].signal_mask = mask;
+                let taken = signals.take_signal(mask);
+                let restore = if taken.is_some() {
+                    signals.suspend_restore.take()
+                } else {
+                    None
+                };
+                (false, taken, restore)
             }
+        };
+        if let Some(restore) = restore
+            && let Some(task) = self.tasks.get_mut(index)
+        {
+            task.signal_mask = restore;
+        }
+        if interrupted {
+            return Some((0, 0, 0));
+        }
+        match answer {
+            Some(pending) => Some((pending.signal, pending.sender_pid, pending.payload)),
             None => {
                 self.block_with_reason(cpu, frame, WaitReason::Signal);
                 None
@@ -739,15 +781,16 @@ impl Scheduler {
         let Some(index) = self.running.get(cpu).copied().flatten() else {
             return false;
         };
-        let Some(task) = self.tasks.get_mut(index) else {
+        let Some(pid) = self.tasks.get(index).map(|task| task.pid) else {
             return false;
         };
         if !abi::process::is_valid_process_signal(signal) || signal == abi::process::SIGKILL {
             return false;
         }
+        let signals = self.signals.entry(pid).or_default();
         match action {
-            0 => task.set_signal_handler(signal, None),
-            1 if handler != 0 => task.set_signal_handler(signal, Some(handler)),
+            0 => signals.set_handler(signal, None),
+            1 if handler != 0 => signals.set_handler(signal, Some(handler)),
             _ => return false,
         }
         true

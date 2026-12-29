@@ -34,10 +34,12 @@ pub mod life;
 pub mod switch;
 pub mod wait;
 
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use arch::Context;
 
+use super::task::ProcessSignals;
 use super::task::State;
 use super::task::Task;
 
@@ -217,6 +219,8 @@ pub struct Scheduler {
     /// to succeed through the final fallback sweep.
     #[cfg(target_os = "none")]
     pub(crate) spaces_reaped_at_switch: usize,
+    /// Process-scoped signal state keyed by `pid` (RFC 0052).
+    pub(crate) signals: BTreeMap<u32, ProcessSignals>,
 }
 
 /// What a claim answered.
@@ -264,6 +268,7 @@ impl Scheduler {
             spaces_reaped: 0,
             #[cfg(target_os = "none")]
             spaces_reaped_at_switch: 0,
+            signals: BTreeMap::new(),
         }
     }
 
@@ -1047,9 +1052,9 @@ impl Scheduler {
     /// descriptor's reader takes.  The ring is the process's, so any task of
     /// it answers.
     pub fn pending_signal_in(&self, pid: u32, mask: u32) -> bool {
-        self.tasks
-            .iter()
-            .any(|task| task.pid == pid && task.pending_signal_in(mask))
+        self.signals
+            .get(&pid)
+            .is_some_and(|signals| signals.pending_signal_in(mask))
     }
 
     /// Whether `ancestor` started `descendant`, directly or through more

@@ -124,6 +124,24 @@ pub fn exercise() {
             },
             true,
         );
+        // Process signalling rules (RFC 0052): system subjects (root) may
+        // signal system and user processes, and user subjects may signal user
+        // processes; the uid check in `send_signal_to` remains the floor.
+        for (subject, object) in [
+            (mac::MAC_TYPE_SYSTEM, mac::MAC_TYPE_SYSTEM),
+            (mac::MAC_TYPE_SYSTEM, mac::MAC_TYPE_USER),
+            (mac::MAC_TYPE_USER, mac::MAC_TYPE_USER),
+        ] {
+            state.policy.add_rule(
+                mac::MacRule {
+                    subject,
+                    object,
+                    class: mac::MAC_CLASS_PROCESS,
+                    perms: mac::types::MAC_PERM_SIGNAL,
+                },
+                true,
+            );
+        }
         state.policy.enabled = true;
     }
 
