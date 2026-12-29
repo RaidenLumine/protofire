@@ -203,7 +203,8 @@ fn audit_read_log(call: arch::CallFrame) -> CallOutcome {
         // that has not enabled auditing is the ordinary case.
         return CallOutcome::Return(0);
     };
-    let fits = length / record_size;
+    const MAX_AUDIT_READ_RECORDS: usize = 1024;
+    let fits = (length / record_size).min(MAX_AUDIT_READ_RECORDS);
     // The records are copied out through the crate's own read, which is what
     // keeps the ring's sequencing in one place.
     let mut copied: alloc::vec::Vec<audit::AuditRecord> =
