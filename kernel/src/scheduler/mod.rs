@@ -867,6 +867,10 @@ pub fn advance_with_status(
         // a service completion wakes even when no other task is runnable.
         crate::deferred::run();
         if has_selectable() {
+            finish_terminated_tasks();
+            if schedule_on_this_cpu(cpu, frame, false, 0) {
+                return arch::CallOutcome::Exit;
+            }
             continue;
         }
         arch::wait_for_a_wakeup();
