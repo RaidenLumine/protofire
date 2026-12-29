@@ -311,6 +311,50 @@ pub fn parse(frame: &[u8]) -> Option<Packet> {
     })
 }
 
+/// Parse an IPv4 packet quoted inside an ICMP error message.
+///
+/// ICMP quotes only the original header and the leading payload bytes, so
+/// `total_length` is expected to exceed `frame.len()`.  The header itself must
+/// still be intact and checksum-valid, and `payload_len` reflects only the
+/// bytes actually present in the quotation.
+pub fn parse_quoted(frame: &[u8]) -> Option<Packet> {
+    if frame.len() < HEADER_LEN {
+        return None;
+    }
+    if frame[0] >> 4 != 4 {
+        return None;
+    }
+    let header_len = (frame[0] & 0x0F) as usize * 4;
+    if header_len < HEADER_LEN || header_len > frame.len() {
+        return None;
+    }
+    let total_len = get_u16(frame, 2) as usize;
+    if total_len < header_len {
+        return None;
+    }
+    if checksum(&frame[..header_len]) != 0 {
+        return None;
+    }
+    let mut source = [0_u8; 4];
+    source.copy_from_slice(&frame[12..16]);
+    let mut destination = [0_u8; 4];
+    destination.copy_from_slice(&frame[16..20]);
+    let flags_and_offset = get_u16(frame, 6);
+    Some(Packet {
+        header: Header {
+            source,
+            destination,
+            protocol: frame[9],
+            time_to_live: frame[8],
+        },
+        payload_at: header_len,
+        payload_len: total_len.min(frame.len()) - header_len,
+        identification: get_u16(frame, 4),
+        more_fragments: flags_and_offset & FLAGS_MORE_FRAGMENTS != 0,
+        fragment_offset: (flags_and_offset as usize & 0x1FFF) * 8,
+    })
+}
+
 /// Whether the packet was sent to `address`, to everyone on the wire, or to a
 /// group this machine joined.
 ///
@@ -642,5 +686,19 @@ mod tests {
         assert_eq!(header[1], 0xB8, "the type of service");
         let payload = packet.payload_bytes(&wire).expect("its own payload");
         assert_eq!(payload, &wire[20..28]);
+    }
+
+    #[test]
+    fn a_quoted_icmp_packet_parses_with_fewer_bytes_than_total_length() {
+        let mut wire = [0_u8; 28];
+        write_header(&mut wire, US, GATEWAY, PROTOCOL_UDP, 100);
+        wire[20..28].copy_from_slice(&[0x12, 0x34, 0x00, 0x35, 0x00, 0x6C, 0x00, 0x00]);
+        assert!(
+            parse(&wire).is_none(),
+            "full parser rejects truncated quote"
+        );
+        let quoted = super::parse_quoted(&wire).expect("quoted parser accepts it");
+        assert_eq!(quoted.payload_at, 20);
+        assert_eq!(quoted.payload_len, 8);
     }
 }

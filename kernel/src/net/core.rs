@@ -175,11 +175,23 @@ impl Interface {
         self.protocol = lease.address;
         if let Some(router) = lease.router {
             self.gateway = router;
+            self.routes = net::route::Table::new();
+            self.routes
+                .add(net::route::default_via(net::address::Address::V4(router)));
         }
         self.dns = lease.dns;
         // The lease itself is kept, because its clocks are what say when this
         // address has to be asked for again.
         self.lease = Some(*lease);
+    }
+
+    /// Release an expired DHCP lease and clear all address-derived IPv4 state.
+    pub fn expire_lease(&mut self) {
+        self.lease = None;
+        self.protocol = [0; 4];
+        self.gateway = [0; 4];
+        self.dns = None;
+        self.routes = net::route::Table::new();
     }
 
     /// Whether an IPv6 destination is on this link.
@@ -1215,4 +1227,76 @@ pub(crate) fn dccp_first_sequence() -> u64 {
     let mut wide = [0_u8; 8];
     wide[2..].copy_from_slice(&bytes);
     u64::from_be_bytes(wide) & net::dccp::SEQUENCE_MASK
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::sync::Arc;
+    use netdev::LinkDevice;
+
+    use super::Interface;
+
+    struct DummyLink;
+
+    impl LinkDevice for DummyLink {
+        fn hardware_address(&self) -> [u8; 6] {
+            [0x02, 0x00, 0x00, 0x00, 0x00, 0x01]
+        }
+
+        fn submit_frame(&self, _frame: &[u8]) -> abi::Result<()> {
+            Ok(())
+        }
+
+        fn receive_frame(&self, _into: &mut [u8]) -> abi::Result<Option<usize>> {
+            Ok(None)
+        }
+
+        fn maximum_frame_len(&self) -> usize {
+            1500
+        }
+    }
+
+    #[test]
+    fn expire_lease_clears_address_gateway_dns_and_routes() {
+        let mut interface = Interface::new(
+            Arc::new(DummyLink),
+            [0x02, 0x00, 0x00, 0x00, 0x00, 0x01],
+            [10, 0, 2, 15],
+            [10, 0, 2, 2],
+        );
+        let lease = net::dhcp::Lease {
+            address: [10, 0, 2, 15],
+            router: Some([10, 0, 2, 2]),
+            dns: Some([10, 0, 2, 3]),
+            subnet_mask: Some([255, 255, 255, 0]),
+            server: Some([10, 0, 2, 2]),
+            granted_at: 0,
+            lifetime: 300,
+            renew_at: 100,
+            rebind_at: 200,
+        };
+        interface.configure(&lease);
+        assert!(interface.lease.is_some());
+        assert_eq!(interface.protocol(), [10, 0, 2, 15]);
+        assert_eq!(interface.gateway, [10, 0, 2, 2]);
+        assert_eq!(interface.dns(), Some([10, 0, 2, 3]));
+        assert!(
+            interface
+                .routes
+                .next_hop(net::address::Address::V4([8, 8, 8, 8]))
+                .is_some()
+        );
+
+        interface.expire_lease();
+        assert!(interface.lease.is_none());
+        assert_eq!(interface.protocol(), [0, 0, 0, 0]);
+        assert_eq!(interface.gateway, [0, 0, 0, 0]);
+        assert_eq!(interface.dns(), None);
+        assert!(
+            interface
+                .routes
+                .next_hop(net::address::Address::V4([8, 8, 8, 8]))
+                .is_none()
+        );
+    }
 }

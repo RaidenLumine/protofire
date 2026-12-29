@@ -364,13 +364,16 @@ fn renew_lease(lease: &net::dhcp::Lease) -> Option<net::dhcp::Lease> {
             continue;
         };
         if netdev::ethertype(&reply_frame[..length]) != Some(net::ethernet::ETHERTYPE_IPV4) {
+            super::demux4::demux(&reply_frame[..length], address);
             continue;
         }
         let Some(packet) = net::ipv4::parse(&reply_frame[netdev::ETHERNET_HEADER_LEN..length])
         else {
+            super::demux4::demux(&reply_frame[..length], address);
             continue;
         };
         if packet.header.protocol != net::ipv4::PROTOCOL_UDP {
+            super::demux4::demux(&reply_frame[..length], address);
             continue;
         }
         let at = packet.payload_at;
@@ -379,9 +382,11 @@ fn renew_lease(lease: &net::dhcp::Lease) -> Option<net::dhcp::Lease> {
             packet.header.source,
             packet.header.destination,
         ) else {
+            super::demux4::demux(&reply_frame[..length], address);
             continue;
         };
         if datagram.destination_port != net::dhcp::CLIENT_PORT {
+            super::demux4::demux(&reply_frame[..length], address);
             continue;
         }
         let data = &reply_frame[netdev::ETHERNET_HEADER_LEN + at + net::udp::HEADER_LEN..]
@@ -391,6 +396,7 @@ fn renew_lease(lease: &net::dhcp::Lease) -> Option<net::dhcp::Lease> {
         {
             return net::dhcp::lease_from(&reply, micros_since_boot(), MICROS_PER_SECOND).ok();
         }
+        super::demux4::demux(&reply_frame[..length], address);
     }
     None
 }
@@ -475,13 +481,16 @@ pub(crate) fn rebind_lease(lease: &net::dhcp::Lease) -> Option<net::dhcp::Lease>
             continue;
         };
         if netdev::ethertype(&reply_frame[..length]) != Some(net::ethernet::ETHERTYPE_IPV4) {
+            super::demux4::demux(&reply_frame[..length], address);
             continue;
         }
         let Some(packet) = net::ipv4::parse(&reply_frame[netdev::ETHERNET_HEADER_LEN..length])
         else {
+            super::demux4::demux(&reply_frame[..length], address);
             continue;
         };
         if packet.header.protocol != net::ipv4::PROTOCOL_UDP {
+            super::demux4::demux(&reply_frame[..length], address);
             continue;
         }
         let at = packet.payload_at;
@@ -490,9 +499,11 @@ pub(crate) fn rebind_lease(lease: &net::dhcp::Lease) -> Option<net::dhcp::Lease>
             packet.header.source,
             packet.header.destination,
         ) else {
+            super::demux4::demux(&reply_frame[..length], address);
             continue;
         };
         if datagram.destination_port != net::dhcp::CLIENT_PORT {
+            super::demux4::demux(&reply_frame[..length], address);
             continue;
         }
         let data = &reply_frame[netdev::ETHERNET_HEADER_LEN + at + net::udp::HEADER_LEN..]
@@ -502,6 +513,7 @@ pub(crate) fn rebind_lease(lease: &net::dhcp::Lease) -> Option<net::dhcp::Lease>
         {
             return net::dhcp::lease_from(&reply, micros_since_boot(), MICROS_PER_SECOND).ok();
         }
+        super::demux4::demux(&reply_frame[..length], address);
     }
     None
 }
@@ -582,7 +594,7 @@ pub(crate) fn renew_lease_if_due() {
             // the machine becomes one with a card and no address, which is
             // what the first boot's state was.
             if let Some(interface) = INTERFACE.lock().as_mut() {
-                interface.lease = None;
+                interface.expire_lease();
             }
             arch::serial::write_str("protofire: dhcp lease expired, the address is released\n");
         }

@@ -278,7 +278,7 @@ fn quoted_report6(
     payload: &[u8],
 ) -> Option<Report> {
     let quoted = payload.get(error.quoted_at..error.quoted_at + error.quoted_len)?;
-    let original = net::ipv6::parse(quoted)?;
+    let original = net::ipv6::parse_quoted(quoted)?;
     // The same check the IPv4 side makes, and for the same reason: the quoted
     // packet must have left from this machine, or the report is a stranger's
     // claim about somebody else's packet.

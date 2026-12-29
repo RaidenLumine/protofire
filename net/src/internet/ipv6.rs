@@ -254,6 +254,39 @@ pub fn parse(frame: &[u8]) -> Option<Packet> {
     })
 }
 
+/// Parse an IPv6 packet quoted inside an ICMPv6 error message.
+///
+/// ICMPv6 truncates the original packet to fit within the minimum MTU, so the
+/// base header's `payload_length` may exceed the bytes actually quoted.  The
+/// returned `payload_len` is clamped to `frame.len() - HEADER_LEN`.
+pub fn parse_quoted(frame: &[u8]) -> Option<Packet> {
+    if frame.len() < HEADER_LEN {
+        return None;
+    }
+    if frame[0] >> 4 != 6 {
+        return None;
+    }
+    let payload_len = get_u16(frame, 4) as usize;
+    let flow_label = ((frame[1] as u32 & 0x0F) << 16) | ((frame[2] as u32) << 8) | frame[3] as u32;
+    let traffic_class = ((frame[0] & 0x0F) << 4) | (frame[1] >> 4);
+    let mut source = [0_u8; 16];
+    source.copy_from_slice(&frame[8..24]);
+    let mut destination = [0_u8; 16];
+    destination.copy_from_slice(&frame[24..40]);
+    Some(Packet {
+        header: Header {
+            source,
+            destination,
+            next_header: frame[6],
+            hop_limit: frame[7],
+            traffic_class,
+            flow_label,
+        },
+        payload_at: HEADER_LEN,
+        payload_len: payload_len.min(frame.len() - HEADER_LEN),
+    })
+}
+
 /// Follow the extension-header chain from a parsed packet to what consumes
 /// its payload.
 ///
@@ -890,5 +923,19 @@ mod tests {
         // carries 1240 bytes of payload, which is what a sender with no
         // larger MTU may write.
         assert_eq!(MIN_MTU - HEADER_LEN, 1240);
+    }
+
+    #[test]
+    fn a_quoted_icmpv6_packet_parses_with_fewer_bytes_than_payload_length() {
+        let mut wire = vec![0_u8; HEADER_LEN + 8];
+        write_header(&mut wire, [0; 16], [1; 16], NEXT_UDP, 200);
+        wire[HEADER_LEN..].copy_from_slice(&[0x12, 0x34, 0x00, 0x35, 0x00, 0xC8, 0x00, 0x00]);
+        assert!(
+            parse(&wire).is_none(),
+            "full parser rejects truncated quote"
+        );
+        let quoted = super::parse_quoted(&wire).expect("quoted parser accepts it");
+        assert_eq!(quoted.payload_at, HEADER_LEN);
+        assert_eq!(quoted.payload_len, 8);
     }
 }

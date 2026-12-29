@@ -195,7 +195,7 @@ pub(crate) fn demux(frame: &[u8], protocol: [u8; 4]) {
             let original_header = packet
                 .header_bytes(&frame[netdev::ETHERNET_HEADER_LEN..])
                 .unwrap_or_default();
-            answer_port_unreachable(&packet, original_header, &payload[data_at..]);
+            answer_port_unreachable(&packet, original_header, payload);
         }
     }
     if protocol_number == net::ipv4::PROTOCOL_TCP && demux_tcp(packet, payload) {
@@ -351,7 +351,7 @@ pub(crate) fn quoted_report(
     payload: &[u8],
 ) -> Option<Report> {
     let quoted = payload.get(error.quoted_at..error.quoted_at + error.quoted_len)?;
-    let original = net::ipv4::parse(quoted)?;
+    let original = net::ipv4::parse_quoted(quoted)?;
     // The quoted packet must have left from this machine: a report about a
     // packet that was not ours is a stranger's claim, and a four-tuple match
     // without this check would let one end a connection by guessing a port.
@@ -508,4 +508,45 @@ fn peer_hardware_v4(address: [u8; 4]) -> Option<[u8; 6]> {
     interface
         .as_mut()
         .and_then(|interface| interface.arp.hardware_for(address))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn port_unreachable_quotes_the_udp_header_and_parses_as_a_quoted_error() {
+        let mut orig = [0_u8; 28];
+        net::ipv4::write_header(
+            &mut orig,
+            [10, 0, 2, 2],
+            [10, 0, 2, 15],
+            net::ipv4::PROTOCOL_UDP,
+            8,
+        );
+        // UDP src=12345, dst=54321, len=8, csum=0
+        orig[20..22].copy_from_slice(&12345u16.to_be_bytes());
+        orig[22..24].copy_from_slice(&54321u16.to_be_bytes());
+        orig[24..26].copy_from_slice(&8u16.to_be_bytes());
+
+        let packet = net::ipv4::parse(&orig).expect("orig packet");
+        let header = packet.header_bytes(&orig).expect("header");
+        let payload = &orig[packet.payload_at..];
+        let frame = port_unreachable_frame(
+            header,
+            &packet,
+            payload,
+            [10, 0, 2, 15],
+            [0x52, 0x54, 0, 0, 0, 1],
+            [0x52, 0x54, 0, 0, 0, 2],
+        );
+        let icmp = &frame[netdev::ETHERNET_HEADER_LEN + net::ipv4::HEADER_LEN..];
+        let error = net::icmp::parse_error(icmp).expect("icmp error");
+        let report = quoted_report([10, 0, 2, 2], &error, icmp).expect("quoted report");
+        assert_eq!(report.local_port, 12345);
+        assert_eq!(
+            report.remote,
+            (net::address::Address::V4([10, 0, 2, 15]), 54321)
+        );
+    }
 }
