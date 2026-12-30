@@ -124,11 +124,15 @@ fn dispatch(call: arch::CallFrame, frame: &mut arch::Context) -> CallOutcome {
         }
     };
 
+    let Ok(expected) = u32::try_from(value) else {
+        return CallOutcome::Return(encode_error(Error::InvalidArgument));
+    };
+
     // The compare runs **inside** the scheduler's lock, which is the argument
     // this whole call is arranged around.  `parked` is `Some(false)` when the
     // word had moved by the time the lock was taken, which is the ordinary race
     // the caller retries.
-    let parked = crate::scheduler::wait_on_futex_unless(key, value as u32, deadline, frame, || {
+    let parked = crate::scheduler::wait_on_futex_unless(key, expected, deadline, frame, || {
         // SAFETY: the address was admitted for four bytes above, and the
         // scheduler's lock is held for the whole of this read and the park
         // that may follow it.

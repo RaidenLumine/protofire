@@ -498,8 +498,9 @@ pub(crate) fn decode_query_process(
     if length < abi::introspect::PROCESS_DETAIL_RECORD_SIZE || !memory.writable(record, length) {
         return Err(Error::InvalidArgument);
     }
+    let pid = u32::try_from(args[0]).map_err(|_| Error::InvalidArgument)?;
     Ok(Request::QueryProcess {
-        pid: args[0] as u32,
+        pid,
         record,
         length,
     })

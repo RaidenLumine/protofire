@@ -56,10 +56,10 @@ pub(crate) fn decode_lifecycle(
         }
         WaitProcess => Ok(Request::WaitProcess),
         WaitProcessOf => Ok(Request::WaitProcessOf {
-            pid: args[0] as u32,
+            pid: u32::try_from(args[0]).map_err(|_| Error::InvalidArgument)?,
         }),
         WaitThread => Ok(Request::WaitThread {
-            tid: args[0] as u32,
+            tid: u32::try_from(args[0]).map_err(|_| Error::InvalidArgument)?,
         }),
         GetPid => Ok(Request::GetPid),
         GetPpid => Ok(Request::GetPpid),
