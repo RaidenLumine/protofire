@@ -1529,54 +1529,83 @@ fn df(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     true
 }
 
-/// Sum the bytes under one path, walking its directory entries in place.
-///
-/// The path lives in one caller buffer that each level appends to and cuts
-/// back, so a recursive walk costs a record buffer a level and not a path
-/// buffer too: the shell's stack is one page.
-fn du_walk(
-    ctx: &Context<'_>,
-    path: &mut [u8; PATH_BYTES],
-    len: &mut usize,
-    depth: usize,
-) -> Option<usize> {
+/// One directory level in an iterative walk.
+#[derive(Clone, Copy)]
+struct WalkFrame {
+    path_len: usize,
+    index: usize,
+}
+
+/// Sum the bytes under one path, walking its directory entries with an
+/// explicit fixed-size frame stack so deep trees stay inside the shell's
+/// single-page stack.
+fn du_walk(ctx: &Context<'_>, path: &mut [u8; PATH_BYTES], len: &mut usize) -> Option<usize> {
     if *len >= PATH_BYTES {
         return None;
     }
-    len_min(path, len);
-    let mut record = [0u8; PATH_BYTES];
-    let written = *len;
-    record[..written].copy_from_slice(&path[..written]);
-    let answer = ctx.sys.stat(&record[..written])?;
-    let mut total = answer.size;
-    if answer.kind == FileKind::Directory && depth < 8 {
-        let mut name = [0u8; 64];
-        let mut index = 0usize;
-        while let ReadDir::Entry { len: name_len, .. } =
-            ctx.sys.read_dir(&record[..written], index, &mut name)
-        {
-            let entry_name = &name[..name_len];
-            if entry_name != b"." && entry_name != b".." {
-                let base = *len;
-                let need_slash = base > 0 && path[base - 1] != b'/';
-                let extra = name_len + usize::from(need_slash);
-                if base + extra < PATH_BYTES {
-                    let mut at = base;
-                    if need_slash {
-                        path[at] = b'/';
-                        at += 1;
-                    }
-                    path[at..at + name_len].copy_from_slice(entry_name);
-                    *len = at + name_len;
-                    if let Some(child) = du_walk(ctx, path, len, depth + 1) {
-                        total += child;
-                    }
-                    *len = base;
-                }
+    let root_len = *len;
+    len_min(path, &root_len);
+    let root_stat = ctx.sys.stat(&path[..root_len])?;
+    let mut total = root_stat.size;
+    if root_stat.kind != FileKind::Directory {
+        return Some(total);
+    }
+
+    let mut stack = [WalkFrame {
+        path_len: 0,
+        index: 0,
+    }; 8];
+    stack[0] = WalkFrame {
+        path_len: root_len,
+        index: 0,
+    };
+    let mut top = 1usize;
+    let mut name = [0u8; 64];
+
+    while top > 0 {
+        let depth = top - 1;
+        let base = stack[depth].path_len;
+        let index = stack[depth].index;
+        stack[depth].index += 1;
+
+        let ReadDir::Entry { len: name_len, .. } =
+            ctx.sys.read_dir(&path[..base], index, &mut name)
+        else {
+            top -= 1;
+            continue;
+        };
+        let entry_name = &name[..name_len];
+        if entry_name == b"." || entry_name == b".." {
+            continue;
+        }
+        let need_slash = base > 0 && path[base - 1] != b'/';
+        let extra = name_len + usize::from(need_slash);
+        if base + extra >= PATH_BYTES {
+            continue;
+        }
+        let mut at = base;
+        if need_slash {
+            path[at] = b'/';
+            at += 1;
+        }
+        path[at..at + name_len].copy_from_slice(entry_name);
+        let child_len = at + name_len;
+        path[child_len] = 0;
+
+        if let Some(child_stat) = ctx.sys.stat(&path[..child_len]) {
+            total += child_stat.size;
+            if child_stat.kind == FileKind::Directory && top < stack.len() {
+                stack[top] = WalkFrame {
+                    path_len: child_len,
+                    index: 0,
+                };
+                top += 1;
             }
-            index += 1;
         }
     }
+
+    *len = root_len;
+    len_min(path, len);
     Some(total)
 }
 
@@ -1597,7 +1626,7 @@ fn du(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     }
     buffer[..path.len()].copy_from_slice(path);
     let mut len = path.len();
-    let Some(total) = du_walk(ctx, &mut buffer, &mut len, 0) else {
+    let Some(total) = du_walk(ctx, &mut buffer, &mut len) else {
         ctx.out(b"shell: cannot walk ");
         ctx.out(path);
         ctx.out(b"\n");
@@ -1618,91 +1647,105 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
             .any(|window| window == needle)
 }
 
-/// Walk a directory, printing the paths whose name holds `pattern`, or
-/// pushing them into `records` when a record form asked for rows.
+/// Walk a directory iteratively, printing the paths whose name holds
+/// `pattern`, or pushing them into `records` when a record form asked for rows.
 ///
+/// Uses an explicit fixed-size frame stack instead of recursion so deep
+/// directory trees fit comfortably inside the shell's single-page stack.
 /// Answers `false` when the record set is full, which stops the walk.
 fn find_walk(
     ctx: &Context<'_>,
     path: &mut [u8; PATH_BYTES],
     len: &mut usize,
     pattern: &[u8],
-    depth: usize,
     found: &mut bool,
     mut records: Option<&mut RecordSet>,
 ) -> bool {
+    let root_len = *len;
+    if root_len >= PATH_BYTES {
+        return true;
+    }
+    let mut stack = [WalkFrame {
+        path_len: 0,
+        index: 0,
+    }; 9];
+    stack[0] = WalkFrame {
+        path_len: root_len,
+        index: 0,
+    };
+    let mut top = 1usize;
     let mut name = [0u8; 64];
-    let mut index = 0usize;
-    loop {
-        len_min(path, len);
-        let prefix_len = *len;
-        if prefix_len > PATH_BYTES {
-            return true;
-        }
+
+    while top > 0 {
+        let depth = top - 1;
+        let base = stack[depth].path_len;
+        let index = stack[depth].index;
+        stack[depth].index += 1;
+
         let ReadDir::Entry {
             kind,
             len: name_len,
-        } = ctx.sys.read_dir(&path[..prefix_len], index, &mut name)
+        } = ctx.sys.read_dir(&path[..base], index, &mut name)
         else {
-            return true;
+            top -= 1;
+            continue;
         };
         let entry_name = &name[..name_len];
-        if entry_name != b"." && entry_name != b".." {
-            let base = *len;
-            let need_slash = base > 0 && path[base - 1] != b'/';
-            let extra = name_len + usize::from(need_slash);
-            if base + extra < PATH_BYTES {
-                let mut at = base;
-                if need_slash {
-                    path[at] = b'/';
-                    at += 1;
-                }
-                path[at..at + name_len].copy_from_slice(entry_name);
-                let child_len = at + name_len;
-                *len = child_len;
-                if contains(&path[at..child_len], pattern) {
-                    *found = true;
-                    match records.as_deref_mut() {
-                        Some(set) => {
-                            let row = [Cell::Text(&path[..child_len]), Cell::Text(kind_name(kind))];
-                            if set.push_row(&row).is_err() {
-                                return false;
-                            }
-                        }
-                        None => {
-                            let label: &[u8] = match kind {
-                                FileKind::Directory => b"[dir]",
-                                FileKind::File => b"[file]",
-                                FileKind::Device => b"[dev]",
-                                FileKind::Symlink => b"[lnk]",
-                                FileKind::Other => b"[?]",
-                            };
-                            ctx.out(label);
-                            ctx.out(b" ");
-                            ctx.out(&path[..child_len]);
-                            ctx.out(b"\n");
-                        }
+        if entry_name == b"." || entry_name == b".." {
+            continue;
+        }
+        let need_slash = base > 0 && path[base - 1] != b'/';
+        let extra = name_len + usize::from(need_slash);
+        if base + extra >= PATH_BYTES {
+            continue;
+        }
+        let mut at = base;
+        if need_slash {
+            path[at] = b'/';
+            at += 1;
+        }
+        path[at..at + name_len].copy_from_slice(entry_name);
+        let child_len = at + name_len;
+        path[child_len] = 0;
+
+        if contains(&path[at..child_len], pattern) {
+            *found = true;
+            match records.as_deref_mut() {
+                Some(set) => {
+                    let row = [Cell::Text(&path[..child_len]), Cell::Text(kind_name(kind))];
+                    if set.push_row(&row).is_err() {
+                        *len = root_len;
+                        len_min(path, len);
+                        return false;
                     }
                 }
-                if kind == FileKind::Directory
-                    && depth < 8
-                    && !find_walk(
-                        ctx,
-                        path,
-                        len,
-                        pattern,
-                        depth + 1,
-                        found,
-                        records.as_deref_mut(),
-                    )
-                {
-                    return false;
+                None => {
+                    let label: &[u8] = match kind {
+                        FileKind::Directory => b"[dir]",
+                        FileKind::File => b"[file]",
+                        FileKind::Device => b"[dev]",
+                        FileKind::Symlink => b"[lnk]",
+                        FileKind::Other => b"[?]",
+                    };
+                    ctx.out(label);
+                    ctx.out(b" ");
+                    ctx.out(&path[..child_len]);
+                    ctx.out(b"\n");
                 }
-                *len = base;
             }
         }
-        index += 1;
+        if kind == FileKind::Directory && top < stack.len() {
+            stack[top] = WalkFrame {
+                path_len: child_len,
+                index: 0,
+            };
+            top += 1;
+        }
     }
+
+    *len = root_len;
+    len_min(path, len);
+    true
 }
 
 /// `find`: the paths a directory holds whose name matches a pattern.
@@ -1757,7 +1800,6 @@ fn find(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
         &mut buffer,
         &mut len,
         pattern,
-        0,
         &mut found,
         set.as_mut(),
     ) {
@@ -1901,75 +1943,104 @@ struct TreeSink<'a> {
     records: Option<&'a mut RecordSet>,
 }
 
-/// Walk one directory, printing each entry as a row and recursing into
-/// directories, or collecting the rows in `sink.records`.
+/// One directory level in an iterative `tree` walk.
+#[derive(Clone, Copy)]
+struct TreeFrame {
+    path_len: usize,
+    index: usize,
+    guides: u16,
+}
+
+/// Walk a directory tree iteratively, printing each entry as a row or
+/// collecting the rows in `sink.records`.
 ///
 /// The `guides` bitmap remembers, for each ancestor level, whether that level
 /// still had siblings after the branch taken to reach here: bit `level` set
-/// draws `|` in that column.  Keeping it in one word avoids a buffer per
-/// level on the shell's one-page stack.  The path is one caller buffer each
-/// level appends to and cuts back, as `du_walk` does.  Answers `false` when
-/// the record set is full, which stops the walk.
+/// draws `|` in that column.  Using an explicit fixed-size frame stack and a
+/// single shared path/name buffer avoids per-level stack frames so both text
+/// and `--records`/`--csv`/`--json` walks stay inside the shell's single-page
+/// stack.  Answers `false` when the record set is full, which stops the walk.
 fn tree_walk(
     ctx: &Context<'_>,
     path: &mut [u8; PATH_BYTES],
     len: &mut usize,
-    depth: usize,
-    guides: u16,
     counts: &mut TreeCounts,
     sink: &mut TreeSink<'_>,
 ) -> bool {
+    let root_len = *len;
+    if root_len >= PATH_BYTES {
+        return true;
+    }
+    let mut stack = [TreeFrame {
+        path_len: 0,
+        index: 0,
+        guides: 0,
+    }; TREE_DEPTH];
+    stack[0] = TreeFrame {
+        path_len: root_len,
+        index: 0,
+        guides: 0,
+    };
+    let mut top = 1usize;
     let mut name = [0u8; 64];
-    let mut index = 0usize;
-    loop {
-        len_min(path, len);
-        let mut listing = [0u8; PATH_BYTES];
-        let listing_len = *len;
-        listing[..listing_len].copy_from_slice(&path[..listing_len]);
-        let (kind, name_len) = match ctx.sys.read_dir(&listing[..listing_len], index, &mut name) {
-            ReadDir::Entry { kind, len } => (kind, len),
-            _ => return true,
+
+    while top > 0 {
+        let depth = top - 1;
+        let base = stack[depth].path_len;
+        let index = stack[depth].index;
+        let guides = stack[depth].guides;
+        stack[depth].index += 1;
+
+        let ReadDir::Entry {
+            kind,
+            len: name_len,
+        } = ctx.sys.read_dir(&path[..base], index, &mut name)
+        else {
+            top -= 1;
+            continue;
         };
         let entry = &name[..name_len];
         if entry == b"." || entry == b".." {
-            index += 1;
             continue;
         }
 
-        let base = *len;
         let need_slash = base > 0 && path[base - 1] != b'/';
         let extra = name_len + usize::from(need_slash);
         if base + extra >= PATH_BYTES {
-            index += 1;
             continue;
         }
+
+        let collecting = sink.records.is_some();
+        let last = if collecting {
+            false
+        } else {
+            !tree_has_entry_at(ctx, &path[..base], index + 1)
+        };
+
         let mut at = base;
         if need_slash {
             path[at] = b'/';
             at += 1;
         }
         path[at..at + name_len].copy_from_slice(entry);
-        *len = at + name_len;
+        let child_len = at + name_len;
+        path[child_len] = 0;
 
-        let collecting = sink.records.is_some();
-        let last = if collecting {
-            false
-        } else {
-            !tree_has_entry_at(ctx, &listing[..listing_len], index + 1)
-        };
         if let Some(set) = sink.records.as_deref_mut() {
             let row = [
-                Cell::Text(&path[..*len]),
+                Cell::Text(&path[..child_len]),
                 Cell::Text(kind_name(kind)),
                 Cell::Uint(depth as u64),
             ];
             if set.push_row(&row).is_err() {
+                *len = root_len;
+                len_min(path, len);
                 return false;
             }
         } else {
-            let permission = ctx.sys.permission_metadata(&path[..*len]);
+            let permission = ctx.sys.permission_metadata(&path[..child_len]);
             let timestamp = if sink.show_time {
-                ctx.sys.file_timestamps(&path[..*len])
+                ctx.sys.file_timestamps(&path[..child_len])
             } else {
                 None
             };
@@ -1995,13 +2066,18 @@ fn tree_walk(
 
         if kind == FileKind::Directory && depth + 1 < TREE_DEPTH {
             let child_guides = if last { guides } else { guides | (1 << depth) };
-            if !tree_walk(ctx, path, len, depth + 1, child_guides, counts, sink) {
-                return false;
-            }
+            stack[top] = TreeFrame {
+                path_len: child_len,
+                index: 0,
+                guides: child_guides,
+            };
+            top += 1;
         }
-        *len = base;
-        index += 1;
     }
+
+    *len = root_len;
+    len_min(path, len);
+    true
 }
 
 /// `tree`: a directory drawn as branches, with a count of what it held.
@@ -2060,7 +2136,7 @@ fn tree(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
             show_time,
             records: set.as_mut(),
         };
-        tree_walk(ctx, &mut buffer, &mut len, 0, 0, &mut counts, &mut sink)
+        tree_walk(ctx, &mut buffer, &mut len, &mut counts, &mut sink)
     };
     if !worked {
         ctx.out(b"shell: tree: record set is full\n");
