@@ -246,7 +246,8 @@ impl Service for BlockService {
     /// ready -- the trait's word, not "something changed".
     fn poll(&mut self) -> bool {
         let Some(pending) = self.pending.take() else {
-            return false;
+            self.discard_abandoned_completions();
+            return !self.completions.is_empty();
         };
         match self.device.poll(pending.ticket) {
             RequestState::Done(Ok(())) => {

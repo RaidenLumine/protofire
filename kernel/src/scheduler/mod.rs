@@ -2531,6 +2531,9 @@ pub fn idle_until_woken() {
         // of the timer interrupt) runs between waits in program context, where
         // it may take locks the interrupt handler must not acquire.
         crate::deferred::run();
+        if has_selectable() {
+            break;
+        }
         arch::wait_for_a_wakeup();
     }
 }

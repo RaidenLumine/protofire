@@ -109,9 +109,19 @@ pub fn install_all() -> usize {
 /// sends the parked submitter back into its call, which takes the completion
 /// and answers.
 pub fn poll_all() {
+    let mut woken = 0usize;
     for key in table::poll_ready().into_iter().flatten() {
-        crate::scheduler::wake_object(key, usize::MAX);
+        woken += crate::scheduler::wake_object(key, usize::MAX);
     }
+    #[cfg(target_os = "none")]
+    if woken > 0 {
+        // SAFETY: the boot's inter-processor interrupt path, installed before
+        // any program ran.  Waking a parked service waiter from another CPU's
+        // deferred poll must interrupt any idle core waiting in `hlt`/`wfi`.
+        unsafe { arch::send_ipi_to_others() };
+    }
+    #[cfg(not(target_os = "none"))]
+    let _ = woken;
 }
 
 /// Ask the clock what the counter reads, through the table.
