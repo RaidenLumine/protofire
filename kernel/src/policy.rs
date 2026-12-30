@@ -19,130 +19,143 @@ use crate::volume::BOOT_VOLUME_LABEL;
 /// The path the policy is asked about, and the one the boot reads.
 const BOOT_GREETING_PATH: &str = "/greeting.txt";
 
+/// Install the boot's MAC rules into `policy`.
+///
+/// Kept as a pure function over `MacPolicy` so host tests can verify the exact
+/// rule set installed at boot without mutating the process-global policy state
+/// concurrently with other tests.
+pub(crate) fn install_default_rules(policy: &mut security::mac::policy::MacPolicy) {
+    use security::mac;
+
+    // System label: read and write unlabelled files, the scratch zone (`/tmp`),
+    // and the persistent user zone (`/data`).
+    for object in [
+        mac::MAC_TYPE_UNLABELED,
+        mac::MAC_TYPE_TMP,
+        mac::MAC_TYPE_USER,
+    ] {
+        policy.add_rule(
+            mac::MacRule {
+                subject: mac::MAC_TYPE_SYSTEM,
+                object,
+                class: mac::MAC_CLASS_FILE,
+                perms: mac::MAC_PERM_READ | mac::MAC_PERM_WRITE,
+            },
+            true,
+        );
+    }
+    // `/apps` (`Zone::Apps`) is writable and executable for the system label
+    // so installers and administrative shells can inspect, create, update, and
+    // run installed applications.
+    policy.add_rule(
+        mac::MacRule {
+            subject: mac::MAC_TYPE_SYSTEM,
+            object: mac::MAC_TYPE_APPS,
+            class: mac::MAC_CLASS_FILE,
+            perms: mac::MAC_PERM_READ | mac::MAC_PERM_WRITE | mac::types::MAC_PERM_EXEC,
+        },
+        true,
+    );
+    // `/dev` (`Zone::Dev`) allows read and write for the system label so
+    // system tasks can inspect device views and access writable device nodes
+    // or mounted removable media under `/dev/media`.
+    policy.add_rule(
+        mac::MacRule {
+            subject: mac::MAC_TYPE_SYSTEM,
+            object: mac::MAC_TYPE_DEVICE,
+            class: mac::MAC_CLASS_FILE,
+            perms: mac::MAC_PERM_READ | mac::MAC_PERM_WRITE,
+        },
+        true,
+    );
+    // `/system` (`Zone::System`): **read** only, never write.  The write half
+    // is refused by policy, zone, and mount flags alike.
+    policy.add_rule(
+        mac::MacRule {
+            subject: mac::MAC_TYPE_SYSTEM,
+            object: mac::MAC_TYPE_SYSTEM,
+            class: mac::MAC_CLASS_FILE,
+            perms: mac::MAC_PERM_READ,
+        },
+        true,
+    );
+    // Lowered user identity (`MAC_TYPE_USER`): may read and write `/tmp` and
+    // `/data`.
+    for object in [mac::MAC_TYPE_TMP, mac::MAC_TYPE_USER] {
+        policy.add_rule(
+            mac::MacRule {
+                subject: mac::MAC_TYPE_USER,
+                object,
+                class: mac::MAC_CLASS_FILE,
+                perms: mac::MAC_PERM_READ | mac::MAC_PERM_WRITE,
+            },
+            true,
+        );
+    }
+    // Lowered users may read `/system` and read/execute `/apps` to run
+    // installed programs, and may read `/dev` to stat/list/read device views.
+    // Writes to `/system`, `/apps`, and `/dev` remain denied under default-deny.
+    policy.add_rule(
+        mac::MacRule {
+            subject: mac::MAC_TYPE_USER,
+            object: mac::MAC_TYPE_SYSTEM,
+            class: mac::MAC_CLASS_FILE,
+            perms: mac::MAC_PERM_READ,
+        },
+        true,
+    );
+    policy.add_rule(
+        mac::MacRule {
+            subject: mac::MAC_TYPE_USER,
+            object: mac::MAC_TYPE_APPS,
+            class: mac::MAC_CLASS_FILE,
+            perms: mac::MAC_PERM_READ | mac::types::MAC_PERM_EXEC,
+        },
+        true,
+    );
+    policy.add_rule(
+        mac::MacRule {
+            subject: mac::MAC_TYPE_USER,
+            object: mac::MAC_TYPE_DEVICE,
+            class: mac::MAC_CLASS_FILE,
+            perms: mac::MAC_PERM_READ,
+        },
+        true,
+    );
+    // Process signalling rules: system subjects (root) may signal system and
+    // user processes, and user subjects may signal user processes; the uid
+    // check in `send_signal_to` remains the floor.
+    for (subject, object) in [
+        (mac::MAC_TYPE_SYSTEM, mac::MAC_TYPE_SYSTEM),
+        (mac::MAC_TYPE_SYSTEM, mac::MAC_TYPE_USER),
+        (mac::MAC_TYPE_USER, mac::MAC_TYPE_USER),
+    ] {
+        policy.add_rule(
+            mac::MacRule {
+                subject,
+                object,
+                class: mac::MAC_CLASS_PROCESS,
+                perms: mac::types::MAC_PERM_SIGNAL,
+            },
+            true,
+        );
+    }
+    policy.enabled = true;
+}
+
 /// Enable the policy, install the rules granting read and write, and make
 /// `open` decide both ways.
 ///
-/// The rules are installed for `MAC_TYPE_UNLABELED` (what
-/// `object_type_for_path` answers for a path under no labelled prefix),
-/// `MAC_TYPE_TMP` (the scratch mount) and `MAC_TYPE_USER` (the `/data` zone
-/// and the user home under `/data/users/guest`).  The last is the zone a
-/// shell reads and writes for its user; without it `ls /data` answered
-/// `PermissionDenied` and looked like an empty directory with an error.
-///
-/// The rules grant **write** as well as read, because the boot's programs do
-/// more than read.  Write is what every file-creating call a program makes is
-/// policed by, `open` with the create flag, the path mutations and their
-/// `*At` forms all ask it.  Without it the policy's read-only rule would let
-/// a program read everything and write nothing, and the first program to try
-/// would have met a denial whose reason was a rule the boot never chose to
-/// have.
+/// The rules cover `MAC_TYPE_UNLABELED`, `MAC_TYPE_TMP`, `MAC_TYPE_USER`,
+/// `MAC_TYPE_SYSTEM`, `MAC_TYPE_APPS`, and `MAC_TYPE_DEVICE` while keeping
+/// `default_deny` enabled so untrusted subjects and ungranted operations
+/// remain refused.
 pub fn exercise() {
     use security::mac;
 
-    // Three rules granting two permissions each: the system label may read
-    // and write unlabelled files, the scratch zone and the user data zone.
-    //
-    // A rule's permission field is a set, `decision` answers allow when the
-    // rule holds every permission the request asks for, so read and write
-    // are one rule per object, not two that would otherwise have to be added
-    // with `replace` off to avoid displacing each other: `add_rule` with
-    // `replace` on removes every rule for the same subject, object and class
-    // before adding, which is how a second add would have taken the read
-    // rule away.
-    //
-    // `MAC_TYPE_TMP` is `/tmp`: the layout resolves it to the scratch type,
-    // and the scratch zone is the one the boot mounts *for its programs*, a
-    // policy whose system label could not write the filesystem it provided
-    // for writing would have every one of its programs' first writes meet a
-    // denial whose reason was a rule the boot never chose to have.
-    // `MAC_TYPE_USER` is `/data`, the persistent user zone: the shell reads
-    // its home and writes user files there.
     {
         let mut state = mac::policy_state().lock();
-        for object in [
-            mac::MAC_TYPE_UNLABELED,
-            mac::MAC_TYPE_TMP,
-            mac::MAC_TYPE_USER,
-        ] {
-            state.policy.add_rule(
-                mac::MacRule {
-                    subject: mac::MAC_TYPE_SYSTEM,
-                    object,
-                    class: mac::MAC_CLASS_FILE,
-                    perms: mac::MAC_PERM_READ | mac::MAC_PERM_WRITE,
-                },
-                true,
-            );
-        }
-        // A third rule, and it is the one the CorePC layout needs: **read**
-        // of the system area, and nothing else.
-        //
-        // `/system` is where the machine's own code lives -- `init`, `shell`
-        // and the service manager are under `/system/bin` -- so the label the
-        // boot runs as has to be able to read it.  Without this rule the first
-        // `exec` of a program under `/system` answers `PermissionDenied`,
-        // which is what happened the moment the programs moved there: the
-        // object type became `MAC_TYPE_SYSTEM` and no rule covered it.
-        //
-        // **Read and not read-write.**  The write half is refused by the
-        // mount's flag and by the zone, which are two places that do not need
-        // a token to be asked and cannot be granted by one.  A rule with write
-        // here would make the policy say a system subject may write the system
-        // area, which is exactly the statement `/system` exists to deny.
-        state.policy.add_rule(
-            mac::MacRule {
-                subject: mac::MAC_TYPE_SYSTEM,
-                object: mac::MAC_TYPE_SYSTEM,
-                class: mac::MAC_CLASS_FILE,
-                perms: mac::MAC_PERM_READ,
-            },
-            true,
-        );
-        // A lowered user identity derives the user-class label;
-        // it may read and write the scratch and user-data zones, the same
-        // objects its root predecessor could.
-        for object in [mac::MAC_TYPE_TMP, mac::MAC_TYPE_USER] {
-            state.policy.add_rule(
-                mac::MacRule {
-                    subject: mac::MAC_TYPE_USER,
-                    object,
-                    class: mac::MAC_CLASS_FILE,
-                    perms: mac::MAC_PERM_READ | mac::MAC_PERM_WRITE,
-                },
-                true,
-            );
-        }
-        // Lowered users also need read access to `/system` so `spawn`/`exec`
-        // (which read images under the caller's label) can load
-        // programs; writes remain denied by policy, zone and mount flags.
-        state.policy.add_rule(
-            mac::MacRule {
-                subject: mac::MAC_TYPE_USER,
-                object: mac::MAC_TYPE_SYSTEM,
-                class: mac::MAC_CLASS_FILE,
-                perms: mac::MAC_PERM_READ,
-            },
-            true,
-        );
-        // Process signalling rules: system subjects (root) may
-        // signal system and user processes, and user subjects may signal user
-        // processes; the uid check in `send_signal_to` remains the floor.
-        for (subject, object) in [
-            (mac::MAC_TYPE_SYSTEM, mac::MAC_TYPE_SYSTEM),
-            (mac::MAC_TYPE_SYSTEM, mac::MAC_TYPE_USER),
-            (mac::MAC_TYPE_USER, mac::MAC_TYPE_USER),
-        ] {
-            state.policy.add_rule(
-                mac::MacRule {
-                    subject,
-                    object,
-                    class: mac::MAC_CLASS_PROCESS,
-                    perms: mac::types::MAC_PERM_SIGNAL,
-                },
-                true,
-            );
-        }
-        state.policy.enabled = true;
+        install_default_rules(&mut state.policy);
     }
 
     let (rules, labels) = {
@@ -298,6 +311,116 @@ mod tests {
         assert_eq!(
             mac::object_type_for_path("/database"),
             mac::MAC_TYPE_UNLABELED
+        );
+    }
+
+    /// Default MAC rules cover `/apps` and `/dev` for both system and lowered
+    /// user identities while keeping `default_deny` active.
+    #[test]
+    fn default_rules_cover_apps_and_dev_with_default_deny_intact() {
+        let mut policy = mac::policy::MacPolicy::new();
+        super::install_default_rules(&mut policy);
+        assert!(policy.enabled);
+        assert!(policy.default_deny);
+
+        let apps_obj = mac::object_type_for_path("/apps/foo");
+        let dev_obj = mac::object_type_for_path("/dev/virtio-blk0/mode");
+        assert_eq!(apps_obj, mac::MAC_TYPE_APPS);
+        assert_eq!(dev_obj, mac::MAC_TYPE_DEVICE);
+
+        // System (root): stat/read_dir/open(READ), mkdir/open(WRITE), and exec
+        // on `/apps`; stat/read_dir/open(READ|WRITE) on `/dev`.
+        for perm in [
+            mac::MAC_PERM_READ,
+            mac::MAC_PERM_WRITE,
+            mac::types::MAC_PERM_EXEC,
+            mac::MAC_PERM_READ | mac::MAC_PERM_WRITE,
+        ] {
+            assert_eq!(
+                policy.decision(mac::MAC_TYPE_SYSTEM, apps_obj, mac::MAC_CLASS_FILE, perm),
+                Some(true),
+                "system should have perm {perm} on /apps"
+            );
+        }
+        for perm in [
+            mac::MAC_PERM_READ,
+            mac::MAC_PERM_WRITE,
+            mac::MAC_PERM_READ | mac::MAC_PERM_WRITE,
+        ] {
+            assert_eq!(
+                policy.decision(mac::MAC_TYPE_SYSTEM, dev_obj, mac::MAC_CLASS_FILE, perm),
+                Some(true),
+                "system should have perm {perm} on /dev"
+            );
+        }
+
+        // Lowered user: stat/read_dir/open(READ) and exec on `/apps`,
+        // stat/read_dir/open(READ) on `/dev`; writes to `/apps` and `/dev`
+        // (such as `mkdir /apps/foo` or `open(WRITE)`) remain denied.
+        assert_eq!(
+            policy.decision(
+                mac::MAC_TYPE_USER,
+                apps_obj,
+                mac::MAC_CLASS_FILE,
+                mac::MAC_PERM_READ
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            policy.decision(
+                mac::MAC_TYPE_USER,
+                apps_obj,
+                mac::MAC_CLASS_FILE,
+                mac::types::MAC_PERM_EXEC
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            policy.decision(
+                mac::MAC_TYPE_USER,
+                apps_obj,
+                mac::MAC_CLASS_FILE,
+                mac::MAC_PERM_WRITE
+            ),
+            Some(false)
+        );
+        assert_eq!(
+            policy.decision(
+                mac::MAC_TYPE_USER,
+                dev_obj,
+                mac::MAC_CLASS_FILE,
+                mac::MAC_PERM_READ
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            policy.decision(
+                mac::MAC_TYPE_USER,
+                dev_obj,
+                mac::MAC_CLASS_FILE,
+                mac::MAC_PERM_WRITE
+            ),
+            Some(false)
+        );
+
+        // Untrusted subject remains denied under default_deny.
+        assert_eq!(
+            policy.decision(
+                mac::MAC_TYPE_UNTRUSTED,
+                apps_obj,
+                mac::MAC_CLASS_FILE,
+                mac::MAC_PERM_READ
+            ),
+            Some(false)
+        );
+        assert_eq!(
+            policy.decision(
+                mac::MAC_TYPE_UNTRUSTED,
+                dev_obj,
+                mac::MAC_CLASS_FILE,
+                mac::MAC_PERM_READ
+            ),
+            Some(false)
         );
     }
 }
