@@ -1,6 +1,6 @@
 # RFC 0053: Make fork and copy-on-write safe on a shared address space
 
-- **Status:** Accepted
+- **Status:** Implemented
 - **Author(s):** Raiden Lumine <2557597107@qq.com>
 - **Date:** 2026-12-29
 - **Supersedes:** none

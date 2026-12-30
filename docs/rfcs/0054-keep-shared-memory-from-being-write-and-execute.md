@@ -1,6 +1,6 @@
 # RFC 0054: Keep shared memory from being writable and executable
 
-- **Status:** Accepted
+- **Status:** Implemented
 - **Author(s):** Raiden Lumine <2557597107@qq.com>
 - **Date:** 2026-12-29
 - **Supersedes:** none
