@@ -830,10 +830,41 @@ pub fn lookup_path(path: &str) -> Option<()> {
     namespace.lookup(path).ok().map(|_| ())
 }
 
+/// Read directory metadata for policy checks by resolving `path` through the
+/// mount table and calling `FileSystem::stat`, falling back to `lookup` only
+/// when `stat` answers `NotFound` on a mount root.
+///
+/// Resolving through the mount table ensures a mount root (`"/"` on the
+/// mounted filesystem) is checked via `stat("/")` rather than being skipped
+/// when `lookup` does not expose a root vnode.  Returns `Ok(None)` only when
+/// no mount owns `path` or the target genuinely has no metadata (for example
+/// a missing intermediate directory or a synthetic filesystem without a root
+/// node).
+pub(crate) fn stat_directory_for_policy(
+    namespace: &MountTable,
+    path: &str,
+) -> Result<Option<fs::Metadata>> {
+    let (filesystem, relative) = match namespace.resolve(path) {
+        Ok(pair) => pair,
+        Err(Error::NotFound) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    match filesystem.stat(&relative) {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(Error::NotFound) if relative == "/" => match filesystem.lookup("/") {
+            Ok(node) => Ok(Some(node.metadata()?)),
+            Err(Error::NotFound) => Ok(None),
+            Err(error) => Err(error),
+        },
+        Err(Error::NotFound) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// Refuse traversal when any strict ancestor directory denies search (`x`).
 ///
-/// A missing intermediate directory (for instance a synthetic mount-point
-/// root) is skipped so the operation itself reports `NotFound`.
+/// Checks mount roots via [`stat_directory_for_policy`] so a mounted
+/// filesystem's root directory cannot bypass ancestor search enforcement.
 pub(crate) fn check_ancestor_search(
     namespace: &MountTable,
     path: &str,
@@ -843,23 +874,19 @@ pub(crate) fn check_ancestor_search(
         return Ok(());
     }
     let check = |prefix: &str| -> Result<()> {
-        match namespace.lookup(prefix) {
-            Ok(node) => {
-                let metadata = node.metadata()?;
-                if metadata.kind != fs::NodeKind::Directory {
-                    return Err(Error::InvalidArgument);
-                }
-                if !metadata
-                    .security
-                    .grants_access(fs_abi::ACCESS_EXECUTE_BIT, token)
-                {
-                    return Err(Error::PermissionDenied);
-                }
-                Ok(())
-            }
-            Err(Error::NotFound) => Ok(()),
-            Err(error) => Err(error),
+        let Some(metadata) = stat_directory_for_policy(namespace, prefix)? else {
+            return Ok(());
+        };
+        if metadata.kind != fs::NodeKind::Directory {
+            return Err(Error::InvalidArgument);
         }
+        if !metadata
+            .security
+            .grants_access(fs_abi::ACCESS_EXECUTE_BIT, token)
+        {
+            return Err(Error::PermissionDenied);
+        }
+        Ok(())
     };
     check("/")?;
     for (index, _) in path.match_indices('/').skip(1) {

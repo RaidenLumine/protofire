@@ -5027,3 +5027,135 @@ fn ancestor_execute_and_directory_modes_are_enforced() {
     };
     assert_eq!(table.dispatch(&mut args), Err(Error::PermissionDenied));
 }
+
+#[test]
+fn ancestor_execute_enforces_mount_root_permissions() {
+    use fs::FileSystem;
+
+    struct StatOnlyRootFs {
+        inner: Arc<fs::TmpFsVolume>,
+    }
+
+    impl fs::FileSystem for StatOnlyRootFs {
+        fn name(&self) -> &str {
+            "stat-only-root"
+        }
+
+        fn lookup(&self, path: &str) -> Result<Arc<dyn fs::VNode>> {
+            if path == "/" {
+                return Err(Error::NotFound);
+            }
+            self.inner.lookup(path)
+        }
+
+        fn stat(&self, path: &str) -> Result<fs::Metadata> {
+            self.inner.stat(path)
+        }
+
+        fn read_dir(&self, path: &str, index: usize) -> Result<fs::DirectoryEntry> {
+            self.inner.read_dir(path, index)
+        }
+
+        fn rename(&self, old_path: &str, new_path: &str) -> Result<()> {
+            self.inner.rename(old_path, new_path)
+        }
+
+        fn create_file(&self, path: &str) -> Result<Arc<dyn fs::VNode>> {
+            self.inner.create_file(path)
+        }
+
+        fn create_dir(&self, path: &str) -> Result<()> {
+            self.inner.create_dir(path)
+        }
+
+        fn remove_path(&self, path: &str) -> Result<()> {
+            self.inner.remove_path(path)
+        }
+    }
+
+    let mut table = writable();
+    table.register(SyscallNumber::Open, open);
+    table.register(SyscallNumber::Stat, stat);
+    table.register(SyscallNumber::ReadDir, read_dir);
+    table.register(SyscallNumber::CreateDir, create_dir);
+
+    let sub = Arc::new(fs::TmpFsVolume::new("sub", 64 * 1024));
+    sub.create_file("/secret.txt").expect("create secret");
+    sub.update_security_descriptor(
+        "/",
+        fs::SecurityDescriptor {
+            owner_uid: 0,
+            owner_gid: 0,
+            mode: 0o700,
+        },
+    )
+    .expect("chmod mount root 0o700");
+
+    let namespace = table.namespace().expect("namespace").clone();
+    namespace
+        .mount(
+            "/mnt",
+            "stat-only-root",
+            "mem",
+            Arc::new(StatOnlyRootFs { inner: sub }),
+        )
+        .expect("mount /mnt");
+
+    let mut stat_buf = [0u8; fs_abi::FILE_STAT_SIZE];
+    let mut unpriv_stat = SyscallContext::new(SyscallNumber::Stat as usize, [0; 6])
+        .with_caller(7)
+        .with_caller_ids(1000, 1000);
+    let mut args = Arguments {
+        context: &mut unpriv_stat,
+        path: Some("/mnt/secret.txt"),
+        second_path: None,
+        buffer: Some(&mut stat_buf),
+        read_buffer: None,
+        second_buffer: None,
+    };
+    assert_eq!(
+        table.dispatch(&mut args),
+        Err(Error::PermissionDenied),
+        "mount root without lookup('/') must still be enforced via stat('/')"
+    );
+
+    let mut dir_buf = [0u8; 64];
+    let mut unpriv_dir = SyscallContext::new(SyscallNumber::ReadDir as usize, [0; 6])
+        .with_caller(7)
+        .with_caller_ids(1000, 1000);
+    let mut args = Arguments {
+        context: &mut unpriv_dir,
+        path: Some("/mnt"),
+        second_path: None,
+        buffer: Some(&mut dir_buf),
+        read_buffer: None,
+        second_buffer: None,
+    };
+    assert_eq!(table.dispatch(&mut args), Err(Error::PermissionDenied));
+
+    let mut unpriv_mkdir = SyscallContext::new(SyscallNumber::CreateDir as usize, [0; 6])
+        .with_caller(7)
+        .with_caller_ids(1000, 1000);
+    let mut args = Arguments {
+        context: &mut unpriv_mkdir,
+        path: Some("/mnt/newdir"),
+        second_path: None,
+        buffer: None,
+        read_buffer: None,
+        second_buffer: None,
+    };
+    assert_eq!(table.dispatch(&mut args), Err(Error::PermissionDenied));
+
+    let mut root_stat = SyscallContext::new(SyscallNumber::Stat as usize, [0; 6])
+        .with_caller(1)
+        .with_caller_ids(0, 0);
+    let mut args = Arguments {
+        context: &mut root_stat,
+        path: Some("/mnt/secret.txt"),
+        second_path: None,
+        buffer: Some(&mut stat_buf),
+        read_buffer: None,
+        second_buffer: None,
+    };
+    assert!(table.dispatch(&mut args).is_ok());
+}

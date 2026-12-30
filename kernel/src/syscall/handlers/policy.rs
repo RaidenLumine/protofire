@@ -167,17 +167,10 @@ pub(super) fn parent_directory_write_checked(
         Some(index) => &resolved[..index],
     };
     let namespace = table.namespace().ok_or(Error::NotFound)?;
-    let node = match namespace.lookup(parent) {
-        Ok(node) => node,
-        // A mount point's own root is not a directory entry in the filesystem
-        // below it, so a lookup of the mount path answers `NotFound` while
-        // the operation itself may still succeed.  A truly absent parent is
-        // refused by the filesystem's own call, which is the answer the caller
-        // would have received anyway.
-        Err(Error::NotFound) => return Ok(()),
-        Err(error) => return Err(error),
+    let Some(metadata) = crate::syscall::table::stat_directory_for_policy(namespace, parent)?
+    else {
+        return Ok(());
     };
-    let metadata = node.metadata()?;
     if metadata.kind != fs::types::NodeKind::Directory {
         return Err(Error::InvalidArgument);
     }
