@@ -764,11 +764,22 @@ pub fn switch_without_saving(frame: &mut arch::Context) -> arch::CallOutcome {
             // the reaping side waits on.  The wait between turns is a bounded
             // spin now, so the guard is reachable.
             arch::CallOutcome::Exit if has_runnable() && !crate::programs::boot_has_ended() => {
+                let idle_guard = crate::shootdown::suspend_call_for_idle();
+                // Drain deferred device work (including block service polling)
+                // so a task parked in `switch_without_saving` without first
+                // entering `idle_until_woken` still receives its completion.
+                crate::deferred::run();
+                if has_selectable() {
+                    idle_guard.disarm();
+                    continue;
+                }
                 idle_turns += 1;
                 if idle_turns.is_multiple_of(IDLE_PINGS_BEFORE_A_PING) {
                     wake_the_other_cpus();
                 }
                 arch::wait_for_a_wakeup();
+                crate::deferred::run();
+                idle_guard.disarm();
             }
             // **Nothing is left.**  This used to hand `Exit` back and rely on
             // the caller's trap path to notice, and it did not: the epilogue
