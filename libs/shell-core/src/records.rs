@@ -672,14 +672,46 @@ pub fn count_rows(set: &RecordSet) -> RecordSet {
     out
 }
 
+/// Append `value` in base 10 without pulling `core::fmt::Formatter` onto the
+/// shell's single-page stack.
+fn push_u64(out: &mut Vec<u8>, mut value: u64) {
+    let mut digits = [0u8; 20];
+    let mut at = digits.len();
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    out.extend_from_slice(&digits[at..]);
+}
+
+/// Append signed `value` in base 10 without `core::fmt::Formatter`.
+fn push_i64(out: &mut Vec<u8>, value: i64) {
+    if value < 0 {
+        out.push(b'-');
+    }
+    push_u64(out, value.unsigned_abs());
+}
+
 /// A value's bytes as text.
 fn value_text(set: &RecordSet, value: &Value) -> Vec<u8> {
     match value {
         Value::Null => Vec::new(),
         Value::Bool(true) => b"true".to_vec(),
         Value::Bool(false) => b"false".to_vec(),
-        Value::Int(v) => format!("{v}").into_bytes(),
-        Value::Uint(v) => format!("{v}").into_bytes(),
+        Value::Int(v) => {
+            let mut buf = Vec::new();
+            push_i64(&mut buf, *v);
+            buf
+        }
+        Value::Uint(v) => {
+            let mut buf = Vec::new();
+            push_u64(&mut buf, *v);
+            buf
+        }
         Value::Text(_) => set.text_of(value).to_vec(),
     }
 }
@@ -808,8 +840,8 @@ pub fn format_json(set: &RecordSet) -> Vec<u8> {
                 Value::Null => out.extend_from_slice(b"null"),
                 Value::Bool(true) => out.extend_from_slice(b"true"),
                 Value::Bool(false) => out.extend_from_slice(b"false"),
-                Value::Int(v) => out.extend_from_slice(format!("{v}").as_bytes()),
-                Value::Uint(v) => out.extend_from_slice(format!("{v}").as_bytes()),
+                Value::Int(v) => push_i64(&mut out, v),
+                Value::Uint(v) => push_u64(&mut out, v),
                 Value::Text(_) => write_json_string(&mut out, set.text_of(&value)),
             }
         }

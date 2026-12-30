@@ -509,6 +509,7 @@ fn record_form_flag(arg: &[u8]) -> Option<RecordForm> {
 
 /// Hand a producer's record set to the next stage that reads records, or
 /// render it as the form the flags asked for.
+#[inline(never)]
 fn emit_produced_records(ctx: &mut Context<'_>, set: RecordSet, form: RecordForm) {
     match form {
         RecordForm::Csv => {
@@ -1540,6 +1541,7 @@ struct WalkFrame {
 /// Sum the bytes under one path, walking its directory entries with an
 /// explicit fixed-size frame stack so deep trees stay inside the shell's
 /// single-page stack.
+#[inline(never)]
 fn du_walk(ctx: &Context<'_>, path: &mut [u8; PATH_BYTES], len: &mut usize) -> Option<usize> {
     if *len >= PATH_BYTES {
         return None;
@@ -1552,27 +1554,21 @@ fn du_walk(ctx: &Context<'_>, path: &mut [u8; PATH_BYTES], len: &mut usize) -> O
         return Some(total);
     }
 
-    let mut stack = [WalkFrame {
-        path_len: 0,
-        index: 0,
-    }; 8];
-    stack[0] = WalkFrame {
+    let mut stack = alloc::vec![WalkFrame {
         path_len: root_len,
         index: 0,
-    };
-    let mut top = 1usize;
-    let mut name = [0u8; 64];
+    }];
+    let mut name = alloc::boxed::Box::new([0u8; 64]);
 
-    while top > 0 {
-        let depth = top - 1;
-        let base = stack[depth].path_len;
-        let index = stack[depth].index;
-        stack[depth].index += 1;
+    while let Some(frame) = stack.last_mut() {
+        let base = frame.path_len;
+        let index = frame.index;
+        frame.index += 1;
 
         let ReadDir::Entry { len: name_len, .. } =
-            ctx.sys.read_dir(&path[..base], index, &mut name)
+            ctx.sys.read_dir(&path[..base], index, &mut *name)
         else {
-            top -= 1;
+            stack.pop();
             continue;
         };
         let entry_name = &name[..name_len];
@@ -1595,12 +1591,11 @@ fn du_walk(ctx: &Context<'_>, path: &mut [u8; PATH_BYTES], len: &mut usize) -> O
 
         if let Some(child_stat) = ctx.sys.stat(&path[..child_len]) {
             total += child_stat.size;
-            if child_stat.kind == FileKind::Directory && top < stack.len() {
-                stack[top] = WalkFrame {
+            if child_stat.kind == FileKind::Directory && stack.len() < 8 {
+                stack.push(WalkFrame {
                     path_len: child_len,
                     index: 0,
-                };
-                top += 1;
+                });
             }
         }
     }
@@ -1654,6 +1649,7 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 /// Uses an explicit fixed-size frame stack instead of recursion so deep
 /// directory trees fit comfortably inside the shell's single-page stack.
 /// Answers `false` when the record set is full, which stops the walk.
+#[inline(never)]
 fn find_walk(
     ctx: &Context<'_>,
     path: &mut [u8; PATH_BYTES],
@@ -1666,29 +1662,23 @@ fn find_walk(
     if root_len >= PATH_BYTES {
         return true;
     }
-    let mut stack = [WalkFrame {
-        path_len: 0,
-        index: 0,
-    }; 9];
-    stack[0] = WalkFrame {
+    let mut stack = alloc::vec![WalkFrame {
         path_len: root_len,
         index: 0,
-    };
-    let mut top = 1usize;
-    let mut name = [0u8; 64];
+    }];
+    let mut name = alloc::boxed::Box::new([0u8; 64]);
 
-    while top > 0 {
-        let depth = top - 1;
-        let base = stack[depth].path_len;
-        let index = stack[depth].index;
-        stack[depth].index += 1;
+    while let Some(frame) = stack.last_mut() {
+        let base = frame.path_len;
+        let index = frame.index;
+        frame.index += 1;
 
         let ReadDir::Entry {
             kind,
             len: name_len,
-        } = ctx.sys.read_dir(&path[..base], index, &mut name)
+        } = ctx.sys.read_dir(&path[..base], index, &mut *name)
         else {
-            top -= 1;
+            stack.pop();
             continue;
         };
         let entry_name = &name[..name_len];
@@ -1735,12 +1725,11 @@ fn find_walk(
                 }
             }
         }
-        if kind == FileKind::Directory && top < stack.len() {
-            stack[top] = WalkFrame {
+        if kind == FileKind::Directory && stack.len() < 9 {
+            stack.push(WalkFrame {
                 path_len: child_len,
                 index: 0,
-            };
-            top += 1;
+            });
         }
     }
 
@@ -1958,6 +1947,7 @@ struct TreeFrame {
 /// single shared path/name buffer avoids per-level stack frames so both text
 /// and `--records`/`--csv`/`--json` walks stay inside the shell's single-page
 /// stack.  Answers `false` when the record set is full, which stops the walk.
+#[inline(never)]
 fn tree_walk(
     ctx: &Context<'_>,
     path: &mut [u8; PATH_BYTES],
@@ -1969,21 +1959,15 @@ fn tree_walk(
     if root_len >= PATH_BYTES {
         return true;
     }
-    let mut stack = [TreeFrame {
-        path_len: 0,
-        index: 0,
-        guides: 0,
-    }; TREE_DEPTH];
-    stack[0] = TreeFrame {
+    let mut stack = alloc::vec![TreeFrame {
         path_len: root_len,
         index: 0,
         guides: 0,
-    };
-    let mut top = 1usize;
-    let mut name = [0u8; 64];
+    }];
+    let mut name = alloc::boxed::Box::new([0u8; 64]);
 
-    while top > 0 {
-        let depth = top - 1;
+    while !stack.is_empty() {
+        let depth = stack.len() - 1;
         let base = stack[depth].path_len;
         let index = stack[depth].index;
         let guides = stack[depth].guides;
@@ -1992,9 +1976,9 @@ fn tree_walk(
         let ReadDir::Entry {
             kind,
             len: name_len,
-        } = ctx.sys.read_dir(&path[..base], index, &mut name)
+        } = ctx.sys.read_dir(&path[..base], index, &mut *name)
         else {
-            top -= 1;
+            stack.pop();
             continue;
         };
         let entry = &name[..name_len];
@@ -2064,12 +2048,11 @@ fn tree_walk(
 
         if kind == FileKind::Directory && depth + 1 < TREE_DEPTH {
             let child_guides = if last { guides } else { guides | (1 << depth) };
-            stack[top] = TreeFrame {
+            stack.push(TreeFrame {
                 path_len: child_len,
                 index: 0,
                 guides: child_guides,
-            };
-            top += 1;
+            });
         }
     }
 
