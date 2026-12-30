@@ -210,6 +210,7 @@ fn authorize_xattr(
         )?;
     }
     let namespace = table.namespace().ok_or(Error::NotFound)?;
+    crate::syscall::table::check_ancestor_search(namespace, resolved, token)?;
     let metadata = namespace.lookup(resolved)?.metadata()?;
     if !metadata.security.grants_access(required, token) {
         return Err(Error::PermissionDenied);

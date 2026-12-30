@@ -84,6 +84,8 @@ fn stat_resolved(
     }
 
     let namespace = table.namespace().ok_or(Error::NotFound)?;
+    let caller_token = crate::process::caller_token(context);
+    crate::syscall::table::check_ancestor_search(namespace, resolved, caller_token)?;
     let (filesystem, relative) = namespace.resolve(resolved)?;
     let metadata = filesystem.stat(&relative)?;
     let record = fs_abi::FileStat::new(file_kind(metadata.kind), metadata.size);
@@ -143,6 +145,8 @@ fn file_timestamps_resolved(
     }
 
     let namespace = table.namespace().ok_or(Error::NotFound)?;
+    let caller_token = crate::process::caller_token(context);
+    crate::syscall::table::check_ancestor_search(namespace, resolved, caller_token)?;
     let (filesystem, relative) = namespace.resolve(resolved)?;
     let metadata = filesystem.stat(&relative)?;
     let record = metadata.file_timestamps_record();
@@ -250,6 +254,8 @@ fn permission_metadata_resolved(
     }
 
     let namespace = table.namespace().ok_or(Error::NotFound)?;
+    let caller_token = crate::process::caller_token(context);
+    crate::syscall::table::check_ancestor_search(namespace, resolved, caller_token)?;
     let (filesystem, relative) = namespace.resolve(resolved)?;
     let metadata = filesystem.stat(&relative)?;
     let record = metadata.permission_metadata_record();
@@ -369,6 +375,7 @@ fn access_query_resolved(
     )?;
 
     let namespace = table.namespace().ok_or(Error::NotFound)?;
+    crate::syscall::table::check_ancestor_search(namespace, resolved, token)?;
     let (filesystem, relative) = namespace.resolve(resolved)?;
     let metadata = filesystem.stat(&relative)?;
 

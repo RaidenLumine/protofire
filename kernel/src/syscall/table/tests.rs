@@ -4889,4 +4889,67 @@ fn ancestor_execute_and_directory_modes_are_enforced() {
         second_buffer: None,
     };
     assert!(table.dispatch(&mut args).is_ok());
+
+    table.register(SyscallNumber::Stat, stat);
+    table.register(SyscallNumber::PermissionMetadata, permission_metadata);
+    table.register(SyscallNumber::AccessQuery, access_query);
+    table.register(SyscallNumber::CreateDir, create_dir);
+
+    let mut stat_buf = [0u8; fs_abi::FILE_STAT_SIZE];
+    let mut unpriv_stat = SyscallContext::new(SyscallNumber::Stat as usize, [0; 6])
+        .with_caller(7)
+        .with_caller_ids(1000, 1000);
+    let mut args = Arguments {
+        context: &mut unpriv_stat,
+        path: Some("/private/secret.txt"),
+        second_path: None,
+        buffer: Some(&mut stat_buf),
+        read_buffer: None,
+        second_buffer: None,
+    };
+    assert_eq!(table.dispatch(&mut args), Err(Error::PermissionDenied));
+
+    let mut perm_buf = [0u8; fs_abi::PERMISSION_METADATA_RECORD_SIZE];
+    let mut unpriv_perm = SyscallContext::new(SyscallNumber::PermissionMetadata as usize, [0; 6])
+        .with_caller(7)
+        .with_caller_ids(1000, 1000);
+    let mut args = Arguments {
+        context: &mut unpriv_perm,
+        path: Some("/private/secret.txt"),
+        second_path: None,
+        buffer: Some(&mut perm_buf),
+        read_buffer: None,
+        second_buffer: None,
+    };
+    assert_eq!(table.dispatch(&mut args), Err(Error::PermissionDenied));
+
+    let mut aq_buf = [0u8; fs_abi::ACCESS_QUERY_RECORD_SIZE];
+    let mut unpriv_aq = SyscallContext::new(
+        SyscallNumber::AccessQuery as usize,
+        [0, usize::from(fs_abi::ACCESS_READ_BIT), 0, 0, 0, 0],
+    )
+    .with_caller(7)
+    .with_caller_ids(1000, 1000);
+    let mut args = Arguments {
+        context: &mut unpriv_aq,
+        path: Some("/private/secret.txt"),
+        second_path: None,
+        buffer: Some(&mut aq_buf),
+        read_buffer: None,
+        second_buffer: None,
+    };
+    assert_eq!(table.dispatch(&mut args), Err(Error::PermissionDenied));
+
+    let mut unpriv_mkdir = SyscallContext::new(SyscallNumber::CreateDir as usize, [0; 6])
+        .with_caller(7)
+        .with_caller_ids(1000, 1000);
+    let mut args = Arguments {
+        context: &mut unpriv_mkdir,
+        path: Some("/private/sub/newdir"),
+        second_path: None,
+        buffer: None,
+        read_buffer: None,
+        second_buffer: None,
+    };
+    assert_eq!(table.dispatch(&mut args), Err(Error::PermissionDenied));
 }

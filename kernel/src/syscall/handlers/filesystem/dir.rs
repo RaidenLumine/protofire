@@ -41,6 +41,11 @@ fn create_dir_resolved(
     parent_directory_write_checked(table, context, resolved)?;
 
     let namespace = table.namespace().ok_or(Error::NotFound)?;
+    crate::syscall::table::check_ancestor_search(
+        namespace,
+        resolved,
+        crate::process::caller_token(context),
+    )?;
     let (filesystem, relative) = namespace.resolve(resolved)?;
     filesystem.create_dir(&relative)?;
     Ok(Dispatch::complete(0))
@@ -80,6 +85,11 @@ fn remove_path_resolved(
     parent_directory_write_checked(table, context, resolved)?;
 
     let namespace = table.namespace().ok_or(Error::NotFound)?;
+    crate::syscall::table::check_ancestor_search(
+        namespace,
+        resolved,
+        crate::process::caller_token(context),
+    )?;
     let (filesystem, relative) = namespace.resolve(resolved)?;
     filesystem.remove_path(&relative)?;
     Ok(Dispatch::complete(0))
@@ -132,6 +142,9 @@ fn rename_resolved(
     parent_directory_write_checked(table, context, new_resolved)?;
 
     let namespace = table.namespace().ok_or(Error::NotFound)?;
+    let caller_token = crate::process::caller_token(context);
+    crate::syscall::table::check_ancestor_search(namespace, old_resolved, caller_token)?;
+    crate::syscall::table::check_ancestor_search(namespace, new_resolved, caller_token)?;
     let (old_filesystem, old_relative) = namespace.resolve(old_resolved)?;
     let (new_filesystem, new_relative) = namespace.resolve(new_resolved)?;
     if !alloc::sync::Arc::ptr_eq(&old_filesystem, &new_filesystem) {
