@@ -211,6 +211,71 @@ pub fn unmap_totals() -> (usize, usize, usize) {
 /// The process whose calls are held at the door, or zero when none is.
 static HELD: AtomicUsize = AtomicUsize::new(0);
 
+/// Per-CPU pid of the syscall currently in flight, or zero when idle / outside
+/// a syscall.
+#[cfg(target_os = "none")]
+static IN_FLIGHT_PID: [AtomicUsize; crate::per_cpu::MAX_CPUS] =
+    [const { AtomicUsize::new(0) }; crate::per_cpu::MAX_CPUS];
+
+/// RAII guard clearing the current CPU's in-flight syscall pid on return.
+#[cfg(target_os = "none")]
+pub struct CallGuard {
+    slot: usize,
+}
+
+#[cfg(target_os = "none")]
+impl Drop for CallGuard {
+    fn drop(&mut self) {
+        if let Some(cell) = IN_FLIGHT_PID.get(self.slot) {
+            cell.store(0, Ordering::SeqCst);
+        }
+    }
+}
+
+/// Record that this CPU is executing a syscall for `pid`, waiting first if
+/// `pid`'s calls are currently held for an unmap.
+///
+/// Uses a Dekker store/check pair against `HELD` so a concurrent `hold_calls`
+/// either blocks this entry or observes `IN_FLIGHT_PID[slot] == pid`.
+#[cfg(target_os = "none")]
+pub fn enter_call(pid: u32) -> CallGuard {
+    let slot = crate::per_cpu::current_slot();
+    loop {
+        wait_for_release(pid);
+        if let Some(cell) = IN_FLIGHT_PID.get(slot) {
+            cell.store(pid as usize, Ordering::SeqCst);
+        }
+        if pid == 0 || HELD.load(Ordering::SeqCst) != pid as usize {
+            return CallGuard { slot };
+        }
+        if let Some(cell) = IN_FLIGHT_PID.get(slot) {
+            cell.store(0, Ordering::SeqCst);
+        }
+    }
+}
+
+/// Clear this CPU's in-flight syscall pid before entering a scheduler idle loop
+/// so an idling core never blocks a sibling thread's unmap hold.
+pub fn leave_call_for_idle() {
+    #[cfg(target_os = "none")]
+    {
+        let slot = crate::per_cpu::current_slot();
+        if let Some(cell) = IN_FLIGHT_PID.get(slot) {
+            cell.store(0, Ordering::SeqCst);
+        }
+    }
+}
+
+/// Whether any CPU other than `me` is currently executing a syscall for `pid`.
+#[cfg(test)]
+fn any_other_in_flight(me: usize, pid: usize, slots: &[usize]) -> bool {
+    pid != 0
+        && slots
+            .iter()
+            .enumerate()
+            .any(|(slot, &active)| slot != me && active == pid)
+}
+
 /// Wait until no other CPU is inside a call of process `pid`, and keep new ones
 /// out until [`release_calls`].
 ///
@@ -243,6 +308,25 @@ pub fn hold_calls(pid: u32) -> bool {
         REFUSED_HOLDS.fetch_add(1, Ordering::Relaxed);
         release_calls();
         return false;
+    }
+    #[cfg(target_os = "none")]
+    {
+        let me = crate::per_cpu::current_slot();
+        let mut spins = 0u64;
+        while IN_FLIGHT_PID
+            .iter()
+            .enumerate()
+            .any(|(slot, cell)| slot != me && cell.load(Ordering::SeqCst) == pid as usize)
+        {
+            if spins >= MAX_ACK_SPINS {
+                REFUSED_HOLDS.fetch_add(1, Ordering::Relaxed);
+                release_calls();
+                return false;
+            }
+            acknowledge();
+            core::hint::spin_loop();
+            spins += 1;
+        }
     }
     HOLD_ANSWERS.fetch_add(report.acknowledged, Ordering::Relaxed);
     true
@@ -468,5 +552,14 @@ mod tests {
         wait_for_release(5);
         assert!(hold_calls(6), "a released hold is free to take");
         release_calls();
+    }
+
+    #[test]
+    fn in_flight_check_ignores_self_and_other_pids() {
+        use super::any_other_in_flight;
+
+        assert!(!any_other_in_flight(0, 7, &[7, 0, 9, 0]));
+        assert!(any_other_in_flight(0, 7, &[7, 7, 9, 0]));
+        assert!(!any_other_in_flight(1, 0, &[0, 0, 0, 0]));
     }
 }

@@ -155,9 +155,7 @@ pub fn serve(call: arch::CallFrame, frame: &mut arch::Context) -> arch::CallOutc
     crate::deferred::run();
     // Before any argument is read: a sibling that is unmapping pages has to
     // know that no call of this process holds a pointer into them.
-    if let Some(pid) = crate::scheduler::current_pid() {
-        crate::shootdown::wait_for_release(pid);
-    }
+    let _call_guard = crate::scheduler::current_pid().map(crate::shootdown::enter_call);
     serve_inner(call, frame)
 }
 
