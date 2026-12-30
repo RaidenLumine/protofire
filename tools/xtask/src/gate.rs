@@ -362,6 +362,12 @@ const SHELL_SOURCE: &str = "protofire-shell-gate-source";
 /// The script file the gate writes and sources.
 const SHELL_SCRIPT: &str = "protofire-shell-script";
 
+/// The directory created under `/apps`, the token round-tripped under `/dev/media`,
+/// and the final sentinel printed after deep directory walks.
+const SHELL_APPS_DIR: &str = "shell-apps-dir";
+const SHELL_DEV_CONTENT: &str = "protofire-shell-dev";
+const SHELL_ALIVE: &str = "protofire-shell-alive";
+
 /// What a shell log is missing, one entry per unmet row.
 ///
 /// A function of the log alone, so a unit test can take away one row and
@@ -393,6 +399,17 @@ fn shell_failures(log: &str) -> Vec<String> {
         ("the ps answer", "pid parent state status"),
         ("the find answer", "[file] /tmp/shell-gate/"),
         ("the glob answer", "/tmp/shell-gate/protofire-shell-file"),
+        ("the /apps directory creation", SHELL_APPS_DIR),
+        ("the /dev directory listing", "media"),
+        ("the /dev/media read-back", SHELL_DEV_CONTENT),
+        ("the tree text root", "/tmp/shell-tree"),
+        ("the tree csv leaf", "/tmp/shell-tree/a/b/leaf,file,2"),
+        ("the nested du answer", "9\t/tmp/shell-tree"),
+        (
+            "the eight-level find answer",
+            "[file] /tmp/d1/d2/d3/d4/d5/d6/d7/d8/deep-leaf",
+        ),
+        ("the post-walk alive sentinel", SHELL_ALIVE),
         ("the working directory", "/"),
         ("every program exited", "protofire: every program exited"),
         (
@@ -454,6 +471,33 @@ pub(crate) fn check_shell(machine: Machine, profile: &str, timeout: u64) -> Resu
          find /tmp {SHELL_FILE}\n\
          echo /tmp/shell-gate/{SHELL_FILE}*\n\
          rm /tmp/shell-gate/{SHELL_FILE}\n\
+         stat /apps\n\
+         mkdir /apps/{SHELL_APPS_DIR}\n\
+         ls /apps\n\
+         rm /apps/{SHELL_APPS_DIR}\n\
+         stat /dev\n\
+         ls /dev\n\
+         echo {SHELL_DEV_CONTENT} > /dev/media/probe\n\
+         cat /dev/media/probe\n\
+         rm /dev/media/probe\n\
+         mkdir /tmp/shell-tree\n\
+         mkdir /tmp/shell-tree/a\n\
+         mkdir /tmp/shell-tree/a/b\n\
+         echo treeleaf > /tmp/shell-tree/a/b/leaf\n\
+         tree /tmp/shell-tree\n\
+         tree --csv /tmp/shell-tree\n\
+         du /tmp/shell-tree\n\
+         mkdir /tmp/d1\n\
+         mkdir /tmp/d1/d2\n\
+         mkdir /tmp/d1/d2/d3\n\
+         mkdir /tmp/d1/d2/d3/d4\n\
+         mkdir /tmp/d1/d2/d3/d4/d5\n\
+         mkdir /tmp/d1/d2/d3/d4/d5/d6\n\
+         mkdir /tmp/d1/d2/d3/d4/d5/d6/d7\n\
+         mkdir /tmp/d1/d2/d3/d4/d5/d6/d7/d8\n\
+         echo deep > /tmp/d1/d2/d3/d4/d5/d6/d7/d8/deep-leaf\n\
+         find /tmp/d1 deep-leaf\n\
+         echo {SHELL_ALIVE}\n\
          exit\n"
     );
     let boot = run_shell_scripted(machine, profile, &script, timeout)?;
@@ -585,7 +629,10 @@ mod tests {
 
     use crate::build::SystestSuite;
     use crate::gate::SHELL_ALIAS;
+    use crate::gate::SHELL_ALIVE;
+    use crate::gate::SHELL_APPS_DIR;
     use crate::gate::SHELL_CONTENT;
+    use crate::gate::SHELL_DEV_CONTENT;
     use crate::gate::SHELL_ECHO;
     use crate::gate::SHELL_EXPORT;
     use crate::gate::SHELL_FILE;
@@ -636,6 +683,14 @@ mod tests {
              pid parent state status\r\n\
              [file] /tmp/shell-gate/{SHELL_FILE}\r\n\
              /tmp/shell-gate/{SHELL_FILE}\r\n\
+             {SHELL_APPS_DIR}\r\n\
+             media\r\n\
+             {SHELL_DEV_CONTENT}\r\n\
+             /tmp/shell-tree\r\n\
+             /tmp/shell-tree/a/b/leaf,file,2\r\n\
+             9\t/tmp/shell-tree\r\n\
+             [file] /tmp/d1/d2/d3/d4/d5/d6/d7/d8/deep-leaf\r\n\
+             {SHELL_ALIVE}\r\n\
              /[hid  ] keyboard report: modifiers=0x00 keys=[08,00,00,00,00,00]\r\n\
              protofire: every program exited, 4 exit(s)\r\n\
              protofire: address spaces reaped 4, 131072 frame(s) free\r\n"
