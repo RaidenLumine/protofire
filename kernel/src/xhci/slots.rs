@@ -95,12 +95,12 @@ impl XhciController {
         ep0_ring: &TransferRing,
         root_port: u8,
         route: u32,
-    ) -> DmaBuffer {
+    ) -> Result<DmaBuffer> {
         let ctx_size = self.context_size as usize;
         // Input context: ICC + Slot + EP0 + EP1 IN = 4 * ctx_size.
         let total = 4 * ctx_size;
         let nframes = total.div_ceil(4096);
-        let mut buf = DmaBuffer::allocate(nframes).unwrap();
+        let mut buf = DmaBuffer::allocate(nframes).ok_or(abi::Error::OutOfMemory)?;
         buf.as_mut_slice().fill(0);
 
         let base = buf.as_ptr();
@@ -143,7 +143,7 @@ impl XhciController {
             write_volatile(ep0_ctrl.add(4), 8); // Average TRB Length
         }
 
-        buf
+        Ok(buf)
     }
 
     /// Send Address Device command (BSR=0, issues SET_ADDRESS).
@@ -155,16 +155,19 @@ impl XhciController {
     /// As [`Self::alloc_slot_resources`]: the slot must be one this controller
     /// enabled, and its resources allocated.
     pub unsafe fn address_device(&mut self, slot_id: u8, root_port: u8, route: u32) -> Result<()> {
+        if slot_id == 0 {
+            return Err(abi::Error::InvalidArgument);
+        }
+        let idx = slot_id as usize - 1;
         // SAFETY: the address-device command goes through this controller's
         // command ring, with the input context above as its payload.
         unsafe {
-            let idx = slot_id as usize - 1;
-            if self.ep0_transfer_rings[idx].is_none() {
-                return Err(abi::Error::InvalidArgument);
-            }
-            // SAFETY: we just checked it's Some.
-            let ep0_ring = self.ep0_transfer_rings[idx].as_ref().unwrap();
-            let ict = self.build_address_device_input(slot_id, ep0_ring, root_port, route);
+            let ep0_ring = self
+                .ep0_transfer_rings
+                .get(idx)
+                .and_then(Option::as_ref)
+                .ok_or(abi::Error::InvalidArgument)?;
+            let ict = self.build_address_device_input(slot_id, ep0_ring, root_port, route)?;
             let ict_phys = ict.phys_addr() as u64;
             let trb = Trb::address_device(ict_phys, slot_id, false, 0);
             let evt = self.send_command(trb)?;
