@@ -828,7 +828,7 @@ pub fn advance_with_status(
     // line itself.  The ping cost is one interrupt per turn of an idle CPU
     // while nothing is runnable, which is bounded by how long the machine takes
     // to finish rather than by any deadline.
-    crate::shootdown::leave_call_for_idle();
+    let idle_guard = crate::shootdown::suspend_call_for_idle();
     let mut idle_turns = 0u32;
     loop {
         if !has_runnable() {
@@ -870,6 +870,7 @@ pub fn advance_with_status(
         if has_selectable() {
             finish_terminated_tasks();
             if schedule_on_this_cpu(cpu, frame, false, 0) {
+                idle_guard.disarm();
                 return arch::CallOutcome::Exit;
             }
             continue;
@@ -882,6 +883,7 @@ pub fn advance_with_status(
         }
         finish_terminated_tasks();
         if schedule_on_this_cpu(cpu, frame, false, 0) {
+            idle_guard.disarm();
             return arch::CallOutcome::Exit;
         }
     }
@@ -2524,7 +2526,7 @@ pub fn is_exit(call: &CallFrame) -> bool {
 /// instead would leave the report to a CPU that had already halted, which is
 /// the same deadlock wearing a different hat.
 pub fn idle_until_woken() {
-    crate::shootdown::leave_call_for_idle();
+    let _idle_guard = crate::shootdown::suspend_call_for_idle();
     while has_sleeping() && !has_selectable() {
         if crate::programs::boot_is_finished() {
             crate::programs::report_and_finish()

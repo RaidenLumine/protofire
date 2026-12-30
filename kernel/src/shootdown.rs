@@ -244,14 +244,34 @@ static IN_FLIGHT_PID: [InFlightSlot; crate::per_cpu::MAX_CPUS] =
 
 /// RAII guard clearing the current CPU's in-flight syscall pid on return.
 #[cfg(target_os = "none")]
-pub struct CallGuard {
-    slot: usize,
-}
+pub struct CallGuard;
 
 #[cfg(target_os = "none")]
 impl Drop for CallGuard {
     fn drop(&mut self) {
-        if let Some(cell) = IN_FLIGHT_PID.get(self.slot) {
+        let slot = crate::per_cpu::current_slot();
+        if let Some(cell) = IN_FLIGHT_PID.get(slot)
+            && cell.0.load(Ordering::Relaxed) != 0
+        {
+            cell.0.store(0, Ordering::SeqCst);
+        }
+    }
+}
+
+/// Establish `pid` as the current CPU's in-flight syscall using a Dekker
+/// store/check pair against `HELD`, waiting first if `pid`'s calls are held.
+#[cfg(target_os = "none")]
+fn record_in_flight(pid: u32) {
+    let slot = crate::per_cpu::current_slot();
+    loop {
+        wait_for_release(pid);
+        if let Some(cell) = IN_FLIGHT_PID.get(slot) {
+            cell.0.store(pid as usize, Ordering::SeqCst);
+        }
+        if pid == 0 || HELD.load(Ordering::SeqCst) != pid as usize {
+            return;
+        }
+        if let Some(cell) = IN_FLIGHT_PID.get(slot) {
             cell.0.store(0, Ordering::SeqCst);
         }
     }
@@ -264,33 +284,54 @@ impl Drop for CallGuard {
 /// either blocks this entry or observes `IN_FLIGHT_PID[slot] == pid`.
 #[cfg(target_os = "none")]
 pub fn enter_call(pid: u32) -> CallGuard {
-    let slot = crate::per_cpu::current_slot();
-    loop {
-        wait_for_release(pid);
-        if let Some(cell) = IN_FLIGHT_PID.get(slot) {
-            cell.0.store(pid as usize, Ordering::SeqCst);
-        }
-        if pid == 0 || HELD.load(Ordering::SeqCst) != pid as usize {
-            return CallGuard { slot };
-        }
-        if let Some(cell) = IN_FLIGHT_PID.get(slot) {
-            cell.0.store(0, Ordering::SeqCst);
+    record_in_flight(pid);
+    CallGuard
+}
+
+/// Scoped RAII guard that temporarily suspends this CPU's in-flight syscall
+/// record while inside a scheduler idle loop and restores it via the Dekker
+/// protocol on drop unless [`Self::disarm`] is called.
+pub struct IdleCallGuard {
+    saved_pid: u32,
+}
+
+impl IdleCallGuard {
+    /// Leave the in-flight slot cleared when the idle loop is switching away
+    /// from the old task rather than returning to its syscall handler.
+    pub fn disarm(mut self) {
+        self.saved_pid = 0;
+    }
+}
+
+impl Drop for IdleCallGuard {
+    fn drop(&mut self) {
+        #[cfg(target_os = "none")]
+        if self.saved_pid != 0 && call_tracking_active() {
+            record_in_flight(self.saved_pid);
         }
     }
 }
 
-/// Clear this CPU's in-flight syscall pid before entering a scheduler idle loop
-/// so an idling core never blocks a sibling thread's unmap hold.
-pub fn leave_call_for_idle() {
+/// Suspend this CPU's in-flight syscall pid for the duration of a scheduler
+/// idle loop so an idling core never blocks a sibling thread's unmap hold.
+///
+/// When the returned [`IdleCallGuard`] drops without being disarmed, the saved
+/// pid is restored through the Dekker entry protocol before the caller resumes.
+pub fn suspend_call_for_idle() -> IdleCallGuard {
     #[cfg(target_os = "none")]
     {
         let slot = crate::per_cpu::current_slot();
-        if let Some(cell) = IN_FLIGHT_PID.get(slot)
-            && cell.0.load(Ordering::Relaxed) != 0
-        {
-            cell.0.store(0, Ordering::SeqCst);
+        if let Some(cell) = IN_FLIGHT_PID.get(slot) {
+            let prev = cell.0.load(Ordering::Relaxed);
+            if prev != 0 {
+                cell.0.store(0, Ordering::SeqCst);
+                return IdleCallGuard {
+                    saved_pid: prev as u32,
+                };
+            }
         }
     }
+    IdleCallGuard { saved_pid: 0 }
 }
 
 /// Whether any CPU other than `me` is currently executing a syscall for `pid`.
@@ -601,5 +642,17 @@ mod tests {
         assert!(call_tracking_active());
         set_call_tracking(false);
         assert!(!call_tracking_active());
+    }
+
+    #[test]
+    fn idle_call_guard_suspend_and_disarm_round_trip() {
+        let guard = super::suspend_call_for_idle();
+        assert_eq!(guard.saved_pid, 0);
+        guard.disarm();
+
+        let mut armed = super::IdleCallGuard { saved_pid: 42 };
+        assert_eq!(armed.saved_pid, 42);
+        armed.saved_pid = 0;
+        drop(armed);
     }
 }
