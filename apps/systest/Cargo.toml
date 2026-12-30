@@ -3,7 +3,6 @@ name = "systest"
 description = "a bounded system-test suite with per-case verdicts, as a ring-3 program"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 [dependencies]

@@ -3,7 +3,6 @@ name = "ahci"
 description = "the AHCI wire format: BAR5's registers, a port's block, the three command structures, and the identify structure"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 # The AHCI wire format and register map: BAR5's offsets, a port's register

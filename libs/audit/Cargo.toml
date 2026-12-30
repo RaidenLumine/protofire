@@ -3,7 +3,6 @@ name = "audit"
 description = "the audit record: its layout, its events, the ring buffer"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 # Nothing.  The record is a layout and the buffer is a ring of them; the half

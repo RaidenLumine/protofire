@@ -3,7 +3,6 @@ name = "net"
 description = "the protocol stack above the frames: Ethernet, ARP, IPv4, ICMP, UDP and TCP today"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 # The protocol stack above the frame.

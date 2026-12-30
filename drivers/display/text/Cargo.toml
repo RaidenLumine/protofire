@@ -3,7 +3,6 @@ name = "text"
 description = "a character grid over a framebuffer, and the font it draws with"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 # The console's renderer: the font, the grid, and what a byte does to a screen.

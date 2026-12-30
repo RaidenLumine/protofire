@@ -3,7 +3,6 @@ name = "sound"
 description = "reserved for the audio subsystem"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 # Nothing yet, because there is nothing to name.  A driver here will name `abi`

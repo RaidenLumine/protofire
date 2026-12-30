@@ -3,7 +3,6 @@ name = "arch_aarch64"
 description = "the aarch64 machine"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 [dependencies]

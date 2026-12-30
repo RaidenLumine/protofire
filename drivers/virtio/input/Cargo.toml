@@ -3,7 +3,6 @@ name = "virtio_input"
 description = "the VirtIO input device: the event queue, the event's wire shape, and the key codes it carries"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 # The VirtIO input device over the framework `virtio_core` provides: one

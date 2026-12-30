@@ -3,7 +3,6 @@ name = "rights"
 description = "the flags a handle will carry, reserved"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 # Nothing: two constants and the argument for them.

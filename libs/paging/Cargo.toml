@@ -3,7 +3,6 @@ name = "paging"
 description = "a page table and the arithmetic that walks one"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 # Nothing.  This is the point: a page table is a page of numbers and the walk

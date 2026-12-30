@@ -3,7 +3,6 @@ name = "nvme"
 description = "the NVMe wire format: registers, the two queue entries, and the identify structures"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 # The NVMe wire format and register map: BAR0's offsets, the 64-byte submission

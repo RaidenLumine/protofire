@@ -3,7 +3,6 @@ name = "vga"
 description = "the bochs-display register block and the display record its consumers share"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 # The bochs-display's register block, its mode-set sequence, and the record a

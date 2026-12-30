@@ -3,7 +3,6 @@ name = "pci"
 description = "the PCI bus: ECAM, capability walks, BARs, MSI-X"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 # `arch` for the port mechanism: `in` and `out` are instructions, and only

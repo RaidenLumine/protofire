@@ -3,7 +3,6 @@ name = "shell-core"
 description = "the shell's syntax, history, language state and glob matching"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 # Nothing: this crate is `core` and the shell's language, so a host test

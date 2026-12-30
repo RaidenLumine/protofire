@@ -3,7 +3,6 @@ name = "xhci"
 description = "the xHCI wire format: the register maps, the TRB and its types, the event ring's entry, and the USB structures"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 # The xHCI wire format and register maps: BAR0's capability and operational

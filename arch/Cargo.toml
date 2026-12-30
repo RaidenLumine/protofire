@@ -3,7 +3,6 @@ name = "arch"
 description = "what the kernel asks the machine, routed to the target"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 # The target picks the implementation, not a feature.

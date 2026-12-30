@@ -3,7 +3,6 @@ name = "virtio_gpu"
 description = "the VirtIO GPU wire format: the control header, the 2D and 3D command bodies, and the responses"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 # The VirtIO GPU wire format and nothing else: the control header every command

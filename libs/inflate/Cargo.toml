@@ -3,7 +3,6 @@ name = "inflate"
 description = "DEFLATE (RFC 1951) decompression, and the zlib wrapper over it"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 # Nothing, not even `alloc`.  The decoder writes into a buffer the caller

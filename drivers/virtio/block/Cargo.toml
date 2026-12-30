@@ -3,7 +3,6 @@ name = "virtio_block"
 description = "the block device on the virtio framework"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 # The virtio block device: a request header and status byte on a virtqueue,

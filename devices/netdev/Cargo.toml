@@ -3,7 +3,6 @@ name = "netdev"
 description = "what a network card is, as the stack above it needs one"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 # What a network card is, as the protocol stack above it needs one.

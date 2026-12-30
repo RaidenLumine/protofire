@@ -3,7 +3,6 @@ name = "xtask"
 description = "the build tool: the gates, the images, the smokes"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 [dependencies]

@@ -3,7 +3,6 @@ name = "kernel"
 description = "the core: scheduling, processes, address spaces, the syscalls"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 # The two mutation hooks the controller carries, from the tree the driver was

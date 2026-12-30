@@ -3,7 +3,6 @@ name = "async_io"
 description = "the request/completion model and its Service trait"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 [dependencies]

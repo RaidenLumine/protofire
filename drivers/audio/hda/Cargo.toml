@@ -3,7 +3,6 @@ name = "hda"
 description = "the Intel HDA register map and codec protocol"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 # The HDA register map and the codec protocol: BAR0's offsets, the verb layout,

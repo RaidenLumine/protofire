@@ -3,7 +3,6 @@ name = "sync"
 description = "the spinlock that masks interrupts"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 # `arch` for the interrupt flag; nothing else.  The lock is `core`'s atomics

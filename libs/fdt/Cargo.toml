@@ -3,7 +3,6 @@ name = "fdt"
 description = "the flattened device tree: the parser and its walks"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 # Nothing.  A device tree is a byte layout and the arithmetic that walks it;

@@ -3,7 +3,6 @@ name = "crypto"
 description = "the ciphers and hashes behind the random generator"
 version.workspace = true
 edition.workspace = true
-authors.workspace = true
 license.workspace = true
 
 # `abi` is the error type.  Nothing else: a primitive that needed a lock, a
