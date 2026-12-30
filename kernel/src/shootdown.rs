@@ -51,6 +51,7 @@
 //! page-table lock is the one to watch: a receiver never takes it, which is
 //! why the table code may send.
 
+use core::sync::atomic::AtomicBool;
 use core::sync::atomic::AtomicUsize;
 use core::sync::atomic::Ordering;
 
@@ -211,11 +212,35 @@ pub fn unmap_totals() -> (usize, usize, usize) {
 /// The process whose calls are held at the door, or zero when none is.
 static HELD: AtomicUsize = AtomicUsize::new(0);
 
+/// Whether at least one process currently has sibling threads, requiring
+/// per-CPU in-flight syscall tracking before unmaps.
+static CALL_TRACKING: AtomicBool = AtomicBool::new(false);
+
+/// Enable or disable per-CPU in-flight syscall tracking.
+///
+/// Called by the scheduler under its lock when a sibling thread is spawned
+/// (`true`) and when the last multi-threaded process returns to a single live
+/// thread (`false`).
+pub fn set_call_tracking(active: bool) {
+    CALL_TRACKING.store(active, Ordering::Release);
+}
+
+/// Whether per-CPU in-flight syscall tracking is currently required.
+pub fn call_tracking_active() -> bool {
+    CALL_TRACKING.load(Ordering::Acquire)
+}
+
+/// Cache-line-aligned per-CPU in-flight syscall slot to prevent false sharing
+/// across cores during concurrent multi-threaded syscalls.
+#[cfg(target_os = "none")]
+#[repr(align(64))]
+struct InFlightSlot(AtomicUsize);
+
 /// Per-CPU pid of the syscall currently in flight, or zero when idle / outside
 /// a syscall.
 #[cfg(target_os = "none")]
-static IN_FLIGHT_PID: [AtomicUsize; crate::per_cpu::MAX_CPUS] =
-    [const { AtomicUsize::new(0) }; crate::per_cpu::MAX_CPUS];
+static IN_FLIGHT_PID: [InFlightSlot; crate::per_cpu::MAX_CPUS] =
+    [const { InFlightSlot(AtomicUsize::new(0)) }; crate::per_cpu::MAX_CPUS];
 
 /// RAII guard clearing the current CPU's in-flight syscall pid on return.
 #[cfg(target_os = "none")]
@@ -227,7 +252,7 @@ pub struct CallGuard {
 impl Drop for CallGuard {
     fn drop(&mut self) {
         if let Some(cell) = IN_FLIGHT_PID.get(self.slot) {
-            cell.store(0, Ordering::SeqCst);
+            cell.0.store(0, Ordering::SeqCst);
         }
     }
 }
@@ -243,13 +268,13 @@ pub fn enter_call(pid: u32) -> CallGuard {
     loop {
         wait_for_release(pid);
         if let Some(cell) = IN_FLIGHT_PID.get(slot) {
-            cell.store(pid as usize, Ordering::SeqCst);
+            cell.0.store(pid as usize, Ordering::SeqCst);
         }
         if pid == 0 || HELD.load(Ordering::SeqCst) != pid as usize {
             return CallGuard { slot };
         }
         if let Some(cell) = IN_FLIGHT_PID.get(slot) {
-            cell.store(0, Ordering::SeqCst);
+            cell.0.store(0, Ordering::SeqCst);
         }
     }
 }
@@ -260,8 +285,10 @@ pub fn leave_call_for_idle() {
     #[cfg(target_os = "none")]
     {
         let slot = crate::per_cpu::current_slot();
-        if let Some(cell) = IN_FLIGHT_PID.get(slot) {
-            cell.store(0, Ordering::SeqCst);
+        if let Some(cell) = IN_FLIGHT_PID.get(slot)
+            && cell.0.load(Ordering::Relaxed) != 0
+        {
+            cell.0.store(0, Ordering::SeqCst);
         }
     }
 }
@@ -316,7 +343,7 @@ pub fn hold_calls(pid: u32) -> bool {
         while IN_FLIGHT_PID
             .iter()
             .enumerate()
-            .any(|(slot, cell)| slot != me && cell.load(Ordering::SeqCst) == pid as usize)
+            .any(|(slot, cell)| slot != me && cell.0.load(Ordering::SeqCst) == pid as usize)
         {
             if spins >= MAX_ACK_SPINS {
                 REFUSED_HOLDS.fetch_add(1, Ordering::Relaxed);
@@ -561,5 +588,18 @@ mod tests {
         assert!(!any_other_in_flight(0, 7, &[7, 0, 9, 0]));
         assert!(any_other_in_flight(0, 7, &[7, 7, 9, 0]));
         assert!(!any_other_in_flight(1, 0, &[0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn call_tracking_toggles_cleanly() {
+        use super::call_tracking_active;
+        use super::set_call_tracking;
+
+        set_call_tracking(false);
+        assert!(!call_tracking_active());
+        set_call_tracking(true);
+        assert!(call_tracking_active());
+        set_call_tracking(false);
+        assert!(!call_tracking_active());
     }
 }

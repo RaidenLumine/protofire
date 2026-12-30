@@ -785,6 +785,7 @@ impl Scheduler {
             self.next_pid = tid;
             return None;
         }
+        crate::shootdown::set_call_tracking(true);
         Some(tid)
     }
 

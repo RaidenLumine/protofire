@@ -312,7 +312,21 @@ impl Scheduler {
         if let Some((pid, status)) = exit_record {
             self.record_exit_status(pid, status);
         }
+        #[cfg(target_os = "none")]
+        if crate::shootdown::call_tracking_active() && !self.has_threaded_process() {
+            crate::shootdown::set_call_tracking(false);
+        }
         effects
+    }
+
+    /// Whether any process currently has at least two live sibling threads.
+    #[cfg(target_os = "none")]
+    fn has_threaded_process(&self) -> bool {
+        self.tasks.iter().enumerate().any(|(index, task)| {
+            task.state != State::Finished
+                && !task.exiting
+                && self.surviving_thread(index, task.pid).is_some()
+        })
     }
 
     /// Finish a task a signal marked for termination, and release its space.

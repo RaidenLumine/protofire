@@ -153,9 +153,14 @@ pub const DEFAULT_ENVIRONMENT: &[u8] = b"PATH=/system/bin";
 #[cfg(target_os = "none")]
 pub fn serve(call: arch::CallFrame, frame: &mut arch::Context) -> arch::CallOutcome {
     crate::deferred::run();
-    // Before any argument is read: a sibling that is unmapping pages has to
-    // know that no call of this process holds a pointer into them.
-    let _call_guard = crate::scheduler::current_pid().map(crate::shootdown::enter_call);
+    // Before any argument is read: when any process has sibling threads, a
+    // sibling that is unmapping pages has to know that no call of this process
+    // holds a pointer into them.
+    let _call_guard = if crate::shootdown::call_tracking_active() {
+        crate::scheduler::current_pid().map(crate::shootdown::enter_call)
+    } else {
+        None
+    };
     serve_inner(call, frame)
 }
 
