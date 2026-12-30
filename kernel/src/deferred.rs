@@ -37,15 +37,17 @@
 //!
 //! ## Where it runs
 //!
-//! Two places, and both are program context:
+//! Program context only:
 //!
 //! - `kernel/src/process/mod.rs`'s `serve` drains it before every system call.
 //!   This is the one that matters: a program that reads the console is making a
 //!   call, and the tick's request is serviced before that call answers, so the
 //!   input a key produced is already in the queue when the read looks for it.
-//! - [`crate::scheduler::idle_until_woken`] drains it between waits, which is
-//!   the case where no program is running at all and the tick is the only thing
-//!   that could have asked.
+//! - The scheduler's idle loops ([`crate::scheduler::idle_until_woken`],
+//!   [`crate::scheduler::advance_with_status`], and
+//!   [`crate::scheduler::switch_without_saving`]) drain it between waits, which
+//!   is the case where no program is running at all and the tick is the only
+//!   thing that could have asked.
 //!
 //! A boot with no programs running and nothing sleeping never drains: there is
 //! no program context to run in, and a machine in that state is one the boot
@@ -105,17 +107,10 @@ pub fn run() {
         // context as the write-back job and the same reason for not being in
         // the tick.  Both poll on a period rather than on every pass.
         crate::audit_persist::run();
-        // A re-inserted stick needs its geometry probed, and the probe cannot
-        // run inside `xhci::poll`: that holds the controller's lock and every
-        // SCSI transfer takes it again.  This is the point after the poll
-        // returns, in a program context with the heap free -- and it is
-        // outside the flag guard for the reason the write-back is: "a device
-        // has news" and "a device needs finishing" are different questions,
-        // and the hotplug's request is its own flag.
         // A re-inserted USB stick needs its geometry probed, and the probe
-        // cannot run where the request is made: `xhci::poll` holds the
-        // controller's lock and every SCSI transfer takes it again.  Here the
-        // lock is released and this is a program context with the heap free.
+        // cannot run inside `xhci::poll`: that holds the controller's lock and
+        // every SCSI transfer takes it again.  Here the lock is released and
+        // this is a program context with the heap free.
         //
         // Outside the `PENDING` guard for the reason the write-back is: "a
         // device has news" and "a device needs finishing" are different

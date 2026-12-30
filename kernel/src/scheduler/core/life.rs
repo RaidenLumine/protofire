@@ -728,8 +728,7 @@ impl Scheduler {
             return None;
         }
         // Before admitting the first sibling thread, resolve every COW page
-        // in the process's space so no shared root ever carries a COW entry
-        // so no shared root ever carries a COW entry.
+        // in the process's space so no shared root ever carries a COW entry.
         let has_sibling = self.tasks.iter().any(|task| {
             task.pid == pid
                 && task.tid != self.tasks[caller].tid

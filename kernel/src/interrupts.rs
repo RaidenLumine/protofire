@@ -173,29 +173,15 @@ pub fn handle(frame: irq::Frame) -> bool {
             unsafe { arch::send_ipi_to_others() };
         }
 
-        // The device work is **asked for here and done elsewhere**.  The
-        // controller's event ring, the second input device and the services'
-        // completion queues each need a lock a process-context path also
-        // takes, and the controller's is a `spin::Mutex` held across spins of
-        // up to ten million iterations by `usb_msd`'s transfers -- a tick
-        // landing in one of those would spin for ever on a lock the
-        // interrupted code cannot release.  A hotplug also allocates.
-        //
-        // Device service polling runs in `deferred::run` on a program stack
-        // rather than here: `BlockService::poll` takes the virtio queue lock,
-        // and a tick landing while the interrupted code holds that lock would
+        // Device work is **asked for here and done elsewhere**.  A hotplug
+        // reaches `enumerate_port` (which allocates a device context and an
+        // endpoint ring), `virtio_input` allocates a boxed buffer per event,
+        // `xhci`'s controller lock is held across long `usb_msd` transfers,
+        // and `BlockService::poll` takes the virtio queue lock -- a tick
+        // landing while the interrupted code holds any of those locks would
         // spin forever on the same CPU.  `deferred::request()` below ensures
-        // both syscall entry and `idle_until_woken` drain pending completions.
-
-        // The two **device** polls are asked for and done elsewhere.  A
-        // hotplug reaches `enumerate_port`, which allocates a device context
-        // and an endpoint ring; `virtio_input` allocates a boxed buffer per
-        // event; and the controller's lock is a `spin::Mutex` held across
-        // spins of up to ten million iterations by `usb_msd`'s transfers, so a
-        // tick landing in one of those would spin for ever on a lock the
-        // interrupted code cannot release.  Those run via `deferred::run` on a
-        // program stack: after a system call answers, and between the idle
-        // loop's waits.
+        // syscall entry and the scheduler idle loops drain pending device and
+        // service work in program context.
         //
         // That delay is long enough for a device pulled and put back to read
         // as one arrival by the drain.  `PORTSC`'s change bit is a transition,

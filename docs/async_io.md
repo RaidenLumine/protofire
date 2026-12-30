@@ -30,13 +30,15 @@ and past them the task parks on the service's own key until the tick's poll
 produces the completion; the boot's park line names the path when the device
 defers, and the host tests drive a pending ticket without a machine.
 
-**The poll driver is answered, and the answer is the tick.**  The question of
-where a pending service's poll runs was originally left open, naming the tick as the first
-candidate to measure; the kernel measured it -- `service::poll_all` is the
-tick's poller and the idle loop's -- and `async_io::driver::Poller` is the same
-walk as a layer-2 value a host test drives.  A pass polls each installed
-service exactly once and answers the set with news; the caller decides whether
-a second pass is worth making.
+**The poll driver is answered: tick-requested deferred polling.**  The question
+of where a pending service's poll runs was originally left open, naming the tick
+as the first candidate to measure; the timer interrupt requests deferred work
+(`deferred::request`), and `deferred::run` invokes `service::poll_all` in
+program context (at syscall entry and in the scheduler idle loops) so device
+queue locks are never taken from an interrupt handler.  `async_io::driver::Poller`
+is the same walk as a layer-2 value a host test drives.  A pass polls each
+installed service exactly once and answers the set with news; the caller decides
+whether a second pass is worth making.
 
 What the tick's poll still is not is a **scheduler**: a service that completes
 on its own interrupt would want its handler to poll it rather than to wait for
