@@ -85,6 +85,17 @@ pub enum ReadDir {
     Error,
 }
 
+/// Why a `stat` call failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatError {
+    /// The path does not exist.
+    NotFound,
+    /// Access to the path or an ancestor directory was denied.
+    PermissionDenied,
+    /// Any other error from the underlying system.
+    Other,
+}
+
 /// A call that failed for a reason the caller cannot act on differently.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SysError;
@@ -142,6 +153,11 @@ pub trait Sys {
 
     /// A path's kind and size, or `None` when it is not there.
     fn stat(&self, path: &[u8]) -> Option<Stat>;
+
+    /// A path's kind and size, preserving why a failure occurred.
+    fn stat_result(&self, path: &[u8]) -> Result<Stat, StatError> {
+        self.stat(path).ok_or(StatError::NotFound)
+    }
 
     /// A path's owner and mode, or `None` when it is not there.
     fn permission_metadata(&self, path: &[u8]) -> Option<Permission>;

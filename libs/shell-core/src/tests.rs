@@ -27,6 +27,7 @@ use crate::sys::ProcessInfo;
 use crate::sys::ProcessState;
 use crate::sys::ReadDir;
 use crate::sys::Stat;
+use crate::sys::StatError;
 use crate::sys::Sys;
 use crate::sys::SysError;
 use crate::sys::Timestamp;
@@ -42,6 +43,7 @@ enum Descriptor {
 struct FakeSys {
     files: RefCell<BTreeMap<Vec<u8>, Vec<u8>>>,
     dirs: RefCell<BTreeSet<Vec<u8>>>,
+    denied: RefCell<BTreeSet<Vec<u8>>>,
     permissions: RefCell<BTreeMap<Vec<u8>, Permission>>,
     timestamps: RefCell<BTreeMap<Vec<u8>, Timestamp>>,
     cwd: RefCell<Vec<u8>>,
@@ -69,6 +71,7 @@ impl FakeSys {
         Self {
             files: RefCell::new(files),
             dirs: RefCell::new(dirs),
+            denied: RefCell::new(BTreeSet::new()),
             permissions: RefCell::new(BTreeMap::new()),
             timestamps: RefCell::new(BTreeMap::new()),
             cwd: RefCell::new(b"/".to_vec()),
@@ -92,6 +95,10 @@ impl FakeSys {
     fn add_file(&self, path: &[u8], content: &[u8]) {
         let resolved = self.resolve(path);
         self.files.borrow_mut().insert(resolved, content.to_vec());
+    }
+
+    fn deny_stat(&self, path: &[u8]) {
+        self.denied.borrow_mut().insert(self.resolve(path));
     }
 
     /// Override the ownership and mode a path reports.
@@ -286,17 +293,28 @@ impl Sys for FakeSys {
     }
 
     fn stat(&self, path: &[u8]) -> Option<Stat> {
+        self.stat_result(path).ok()
+    }
+
+    fn stat_result(&self, path: &[u8]) -> Result<Stat, StatError> {
         let resolved = self.resolve(path);
+        if self.denied.borrow().contains(&resolved) {
+            return Err(StatError::PermissionDenied);
+        }
         if self.dirs.borrow().contains(&resolved) {
-            return Some(Stat {
+            return Ok(Stat {
                 kind: FileKind::Directory,
                 size: 0,
             });
         }
-        self.files.borrow().get(&resolved).map(|bytes| Stat {
-            kind: FileKind::File,
-            size: bytes.len(),
-        })
+        self.files
+            .borrow()
+            .get(&resolved)
+            .map(|bytes| Stat {
+                kind: FileKind::File,
+                size: bytes.len(),
+            })
+            .ok_or(StatError::NotFound)
     }
 
     fn permission_metadata(&self, path: &[u8]) -> Option<Permission> {
@@ -1404,5 +1422,34 @@ fn find_and_tree_emit_records() {
     assert!(
         out.contains("\"path\":\"/tmp/w/sub/three.txt\",\"kind\":\"file\",\"depth\":1"),
         "{out}"
+    );
+}
+
+#[test]
+fn tree_find_and_ls_long_distinguish_permission_denied_and_not_found() {
+    let sys = FakeSys::new();
+    sys.add_dir(b"/tmp/p");
+    sys.add_file(b"/tmp/p/secret", b"top-secret");
+    sys.deny_stat(b"/tmp/p/secret");
+    sys.add_dir(b"/tmp/locked");
+    sys.deny_stat(b"/tmp/locked");
+
+    assert!(!run(&sys, "tree /tmp/locked"));
+    assert_eq!(sys.take_output(), "shell: permission denied: /tmp/locked\n");
+
+    assert!(!run(&sys, "find /tmp/locked x"));
+    assert_eq!(sys.take_output(), "shell: permission denied: /tmp/locked\n");
+
+    assert!(!run(&sys, "tree /tmp/missing"));
+    assert_eq!(sys.take_output(), "shell: not found: /tmp/missing\n");
+
+    assert!(!run(&sys, "find /tmp/missing x"));
+    assert_eq!(sys.take_output(), "shell: not found: /tmp/missing\n");
+
+    assert!(!run(&sys, "ls -l /tmp/p"));
+    let out = sys.take_output();
+    assert!(
+        out.contains("secret (permission denied)"),
+        "ls -l should report permission denied explicitly: {out}"
     );
 }

@@ -44,6 +44,7 @@ use crate::sys::FileKind;
 use crate::sys::Permission;
 use crate::sys::ProcessInfo;
 use crate::sys::ReadDir;
+use crate::sys::StatError;
 use crate::sys::SysError;
 use crate::sys::Timestamp;
 
@@ -1776,10 +1777,7 @@ fn find(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
             return false;
         }
     };
-    if stat_kind(ctx, dir) != Some(FileKind::Directory) {
-        ctx.out(b"shell: not a directory: ");
-        ctx.out(dir);
-        ctx.out(b"\n");
+    if !require_directory(ctx, dir) {
         return false;
     }
     let mut buffer = [0u8; PATH_BYTES];
@@ -2108,10 +2106,7 @@ fn tree(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
         }
         path = arg;
     }
-    if stat_kind(ctx, path) != Some(FileKind::Directory) {
-        ctx.out(b"shell: not a directory: ");
-        ctx.out(path);
-        ctx.out(b"\n");
+    if !require_directory(ctx, path) {
         return false;
     }
     let mut buffer = [0u8; PATH_BYTES];
@@ -2648,9 +2643,9 @@ fn sleep(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
 /// `test`: the few questions a line can ask about a path or two words.
 fn test(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     match argv {
-        [_, flag, path] if **flag == *b"-f" => stat_kind(ctx, path) == Some(FileKind::File),
-        [_, flag, path] if **flag == *b"-d" => stat_kind(ctx, path) == Some(FileKind::Directory),
-        [_, flag, path] if **flag == *b"-e" => stat_kind(ctx, path).is_some(),
+        [_, flag, path] if **flag == *b"-f" => stat_kind(ctx, path) == Ok(FileKind::File),
+        [_, flag, path] if **flag == *b"-d" => stat_kind(ctx, path) == Ok(FileKind::Directory),
+        [_, flag, path] if **flag == *b"-e" => stat_kind(ctx, path).is_ok(),
         [_, left, operator, right] if **operator == *b"=" => *left == *right,
         [_, left, operator, right] if **operator == *b"!=" => *left != *right,
         _ => {
@@ -2660,9 +2655,41 @@ fn test(ctx: &mut Context<'_>, argv: &[&[u8]]) -> bool {
     }
 }
 
-/// The kind of a path, or `None` when it is not there.
-fn stat_kind(ctx: &Context<'_>, path: &[u8]) -> Option<FileKind> {
-    ctx.sys.stat(path).map(|stat| stat.kind)
+/// The kind of a path, preserving why `stat` failed.
+fn stat_kind(ctx: &Context<'_>, path: &[u8]) -> Result<FileKind, StatError> {
+    ctx.sys.stat_result(path).map(|stat| stat.kind)
+}
+
+/// Verify that `path` is a directory, printing a distinct message when access
+/// was denied, the path does not exist, or it names a non-directory.
+fn require_directory(ctx: &Context<'_>, path: &[u8]) -> bool {
+    match stat_kind(ctx, path) {
+        Ok(FileKind::Directory) => true,
+        Ok(_) => {
+            ctx.out(b"shell: not a directory: ");
+            ctx.out(path);
+            ctx.out(b"\n");
+            false
+        }
+        Err(StatError::PermissionDenied) => {
+            ctx.out(b"shell: permission denied: ");
+            ctx.out(path);
+            ctx.out(b"\n");
+            false
+        }
+        Err(StatError::NotFound) => {
+            ctx.out(b"shell: not found: ");
+            ctx.out(path);
+            ctx.out(b"\n");
+            false
+        }
+        Err(StatError::Other) => {
+            ctx.out(b"shell: cannot stat: ");
+            ctx.out(path);
+            ctx.out(b"\n");
+            false
+        }
+    }
 }
 
 /// A value-taking short option found before an optional path.
@@ -2935,10 +2962,11 @@ fn list_directory_long(ctx: &Context<'_>, path: &[u8]) -> bool {
         base += 1;
     }
     let mut index = 0usize;
+    let mut had_permission_error = false;
     loop {
         let (length, kind) = match ctx.sys.read_dir(path, index, &mut name) {
             ReadDir::Entry { len, kind } => (len, kind),
-            ReadDir::End | ReadDir::NotFound => return true,
+            ReadDir::End | ReadDir::NotFound => return !had_permission_error,
             ReadDir::Error => {
                 ctx.out(b"shell: cannot list ");
                 ctx.out(path);
@@ -2964,9 +2992,15 @@ fn list_directory_long(ctx: &Context<'_>, path: &[u8]) -> bool {
             None => ctx.out(b"?/?"),
         }
         ctx.out(b" ");
-        match ctx.sys.stat(entry) {
-            Some(stat) => ctx.write_u32(stat.size as u32),
-            None => ctx.out(b"?"),
+        let mut entry_denied = false;
+        match ctx.sys.stat_result(entry) {
+            Ok(stat) => ctx.write_u32(stat.size as u32),
+            Err(StatError::PermissionDenied) => {
+                entry_denied = true;
+                had_permission_error = true;
+                ctx.out(b"?");
+            }
+            Err(_) => ctx.out(b"?"),
         }
         ctx.out(b" ");
         match ctx.sys.file_timestamps(entry) {
@@ -2975,6 +3009,9 @@ fn list_directory_long(ctx: &Context<'_>, path: &[u8]) -> bool {
         }
         ctx.out(b" ");
         ctx.out(&name[..length]);
+        if entry_denied {
+            ctx.out(b" (permission denied)");
+        }
         ctx.out(b"\n");
         index += 1;
     }

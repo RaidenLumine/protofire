@@ -22,6 +22,7 @@ use shell_core::sys::ProcessInfo;
 use shell_core::sys::ProcessState;
 use shell_core::sys::ReadDir;
 use shell_core::sys::Stat;
+use shell_core::sys::StatError;
 use shell_core::sys::Sys;
 use shell_core::sys::SysError;
 use shell_core::sys::Timestamp;
@@ -213,14 +214,25 @@ impl Sys for AbiSys {
     }
 
     fn stat(&self, path: &[u8]) -> Option<Stat> {
+        self.stat_result(path).ok()
+    }
+
+    fn stat_result(&self, path: &[u8]) -> Result<Stat, StatError> {
         let mut buffer = [0u8; PATH_BYTES];
-        let name = c_path(path, &mut buffer)?;
+        let Some(name) = c_path(path, &mut buffer) else {
+            return Err(StatError::Other);
+        };
         let mut record = [0u8; 16];
-        if user_abi::is_error(sys_stat(name, &mut record)) {
-            return None;
+        let answer = sys_stat(name, &mut record);
+        if let Some(error) = user_abi::decode_error(answer) {
+            return Err(match error {
+                user_abi::Error::NotFound => StatError::NotFound,
+                user_abi::Error::PermissionDenied => StatError::PermissionDenied,
+                _ => StatError::Other,
+            });
         }
         let (kind, size) = user_abi::stat_words(&record);
-        Some(Stat {
+        Ok(Stat {
             kind: kind_of(kind),
             size,
         })
