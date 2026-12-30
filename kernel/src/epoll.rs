@@ -61,6 +61,16 @@ pub struct Interest {
     /// descriptor whose readiness never changes, which is registered under
     /// no key because there is nothing to fan out to.
     pub object: Option<WaitKey>,
+    /// Which end of a pipe this interest watches, or `None` for non-pipe
+    /// objects.  Both ends of one pipe share a `WaitKey`, so inherited
+    /// object-key lookups use this to avoid matching the opposite end.
+    pub pipe_end: Option<crate::pipe::Kind>,
+}
+
+impl Interest {
+    fn same_object(&self, object: Option<WaitKey>, pipe_end: Option<crate::pipe::Kind>) -> bool {
+        object.is_some() && self.object == object && self.pipe_end == pipe_end
+    }
 }
 
 /// What a wake needs to know about an instance: the key its waits park on, and
@@ -159,15 +169,23 @@ impl Epoll {
     /// non-empty `object` key is in the list.
     pub fn modify(&self, interest: Interest) -> Option<Option<WaitKey>> {
         let mut list = self.interest.lock();
-        let held = list.iter_mut().find(|held| {
-            held.descriptor == interest.descriptor
-                && (held.caller == interest.caller
-                    || (interest.object.is_some() && held.object == interest.object))
-        })?;
+        let position = list
+            .iter()
+            .position(|held| {
+                held.descriptor == interest.descriptor && held.caller == interest.caller
+            })
+            .or_else(|| {
+                list.iter()
+                    .position(|held| held.same_object(interest.object, interest.pipe_end))
+            })?;
+        let held = &mut list[position];
         let previous_object = held.object;
+        held.descriptor = interest.descriptor;
+        held.caller = interest.caller;
         held.events = interest.events;
         held.data = interest.data;
         held.object = interest.object;
+        held.pipe_end = interest.pipe_end;
         Some(previous_object)
     }
 
@@ -183,12 +201,16 @@ impl Epoll {
         descriptor: usize,
         caller: Option<u32>,
         object: Option<WaitKey>,
+        pipe_end: Option<crate::pipe::Kind>,
     ) -> Option<Interest> {
         let mut list = self.interest.lock();
-        let position = list.iter().position(|held| {
-            held.descriptor == descriptor
-                && (held.caller == caller || (object.is_some() && held.object == object))
-        })?;
+        let position = list
+            .iter()
+            .position(|held| held.descriptor == descriptor && held.caller == caller)
+            .or_else(|| {
+                list.iter()
+                    .position(|held| held.same_object(object, pipe_end))
+            })?;
         Some(list.remove(position))
     }
 
@@ -414,6 +436,7 @@ mod tests {
             events: 1,
             data: 0x41,
             object: None,
+            pipe_end: None,
         };
         let second = Interest {
             descriptor: 4,
@@ -421,6 +444,7 @@ mod tests {
             events: 4,
             data: 0x42,
             object: None,
+            pipe_end: None,
         };
         assert!(instance.add(first), "the first add lands");
         assert!(!instance.add(first), "a second add for one fd is a refusal");
@@ -437,6 +461,7 @@ mod tests {
             events: 4,
             data: 0x43,
             object: None,
+            pipe_end: None,
         };
         assert_eq!(instance.modify(changed), Some(None));
         assert_eq!(
@@ -453,14 +478,15 @@ mod tests {
                     events: 1,
                     data: 0,
                     object: None,
+                    pipe_end: None,
                 })
                 .is_none(),
             "a modify of a descriptor the list does not hold refuses"
         );
 
-        assert!(instance.remove(3, None, None).is_some());
+        assert!(instance.remove(3, None, None, None).is_some());
         assert!(
-            instance.remove(3, None, None).is_none(),
+            instance.remove(3, None, None, None).is_none(),
             "a second remove finds nothing"
         );
         assert_eq!(instance.interest(), vec![second]);
@@ -477,6 +503,7 @@ mod tests {
             events: 1,
             data: 100,
             object: Some(pipe_a.key()),
+            pipe_end: Some(crate::pipe::Kind::Read),
         };
         let child_entry = Interest {
             descriptor: 3,
@@ -484,6 +511,7 @@ mod tests {
             events: 1,
             data: 200,
             object: Some(pipe_b.key()),
+            pipe_end: Some(crate::pipe::Kind::Read),
         };
         assert!(instance.add(parent_entry));
         assert!(instance.add(child_entry));
@@ -493,7 +521,7 @@ mod tests {
             ..parent_entry
         };
         assert_eq!(instance.modify(updated_parent), Some(Some(pipe_a.key())));
-        assert_eq!(instance.remove(3, Some(11), None), Some(child_entry));
+        assert_eq!(instance.remove(3, Some(11), None, None), Some(child_entry));
         assert_eq!(instance.interest(), vec![updated_parent]);
 
         let other_key = crate::pipe::Pipe::new(64).key();
@@ -505,16 +533,31 @@ mod tests {
                     events: 2,
                     data: 300,
                     object: Some(other_key),
+                    pipe_end: Some(crate::pipe::Kind::Read),
                 })
                 .is_none(),
             "different underlying object must not modify parent's interest"
         );
+        assert!(
+            instance
+                .modify(Interest {
+                    descriptor: 3,
+                    caller: Some(16),
+                    events: 2,
+                    data: 300,
+                    object: Some(pipe_b.key()),
+                    pipe_end: Some(crate::pipe::Kind::Write),
+                })
+                .is_none(),
+            "opposite pipe end must not match read-end interest"
+        );
         let child_modified = Interest {
-            descriptor: 3,
+            descriptor: 7,
             caller: Some(16),
             events: 2,
             data: 300,
             object: Some(pipe_b.key()),
+            pipe_end: Some(crate::pipe::Kind::Read),
         };
         assert_eq!(
             instance.modify(child_modified),
@@ -522,16 +565,19 @@ mod tests {
             "forked child holding the same underlying object may modify it"
         );
         assert!(
-            instance.remove(3, Some(99), Some(other_key)).is_none(),
+            instance
+                .remove(7, Some(99), Some(other_key), Some(crate::pipe::Kind::Read))
+                .is_none(),
             "different underlying object must not remove parent's interest"
         );
         assert_eq!(
-            instance.remove(3, Some(16), Some(pipe_b.key())),
-            Some(Interest {
-                events: 2,
-                data: 300,
-                ..updated_parent
-            }),
+            instance.remove(
+                7,
+                Some(16),
+                Some(pipe_b.key()),
+                Some(crate::pipe::Kind::Read)
+            ),
+            Some(child_modified),
             "forked child holding the same underlying object may remove it"
         );
     }

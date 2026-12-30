@@ -341,18 +341,20 @@ pub(crate) enum Descriptor {
 /// The clone is of the **handle**, not of the descriptor number: the child gets
 /// its own slot, and closing one process's end leaves the other's alone.
 impl Descriptor {
-    /// What an epoll interest on this descriptor registers for.
-    ///
-    /// [`interest_key_at`] states what the three answers mean.  Everything the
-    /// last arm covers either carries no key or is an instance itself, whose
-    /// readiness is the scan's own answer and not a slot's.
-    fn interest_key(&self) -> Result<Option<crate::scheduler::task::WaitKey>> {
+    /// What an epoll interest on this descriptor registers for: its wake key
+    /// and, for pipes, which end of the pipe it watches.
+    fn interest_target(
+        &self,
+    ) -> Result<(
+        Option<crate::scheduler::task::WaitKey>,
+        Option<crate::pipe::Kind>,
+    )> {
         match self {
-            Descriptor::File { .. } => Ok(None),
-            Descriptor::Pipe { end, .. } => Ok(Some(end.pipe().key())),
-            Descriptor::Event { event, .. } => Ok(Some(event.key())),
-            Descriptor::Timer { timer, .. } => Ok(Some(timer.key())),
-            Descriptor::Mq { queue, .. } => Ok(Some(queue.key())),
+            Descriptor::File { .. } => Ok((None, None)),
+            Descriptor::Pipe { end, .. } => Ok((Some(end.pipe().key()), Some(end.kind()))),
+            Descriptor::Event { event, .. } => Ok((Some(event.key()), None)),
+            Descriptor::Timer { timer, .. } => Ok((Some(timer.key()), None)),
+            Descriptor::Mq { queue, .. } => Ok((Some(queue.key()), None)),
             _ => Err(Error::InvalidArgument),
         }
     }
@@ -779,6 +781,19 @@ pub fn timer_at(descriptor: usize, caller: Option<u32>) -> Option<Arc<crate::tim
     }
 }
 
+/// The timer referenced by an epoll interest, falling back to object key
+/// matching when the original adder closed its descriptor after a fork.
+pub fn timer_for_interest(
+    descriptor: usize,
+    object: Option<crate::scheduler::task::WaitKey>,
+    interest_caller: Option<u32>,
+    waiter: Option<u32>,
+) -> Option<Arc<crate::timer::Timer>> {
+    let table = REGISTRY.lock();
+    let table = table.as_ref()?;
+    table.timer_for_interest(descriptor, object, interest_caller, waiter)
+}
+
 /// Register a timer with the installed registry, answering its descriptor.
 ///
 /// The same facade as [`attach_event`], and `None` for the same reason.
@@ -1025,20 +1040,15 @@ pub fn attach_epoll(epoll: Arc<crate::epoll::Epoll>, owner: u32) -> Option<usize
         .ok()
 }
 
-/// What an interest entry on `descriptor` may register for.
-///
-/// `Ok(Some(key))` is an object that can wake a parked waiter, and the key
-/// is what the registration is filed under.  `Ok(None)` is a descriptor
-/// whose readiness never changes, of which this table has one, the file:
-/// the scan answers it at once and no park is ever reached through it, so
-/// it may be waited on with nothing to register.  `Err` is the refusal
-/// the wake-fanout rule: a descriptor whose readiness varies but whose wake
-/// names nothing could park an instance for ever, and what cannot wake a
-/// parked waiter may not be waited on.
-pub fn interest_key_at(
+/// What an interest entry on `descriptor` may register for: its wake key and,
+/// for pipes, which end of the pipe it watches.
+pub fn interest_target_at(
     descriptor: usize,
     caller: Option<u32>,
-) -> Result<Option<crate::scheduler::task::WaitKey>> {
+) -> Result<(
+    Option<crate::scheduler::task::WaitKey>,
+    Option<crate::pipe::Kind>,
+)> {
     let table = REGISTRY.lock();
     let table = table.as_ref().ok_or(abi::Error::NotFound)?;
     let descriptor = table.slot_of(descriptor, caller)?;
@@ -1047,16 +1057,14 @@ pub fn interest_key_at(
         .get(descriptor)
         .and_then(|slot| slot.as_ref())
         .ok_or(abi::Error::InvalidArgument)?;
-    slot.interest_key()
+    slot.interest_target()
 }
 
 /// How ready the object behind an epoll interest is.
 ///
-/// The interest names a descriptor and the object it named when it was added,
-/// and the two part ways when the descriptor is closed: the next open takes
-/// the slot, and what answers there is a stranger the interest never asked
-/// about.  A slot whose object is not the interest's answers `POLL_ERR`, the
-/// same answer as an empty one, and the scan drops the entry.
+/// Checks `(descriptor, interest_caller)` first and falls back to matching any
+/// live descriptor referencing the same `(object, pipe_end)` when the original
+/// adder closed its descriptor or exited after a fork.
 ///
 /// Asked with no lock held.  The registry's is taken here and a readiness
 /// question may take the scheduler's inside it, which is the one order this
@@ -1064,12 +1072,13 @@ pub fn interest_key_at(
 pub fn readiness_of_interest(
     descriptor: usize,
     object: Option<crate::scheduler::task::WaitKey>,
-    caller: Option<u32>,
+    pipe_end: Option<crate::pipe::Kind>,
+    interest_caller: Option<u32>,
+    waiter: Option<u32>,
 ) -> Option<u16> {
-    REGISTRY
-        .lock()
-        .as_ref()
-        .and_then(|table| table.readiness_of_interest(descriptor, object, caller))
+    REGISTRY.lock().as_ref().and_then(|table| {
+        table.readiness_of_interest(descriptor, object, pipe_end, interest_caller, waiter)
+    })
 }
 
 /// Close a descriptor for the process that holds it.

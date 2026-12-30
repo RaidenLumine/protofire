@@ -122,13 +122,13 @@ fn ctl(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
         // a forked child that inherited both the epoll instance and the target
         // descriptor can delete the parent's entry without letting an unrelated
         // process delete a different object sharing the same fd number.
-        let object = crate::syscall::table::interest_key_at(fd, caller)
+        let (object, pipe_end) = crate::syscall::table::interest_target_at(fd, caller)
             .ok()
-            .flatten();
+            .unwrap_or((None, None));
         // A removal takes the interest out and its registration with it,
         // and wakes the instance, because a waiter parked on a list this
         // call just shortened is a waiter whose answer may have changed.
-        if let Some(removed) = epoll.remove(fd, caller, object) {
+        if let Some(removed) = epoll.remove(fd, caller, object, pipe_end) {
             if let Some(object) = removed.object {
                 crate::epoll::unregister(object, epoll.key());
             }
@@ -156,8 +156,8 @@ fn ctl(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
     if !epoll_abi::epoll_events_known(events) {
         return CallOutcome::Return(encode_error(Error::InvalidArgument));
     }
-    let object = match crate::syscall::table::interest_key_at(fd, caller) {
-        Ok(object) => object,
+    let (object, pipe_end) = match crate::syscall::table::interest_target_at(fd, caller) {
+        Ok(target) => target,
         Err(error) => return CallOutcome::Return(encode_error(error)),
     };
     let interest = crate::epoll::Interest {
@@ -166,6 +166,7 @@ fn ctl(call: arch::CallFrame, caller: Option<u32>) -> CallOutcome {
         events,
         data,
         object,
+        pipe_end,
     };
     let replaced_object = match operation {
         epoll_abi::EPOLL_CTL_ADD => {
@@ -279,7 +280,7 @@ fn wait(call: arch::CallFrame, frame: &mut arch::Context, caller: Option<u32>) -
     let key = epoll.key();
     let outcome = loop {
         let seen = epoll.wakes();
-        let found = scan(&epoll, &mut ready[..max_events]);
+        let found = scan(&epoll, caller, &mut ready[..max_events]);
         // A zero timeout answers now rather than parking; anything else with
         // nothing ready parks, and the wake or the expiry retries the call.
         // The expiry's own answer is the re-entry's, through the wait slot the
@@ -290,7 +291,7 @@ fn wait(call: arch::CallFrame, frame: &mut arch::Context, caller: Option<u32>) -
         // Snapshot timer handles outside `SCHEDULER.lock()` so the recheck
         // closure only reads atomic deadlines and never acquires
         // `REGISTRY.lock()` under `SCHEDULER.lock()`.
-        let timers = registered_timers(&epoll);
+        let timers = registered_timers(&epoll, caller);
         let timer_deadline = earliest_timer_deadline(&timers);
         let park_deadline = match (deadline, timer_deadline) {
             (Some(user), Some(timer)) => Some(user.min(timer)),
@@ -349,10 +350,16 @@ fn wait(call: arch::CallFrame, frame: &mut arch::Context, caller: Option<u32>) -
 /// Collect the live timer objects referenced by `epoll`'s interests.
 fn registered_timers(
     epoll: &crate::epoll::Epoll,
+    waiter: Option<u32>,
 ) -> alloc::vec::Vec<alloc::sync::Arc<crate::timer::Timer>> {
     let mut timers = alloc::vec::Vec::new();
     for interest in epoll.interest() {
-        if let Some(timer) = crate::syscall::table::timer_at(interest.descriptor, interest.caller) {
+        if let Some(timer) = crate::syscall::table::timer_for_interest(
+            interest.descriptor,
+            interest.object,
+            interest.caller,
+            waiter,
+        ) {
             timers.push(timer);
         }
     }
@@ -382,7 +389,7 @@ fn earliest_timer_deadline(timers: &[alloc::sync::Arc<crate::timer::Timer>]) -> 
 /// is dropped and its registration taken back: a descriptor number a later
 /// open reuses is a stranger.  A live descriptor that reports `POLL_ERR` stays
 /// registered and reports `EPOLL_ERR`.
-fn scan(epoll: &crate::epoll::Epoll, ready: &mut [Ready]) -> usize {
+fn scan(epoll: &crate::epoll::Epoll, waiter: Option<u32>, ready: &mut [Ready]) -> usize {
     let mut found = 0usize;
     for interest in epoll.interest() {
         if found >= ready.len() {
@@ -391,9 +398,16 @@ fn scan(epoll: &crate::epoll::Epoll, ready: &mut [Ready]) -> usize {
         let Some(readiness) = crate::syscall::table::readiness_of_interest(
             interest.descriptor,
             interest.object,
+            interest.pipe_end,
             interest.caller,
+            waiter,
         ) else {
-            let removed = epoll.remove(interest.descriptor, interest.caller, interest.object);
+            let removed = epoll.remove(
+                interest.descriptor,
+                interest.caller,
+                interest.object,
+                interest.pipe_end,
+            );
             if let (Some(_), Some(object)) = (removed, interest.object) {
                 crate::epoll::unregister(object, epoll.key());
             }

@@ -4473,7 +4473,7 @@ fn an_interest_does_not_follow_a_descriptor_to_another_object() {
     let slot = table.slot_of(number, Some(7)).expect("the slot");
     assert_ne!(
         table
-            .readiness_of_interest(number, key, Some(7))
+            .readiness_of_interest(number, key, None, Some(7), Some(7))
             .unwrap_or(0)
             & fs_abi::POLL_IN,
         0,
@@ -4482,7 +4482,7 @@ fn an_interest_does_not_follow_a_descriptor_to_another_object() {
 
     table.close_for(number, Some(7)).expect("close");
     assert_eq!(
-        table.readiness_of_interest(number, key, Some(7)),
+        table.readiness_of_interest(number, key, None, Some(7), Some(7)),
         None,
         "an empty number"
     );
@@ -4501,7 +4501,7 @@ fn an_interest_does_not_follow_a_descriptor_to_another_object() {
     );
     assert_eq!(table.slot_of(reused, Some(7)), Ok(slot));
     assert_eq!(
-        table.readiness_of_interest(number, key, Some(7)),
+        table.readiness_of_interest(number, key, None, Some(7), Some(7)),
         None,
         "a ready stranger in the slot is not the interest's object"
     );
@@ -4512,7 +4512,7 @@ fn an_interest_does_not_follow_a_descriptor_to_another_object() {
         .expect("room");
     assert_eq!(reused, number);
     assert_eq!(
-        table.readiness_of_interest(number, key, Some(7)),
+        table.readiness_of_interest(number, key, None, Some(7), Some(7)),
         None,
         "and a descriptor no interest may name is never asked"
     );
@@ -4531,9 +4531,83 @@ fn a_live_pipe_writer_without_readers_reports_some_poll_err() {
         .expect("insert writer");
     drop(reader);
     assert_eq!(
-        table.readiness_of_interest(writer, key, Some(7)),
+        table.readiness_of_interest(
+            writer,
+            key,
+            Some(crate::pipe::Kind::Write),
+            Some(7),
+            Some(7)
+        ),
         Some(fs_abi::POLL_ERR)
     );
+}
+
+#[test]
+fn inherited_epoll_interest_survives_adder_closing_its_descriptor() {
+    let mut table = SyscallTable::new();
+    let pipe = Arc::new(crate::pipe::Pipe::new(64));
+    let pipe_key = Some(pipe.key());
+    let parent_read = table
+        .insert_pipe(crate::pipe::End::reader(pipe.clone()), 10)
+        .expect("parent read end");
+    let parent_write = table
+        .insert_pipe(crate::pipe::End::writer(pipe.clone()), 10)
+        .expect("parent write end");
+    let timer = Arc::new(crate::timer::Timer::new());
+    let timer_key = Some(timer.key());
+    let parent_timer = table
+        .insert(Descriptor::Timer {
+            timer: timer.clone(),
+            owner: 10,
+        })
+        .expect("parent timer");
+
+    table.inherit(10, 11);
+    table
+        .close_for(parent_read, Some(10))
+        .expect("parent close read");
+    table
+        .close_for(parent_timer, Some(10))
+        .expect("parent close timer");
+
+    assert_eq!(pipe.write_available(b"hi"), 2);
+    assert_eq!(
+        table.readiness_of_interest(
+            parent_read,
+            pipe_key,
+            Some(crate::pipe::Kind::Read),
+            Some(10),
+            Some(11),
+        ),
+        Some(fs_abi::POLL_IN),
+        "child still observes readiness on inherited pipe read end after parent closes its copy"
+    );
+    assert!(
+        table
+            .timer_for_interest(parent_timer, timer_key, Some(10), Some(11))
+            .is_some(),
+        "child still resolves inherited timer after parent closes its copy"
+    );
+
+    // Once the child also closes its read end, the parent's write end shares
+    // the same WaitKey but must NOT satisfy the read-end interest.
+    table
+        .close_for(parent_read, Some(11))
+        .expect("child close read");
+    assert_eq!(
+        table.readiness_of_interest(
+            parent_read,
+            pipe_key,
+            Some(crate::pipe::Kind::Read),
+            Some(10),
+            Some(11),
+        ),
+        None,
+        "opposite pipe end must not keep a closed read-end interest alive"
+    );
+    table
+        .close_for(parent_write, Some(10))
+        .expect("parent close write");
 }
 
 #[test]

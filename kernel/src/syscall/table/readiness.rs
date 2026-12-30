@@ -43,29 +43,100 @@ impl SyscallTable {
     /// How ready a descriptor is, if it still names the object an epoll
     /// interest was added for.
     ///
-    /// Answers `None` when the descriptor is closed or now names a different
-    /// object, and `Some(events)` when the original object is still alive
-    /// (including `Some(POLL_ERR)` for a live object reporting an error, such
-    /// as a pipe writer whose readers closed).
+    /// Answers `None` when no live descriptor still references the original
+    /// object, and `Some(events)` when it is still alive (including
+    /// `Some(POLL_ERR)` for a live object reporting an error, such as a pipe
+    /// writer whose readers closed).
+    ///
+    /// Checks `(descriptor, interest_caller)` first; if the original adder
+    /// closed its descriptor or exited after a fork, falls back to matching
+    /// any live descriptor referencing the same `(object, pipe_end)`,
+    /// preferring `waiter`'s own table.
     pub(crate) fn readiness_of_interest(
         &self,
         descriptor: usize,
         object: Option<crate::scheduler::task::WaitKey>,
-        caller: Option<u32>,
+        pipe_end: Option<crate::pipe::Kind>,
+        interest_caller: Option<u32>,
+        waiter: Option<u32>,
     ) -> Option<u16> {
-        // The interest holds a number, not a slot, and the caller that
-        // added it.  A fork shares an epoll instance but not the adder's
-        // number table, so the waiter's pid cannot translate it.
-        let slot = self.slot_of(descriptor, caller).ok()?;
-        let held = self
-            .descriptors
-            .get(slot)
-            .and_then(|cell| cell.as_ref())
-            .map(Descriptor::interest_key);
-        match held {
-            Some(Ok(key)) if key == object => Some(self.readiness_of(slot, caller)),
-            _ => None,
+        let effective_caller = waiter.or(interest_caller);
+        if let Ok(slot) = self.slot_of(descriptor, interest_caller)
+            && self
+                .descriptors
+                .get(slot)
+                .and_then(|cell| cell.as_ref())
+                .and_then(|desc| desc.interest_target().ok())
+                == Some((object, pipe_end))
+        {
+            return Some(self.readiness_of(slot, effective_caller));
         }
+
+        let key = object?;
+        if waiter != interest_caller
+            && let Ok(slot) = self.slot_of(descriptor, waiter)
+            && self
+                .descriptors
+                .get(slot)
+                .and_then(|cell| cell.as_ref())
+                .and_then(|desc| desc.interest_target().ok())
+                == Some((Some(key), pipe_end))
+        {
+            return Some(self.readiness_of(slot, effective_caller));
+        }
+
+        let mut fallback = None;
+        for (slot, cell) in self.descriptors.iter().enumerate() {
+            let Some(desc) = cell.as_ref() else {
+                continue;
+            };
+            if desc.interest_target().ok() != Some((Some(key), pipe_end)) {
+                continue;
+            }
+            if waiter.is_some() && self.owner_of(slot) == waiter {
+                return Some(self.readiness_of(slot, effective_caller));
+            }
+            if fallback.is_none() {
+                fallback = Some(slot);
+            }
+        }
+        fallback.map(|slot| self.readiness_of(slot, effective_caller))
+    }
+
+    /// Resolve a timer referenced by an epoll interest, falling back to
+    /// object-key matching when the original adder closed its descriptor after
+    /// a fork.
+    pub(crate) fn timer_for_interest(
+        &self,
+        descriptor: usize,
+        object: Option<crate::scheduler::task::WaitKey>,
+        interest_caller: Option<u32>,
+        waiter: Option<u32>,
+    ) -> Option<Arc<crate::timer::Timer>> {
+        if let Ok(slot) = self.slot_of(descriptor, interest_caller)
+            && let Some(Some(Descriptor::Timer { timer, .. })) = self.descriptors.get(slot)
+            && (object.is_none() || object == Some(timer.key()))
+        {
+            return Some(Arc::clone(timer));
+        }
+
+        let key = object?;
+        let mut fallback = None;
+        for (slot, cell) in self.descriptors.iter().enumerate() {
+            let Some(Descriptor::Timer { timer, .. }) = cell.as_ref() else {
+                continue;
+            };
+            if timer.key() != key {
+                continue;
+            }
+            if waiter.is_some() && self.owner_of(slot) == waiter {
+                return Some(Arc::clone(timer));
+            }
+            if fallback.is_none() {
+                fallback = Some(Arc::clone(timer));
+            }
+        }
+        fallback
     }
 
     /// How ready a slot is, once its number has been translated.
