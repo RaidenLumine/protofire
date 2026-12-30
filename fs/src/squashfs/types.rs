@@ -300,7 +300,10 @@ pub fn parse_inode(table: &[u8], offset: usize, block_size: u32) -> Option<(Inod
                 Some((fragment_index, fragment_offset))
             };
             let blocks = full_block_count(file_size, block_size as u64, fragment.is_some());
-            if off + header + blocks * 4 > table.len() {
+            let list_bytes = blocks.checked_mul(4)?;
+            let total_len = header.checked_add(list_bytes)?;
+            let end = off.checked_add(total_len)?;
+            if end > table.len() {
                 return None;
             }
             let mut block_list = Vec::with_capacity(blocks);
@@ -319,7 +322,7 @@ pub fn parse_inode(table: &[u8], offset: usize, block_size: u32) -> Option<(Inod
                         None
                     },
                 }),
-                header + blocks * 4,
+                total_len,
             ))
         }
         3 | 10 => {
