@@ -155,11 +155,14 @@ impl Epoll {
 
     /// Change one interest's events, data and object key, returning the
     /// previous object key (`Some(old_object)`) when found or `None` when
-    /// `(caller, descriptor)` is not in the list.
+    /// neither `(caller, descriptor)` nor an inherited entry with the same
+    /// non-empty `object` key is in the list.
     pub fn modify(&self, interest: Interest) -> Option<Option<WaitKey>> {
         let mut list = self.interest.lock();
         let held = list.iter_mut().find(|held| {
-            held.descriptor == interest.descriptor && held.caller == interest.caller
+            held.descriptor == interest.descriptor
+                && (held.caller == interest.caller
+                    || (interest.object.is_some() && held.object == interest.object))
         })?;
         let previous_object = held.object;
         held.events = interest.events;
@@ -495,12 +498,40 @@ mod tests {
 
         let other_key = crate::pipe::Pipe::new(64).key();
         assert!(
+            instance
+                .modify(Interest {
+                    descriptor: 3,
+                    caller: Some(99),
+                    events: 2,
+                    data: 300,
+                    object: Some(other_key),
+                })
+                .is_none(),
+            "different underlying object must not modify parent's interest"
+        );
+        let child_modified = Interest {
+            descriptor: 3,
+            caller: Some(16),
+            events: 2,
+            data: 300,
+            object: Some(pipe_b.key()),
+        };
+        assert_eq!(
+            instance.modify(child_modified),
+            Some(Some(pipe_b.key())),
+            "forked child holding the same underlying object may modify it"
+        );
+        assert!(
             instance.remove(3, Some(99), Some(other_key)).is_none(),
             "different underlying object must not remove parent's interest"
         );
         assert_eq!(
             instance.remove(3, Some(16), Some(pipe_b.key())),
-            Some(updated_parent),
+            Some(Interest {
+                events: 2,
+                data: 300,
+                ..updated_parent
+            }),
             "forked child holding the same underlying object may remove it"
         );
     }
