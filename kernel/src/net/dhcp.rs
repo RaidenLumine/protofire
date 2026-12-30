@@ -87,15 +87,25 @@ pub(crate) fn resolve_why(
 
     // A port for this lookup, kept strictly within the ephemeral range
     // (49152..=65535) so wrapping never lands on a privileged port or zero.
-    let port = {
+    // Retry a handful of candidates if one is already bound by another socket.
+    let (port, socket) = {
         const EPHEMERAL_BASE: u16 = 49_152;
         const EPHEMERAL_SPAN: u16 = 16_384;
+        const MAX_PORT_TRIES: usize = 8;
         static NEXT: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(3_848);
-        let offset = NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed) % EPHEMERAL_SPAN;
-        EPHEMERAL_BASE + offset
-    };
-    let Ok(socket) = bind_udp(port) else {
-        return Err(Why::NoPort);
+        let mut bound = None;
+        for _ in 0..MAX_PORT_TRIES {
+            let offset = NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed) % EPHEMERAL_SPAN;
+            let candidate = EPHEMERAL_BASE + offset;
+            if let Ok(socket) = bind_udp(candidate) {
+                bound = Some((candidate, socket));
+                break;
+            }
+        }
+        let Some(pair) = bound else {
+            return Err(Why::NoPort);
+        };
+        pair
     };
 
     let mut id_bytes = [0_u8; 2];
@@ -128,26 +138,34 @@ pub(crate) fn resolve_why(
     // hang.
     let deadline = micros_since_boot().saturating_add(LEASE_WAIT_MICROS);
     let mut buffer = [0_u8; 512];
+    let mut saw_unreadable = false;
     while micros_since_boot() < deadline {
         // The card's ring first, because the answer is on it before the
         // socket's queue is: a receive that asked its queue alone would see
         // nothing until the next pump.
         pump();
         match socket.try_recv(&mut buffer) {
-            Ok(Some((source, _, count))) => {
-                if source != net::address::Address::V4(server) {
+            Ok(Some((source, source_port, count))) => {
+                if source != net::address::Address::V4(server) || source_port != 53 {
                     continue;
                 }
                 match net::dns::parse_answer(&buffer[..count], id, kind) {
                     Ok(net::dns::Answer::Address { address, .. }) => return Ok(address),
                     Ok(net::dns::Answer::NoSuchName) => return Err(Why::NoSuchName),
-                    Err(_) => return Err(Why::Unreadable),
+                    Err(_) => {
+                        saw_unreadable = true;
+                        continue;
+                    }
                 }
             }
             _ => continue,
         }
     }
-    Err(Why::NoReply)
+    Err(if saw_unreadable {
+        Why::Unreadable
+    } else {
+        Why::NoReply
+    })
 }
 
 /// Ask the network what this machine is, and configure the interface with the
