@@ -101,17 +101,6 @@ pub(crate) fn demux(frame: &[u8], protocol: [u8; 4]) {
         return;
     }
 
-    // ESP is decapsulated here, before any transport reads a byte, and it is
-    // the one arriving protocol whose payload is **not** what the header
-    // claims: the IP header says 50 and the bytes inside are a UDP or TCP
-    // header this machine has to be told about.  A stack that demultiplexed on
-    // the outer number would deliver every protected packet to a protocol
-    // nothing listens on.
-    //
-    // A packet that fails its tag, or whose sequence the window refuses, is
-    // **dropped here**: the checks that would have run on the plaintext are
-    // checks on bytes an attacker chose, and running them is the defect ESP
-    // exists to prevent.
     // A piece of a larger packet is held rather than read as the whole: the
     // bytes at an offset are not a segment, and parsing them as one is how a
     // stack answers with a truncated segment that looks complete.  Reassembly
@@ -183,7 +172,7 @@ pub(crate) fn demux(frame: &[u8], protocol: [u8; 4]) {
         // A datagram for a port nothing owns is the one error this stack can
         // be sure a sender can act on: the report says which port and quotes
         // the datagram, and the sender's own call is what failed.
-        if matches!(delivered, Ok(Delivery::Unbound)) {
+        if matches!(delivered, Ok(Delivery::Unbound)) && !packet.is_fragment() {
             // The header the report quotes is the sender's own bytes, not a
             // header rebuilt from the fields `parse` keeps: [RFC 792] says
             // the original internet header, and every field this stack does

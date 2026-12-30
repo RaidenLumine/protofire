@@ -11,6 +11,7 @@
 use super::core::FRAGMENTS;
 use super::core::INTERFACE;
 use super::core::TCP;
+use super::core::deliver_raw;
 use super::core::deliver_udp;
 use super::core::fragment_now;
 use super::demux4::Report;
@@ -151,6 +152,23 @@ pub(crate) fn demux_ipv6(frame: &[u8]) {
         }
         net::ipv6::NEXT_TCP => route_stream6(&packet, payload),
         _ => {}
+    }
+
+    let kept = deliver_raw(
+        next_header,
+        net::address::Address::V6(packet.header.source),
+        payload,
+    );
+    if kept > 0 {
+        let woken = crate::scheduler::wake_blocked();
+        #[cfg(target_os = "none")]
+        if woken > 0 {
+            // SAFETY: the boot's inter-processor interrupt path, installed
+            // before any program ran.
+            unsafe { arch::send_ipi_to_others() };
+        }
+        #[cfg(not(target_os = "none"))]
+        let _ = woken;
     }
 }
 
